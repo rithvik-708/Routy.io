@@ -152,3 +152,20 @@ Known caveat: the first headless run hung for about 10 minutes without sending a
 request to Routy, and was killed by a timeout. The cause is **unexplained**. Every later
 run (6 of them) worked on the first try. If `opencode run` hangs, check Routy's log: if no
 `/v1/chat/completions` request arrived, the problem is on the OpenCode side.
+
+### Phase 2: `routy/auto` verification (2026-12-06)
+
+The same setup, with `auto` added to the config and quality scores from the benchmark
+dev split loaded:
+
+```
+opencode run --standalone -m routy/auto "Create src/math.mjs exporting gcd(a, b) and lcm(a, b) ...
+  and test/math.test.mjs with node:test ... Then run 'npm test' and report whether all tests pass."
+```
+
+- The agent wrote both files and ran `npm test`. Re-running the tests independently gave **4/4 passing**.
+- `routing_decisions` recorded 6 intelligent decisions:
+  - Five agent turns were classified `code_generation`, complexity `very_high` (4) or `high`, and all were routed to `nim-minimax-m3.1-flash`.
+  - The sixth was OpenCode's background title request. It was also routed, then cancelled when OpenCode exited (`client_disconnected`).
+  - There were no fallbacks. Routing decision latency was 0.5–1.4 ms per turn.
+- Every turn landed on the same model here, because the long agent context (about 18K input tokens with tool schemas) looks like hard code generation on each turn. In the benchmark's agent tasks, consecutive turns did switch models (`nim-nemotron-lightning` → `nim-minimax-m3.1-flash` on h10). Per-turn switching is expected behaviour: routing has no session stickiness yet.
