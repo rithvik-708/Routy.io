@@ -162,5 +162,10 @@ pnpm bench --split dev --strategies fixed --write-quality-scores
 - **When it takes effect:** restart Routy to load it. `GET /v1/routing/models` shows each model's quality source.
 
 With 12 dev tasks spread over about 9 categories, most (model, category) cells have
-fewer than `minSamples`. Routing therefore mostly uses each model's **overall** dev
-pass rate, smoothed toward its tier prior.
+fewer than `minSamples`, and routing falls back to each model's **overall** dev pass rate,
+smoothed toward its tier prior. In v1 only `code_generation` (n=3) and `code_debugging`
+(n=4) have category scores. A single task moves a category score a lot.
+
+Infrastructure errors (timeouts, 5xx) are excluded from these counts. One excluded
+timeout can therefore move a model's rank. See the sensitivity note in
+[BENCHMARKING.md](BENCHMARKING.md).

@@ -121,8 +121,10 @@ a clearly labelled proxy.
 
 - One task is 8.3 percentage points of a 12-task split. Differences of one or two
   tasks aren't evidence. The paired win/loss table shows exactly where strategies differ.
-- Quality scores rest on 12 dev tasks, so routing mostly uses each model's overall dev
-  pass rate (the category cells are below `minSamples`).
+- Quality scores rest on 12 dev tasks. Most (model, category) cells are below `minSamples`,
+  so routing usually uses each model's overall dev pass rate. In v1, `code_generation`
+  (n=3) and `code_debugging` (n=4) qualify, and their category scores were used
+  for 6 of the 24 `auto:balanced` holdout runs.
 - `auto:cheapest` runs the safe default model in this deployment, because there is no pricing.
 - Hosted free-tier latency includes queueing and varies by time of day.
 
@@ -171,8 +173,16 @@ laguna 0.793, lightning 0.864, minimax 0.946, ultra 0.893. They were committed i
 **Known defects and caveats in this run (not corrected in the primary numbers):**
 - **h02 prompt-template defect:** the `ANSWER:` format hint contained a parenthetical, and one model copied it after a correct answer (`auto:balanced` run 1, minimax). The frozen evaluator scored that run as failed. Re-scored post hoc, treating that one run as passed, `auto:balanced` would be 21/24 (87.5%): equal to the best fixed models, still not better. Dataset v2 should drop the parenthetical. v1 stays frozen.
 - **h12 truncation:** h12 (long context, ~67 KB) was truncated at `max_tokens=8192` in 11 of its 12 runs across the six strategies, and the twelfth was wrong: no strategy solved it. The reasoning models spend their whole budget thinking. The task measures the token budget as much as correctness.
-- **Classifier errors:** Routy's classifier disagreed with the author's label on 7/12 holdout tasks. Examples: invoice JSON → `mathematics`, logic puzzle → `unknown`, code review → `code_debugging`.
-- **Small sample:** 24 runs per strategy. One run is 4.2 points.
+- **Classifier errors:** Routy's classifier disagreed with the author's label on 7/12 holdout tasks. Examples: invoice JSON → `mathematics`, logic puzzle → `unknown`, long-context table → `mathematics`. Labels in the same code family, such as code review → `code_debugging`, are not counted as disagreements.
+- **Small sample and measured noise:** 24 runs per strategy, so one run is 4.2 points. `auto:cheapest` and `fixed:nim-laguna-xs` executed the *same model* and scored 20 vs 21. One task of difference is the observed noise floor.
+- **Balanced was dominated by a single fixed model:** `fixed:nim-laguna-xs` beat `auto:balanced` on pass rate (21 vs 20), p50 latency (6.5 s vs 26.7 s) and p95 latency (144.9 s vs 191.5 s).
+- **Dev scores did not predict holdout:** laguna was lowest on dev (10/12) and joint-highest on holdout (21/24). Lightning went from 11/12 on dev to 17/24 on holdout.
+- **Sensitivity to one excluded run:** quality scores exclude infrastructure errors.
+  - Minimax's dev timeout was therefore dropped, leaving it 11/11 (0.946), the top score, which balanced then favoured.
+  - Counted as a failure, it would be 11/12 (≈0.879), below ultra (0.893), and its `code_generation` cell would be 2/3.
+  - The rule was fixed before holdout and was not changed afterwards. Whether timeouts should count against quality is an open design question for v2.
+- **Routing decisions are not reproducible across runs:** historical latency and success statistics refresh during a run. For example, h02 went to minimax in run 1 and to lightning in run 2.
+- **The v1 holdout is now spent:** any weight or rule change informed by these results needs a fresh holdout set (dataset v2) to evaluate.
 
 `pnpm bench:routing-overhead` (shipped config with quality scores, Windows laptop):
 p50 0.07 ms, p95 0.42 ms, p99 0.61 ms, max 1.2 ms over 1,026 decisions. The worst synthetic agent-sized input (~150K chars, 30 tools) had a p95 of 0.60 ms. This is in-process only and excludes the network (`benchmarks/results/2026-12-06T15-47-24-150Z-overhead/`).

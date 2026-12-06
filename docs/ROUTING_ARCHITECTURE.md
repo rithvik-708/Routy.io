@@ -128,6 +128,11 @@ p95 under 50 ms; it is a measurement, not a guarantee.
   can't actually rank by money in this deployment. `cheapest` uses its documented
   fallback order, and the balanced cost term is dropped.
 - The classifier and complexity estimator are heuristics. Their confidence is not calibrated.
+- Decisions depend on historical statistics that refresh every `stats.refreshMs`, so the
+  same request can be routed differently over time. The benchmark observed this between runs.
+- Pre-response fallback, `no_eligible_model` / `no_available_model`, cost-constrained
+  filtering and cost-based ranking are covered by mock-provider tests. None of them has fired
+  in live traffic yet. Live fallback rate so far: 0.
 - Routing is per request. In an agent session each turn is routed independently,
   so the model can change between turns. Session stickiness is a Phase 3 candidate.
 - Only one live provider (NIM) has been validated. The second-provider paths

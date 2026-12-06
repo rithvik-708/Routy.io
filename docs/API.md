@@ -126,7 +126,7 @@ its aliases (`routy/auto`), the union of servable capabilities, and `candidates`
 | Route | Auth | Purpose |
 |---|---|---|
 | `GET /v1/routing/strategies` | client key | Strategies, the default, and the client-selectable list. The research predictor's status shows here. |
-| `GET /v1/routing/models` | client key | The routing view of each model: servable, capabilities, tier, quality estimate and its source, pricing status, latency estimate and its source, historical p50/p95, health. It has no provider ids or secrets. |
+| `GET /v1/routing/models` | client key | The routing view of each model: servable, capabilities, tier, quality estimate and its source, pricing status, latency estimate and its source, historical p50/p95, health. It includes the provider id but no provider model ids or secrets. |
 | `POST /v1/routing/explain` | admin key | Dry run: the same body as chat completions. Returns the full `RoutingDecision` (classification, complexity, every candidate with rejection reasons and score components) **without** calling a provider. |
 | `GET /v1/analytics/routing/summary` | admin key | Totals, mode, model, category and complexity distributions, fallback rate, unknown-pricing rate, decision-latency percentiles, shadow agreement and deltas |
 | `GET /v1/analytics/routing/models` | admin key | Per-model selection and outcome statistics |
