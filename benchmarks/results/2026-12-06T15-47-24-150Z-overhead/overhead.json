@@ -1,0 +1,233 @@
+{
+  "summary": {
+    "strategy": "balanced",
+    "decisions": 1026,
+    "p50Ms": 0.07200000000000273,
+    "p95Ms": 0.4221249999999941,
+    "p99Ms": 0.6056499999999687,
+    "maxMs": 1.1725999999998749,
+    "targetP95Ms": 50,
+    "node": "v24.18.0",
+    "platform": "win32/x64",
+    "qualityScoresLoaded": true,
+    "generatedAt": "2026-12-06T15:47:24.142Z"
+  },
+  "perInput": [
+    {
+      "name": "task:d01-chem-symbol",
+      "chars": 176,
+      "p50": 0.04860000000007858,
+      "p95": 0.20324000000003925,
+      "max": 0.2700999999999567,
+      "selected": "nim-nemotron-lightning"
+    },
+    {
+      "name": "task:d02-race-order",
+      "chars": 405,
+      "p50": 0.08990000000005693,
+      "p95": 0.11163499999997839,
+      "max": 0.1509000000000924,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:d03-shop-total",
+      "chars": 308,
+      "p50": 0.07299999999997908,
+      "p95": 0.24151500000018578,
+      "max": 0.36580000000003565,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:d04-divisible-count",
+      "chars": 211,
+      "p50": 0.049299999999902866,
+      "p95": 0.0636150000000157,
+      "max": 0.06780000000003383,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:d05-parse-duration",
+      "chars": 698,
+      "p50": 0.08085000000016862,
+      "p95": 0.1506950000001097,
+      "max": 0.27660000000014406,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:d06-merge-intervals",
+      "chars": 526,
+      "p50": 0.06500000000005457,
+      "p95": 0.20931999999999107,
+      "max": 0.3001000000001568,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:d07-fix-chunk",
+      "chars": 835,
+      "p50": 0.07095000000003893,
+      "p95": 0.2500300000001173,
+      "max": 0.4414000000001579,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:d08-review-falsy",
+      "chars": 696,
+      "p50": 0.06680000000005748,
+      "p95": 0.10772999999995818,
+      "max": 0.1875999999999749,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:d09-extract-contact",
+      "chars": 468,
+      "p50": 0.1272000000000162,
+      "p95": 0.4239000000000033,
+      "max": 0.5416000000000167,
+      "selected": "nim-nemotron-lightning"
+    },
+    {
+      "name": "task:d10-agent-stats",
+      "chars": 1498,
+      "p50": 0.054950000000076216,
+      "p95": 0.31181500000001267,
+      "max": 0.39650000000006,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:d11-agent-config",
+      "chars": 1494,
+      "p50": 0.050150000000144246,
+      "p95": 0.059120000000018526,
+      "max": 0.07339999999999236,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:d12-long-logs",
+      "chars": 76769,
+      "p50": 0.3759499999999889,
+      "p95": 0.689065000000096,
+      "max": 1.1725999999998749,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:h01-capital",
+      "chars": 156,
+      "p50": 0.0656499999998914,
+      "p95": 0.1800099999998792,
+      "max": 0.27919999999994616,
+      "selected": "nim-nemotron-lightning"
+    },
+    {
+      "name": "task:h02-knights-knaves",
+      "chars": 423,
+      "p50": 0.11800000000005184,
+      "p95": 0.3694549999998684,
+      "max": 0.5921000000000731,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:h03-train-arrival",
+      "chars": 259,
+      "p50": 0.05520000000001346,
+      "p95": 0.5815849999999727,
+      "max": 0.801300000000083,
+      "selected": "nim-nemotron-lightning"
+    },
+    {
+      "name": "task:h04-twin-prime-sum",
+      "chars": 197,
+      "p50": 0.05499999999994998,
+      "p95": 0.13448499999989275,
+      "max": 0.16669999999999163,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:h05-roman",
+      "chars": 412,
+      "p50": 0.13990000000001146,
+      "p95": 0.30301000000006284,
+      "max": 0.3955000000000837,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:h06-lru-cache",
+      "chars": 667,
+      "p50": 0.07594999999992069,
+      "p95": 0.28210499999999,
+      "max": 0.4957999999999174,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:h07-fix-binary-search",
+      "chars": 969,
+      "p50": 0.0785000000000764,
+      "p95": 0.15013000000005827,
+      "max": 0.27519999999981337,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:h08-review-pagination",
+      "chars": 745,
+      "p50": 0.0675499999999829,
+      "p95": 0.13922499999997615,
+      "max": 0.22019999999997708,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:h09-invoice-json",
+      "chars": 538,
+      "p50": 0.05150000000003274,
+      "p95": 0.12283499999982715,
+      "max": 0.2513000000001284,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:h10-agent-slugify",
+      "chars": 1490,
+      "p50": 0.045600000000035834,
+      "p95": 0.08328500000001211,
+      "max": 0.2016000000000986,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:h11-agent-csv",
+      "chars": 1464,
+      "p50": 0.04270000000008167,
+      "p95": 0.07744000000005818,
+      "max": 0.15589999999997417,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "task:h12-long-employees",
+      "chars": 68586,
+      "p50": 0.30600000000004,
+      "p95": 0.604689999999971,
+      "max": 0.6996000000001459,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "synthetic:agent-10-turns-2k-tools-30",
+      "chars": 42245,
+      "p50": 0.2156000000001086,
+      "p95": 0.4616000000001463,
+      "max": 0.7133000000001175,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "synthetic:agent-40-turns-3k-tools-30 (~120K chars)",
+      "chars": 151745,
+      "p50": 0.2832499999999527,
+      "p95": 0.5953299999999331,
+      "max": 0.6616999999998825,
+      "selected": "nim-minimax-m3.1-flash"
+    },
+    {
+      "name": "synthetic:single-message-200K-chars",
+      "chars": 203311,
+      "p50": 0.1483499999999367,
+      "p95": 0.17958500000007688,
+      "max": 0.19489999999996144,
+      "selected": "nim-minimax-m3.1-flash"
+    }
+  ]
+}

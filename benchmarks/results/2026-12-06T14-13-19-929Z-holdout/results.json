@@ -1,0 +1,5624 @@
+{
+  "meta": {
+    "datasetVersion": "v1",
+    "split": "holdout",
+    "runs": 2,
+    "startedAt": "2026-12-06T14:13:20.063Z",
+    "finishedAt": "2026-12-06T15:46:31.797Z",
+    "gitSha": "1cf7ee90b77bddfc968f08c0e19c9be96466eb18",
+    "gitDirty": false,
+    "configHashes": {
+      "routing.json": "518a14e023f41e4ebc3a7352029d92869044d121d9a6ac72bfc923b69c0b307b",
+      "models.json": "b98de5b25419245141e4b57e01ce80184bfbce726a65d3482d4731be4cb7b254",
+      "quality-scores.json": "44bf70af80c5565cb34a66fad4704f7bec3d670432a87937bbeeeae50366ca91",
+      "dataset": "208322985a04b1f23d8dc3fdb15fc81e5cda68f93d10b24309686228b2c939d3"
+    },
+    "qualityScores": {
+      "present": true,
+      "datasetVersion": "v1",
+      "gitSha": "1af6387ac9f2e69b771cb4af52a04d2e2625d567",
+      "sources": {
+        "nim-laguna-xs": "benchmark_dev_overall",
+        "nim-nemotron-lightning": "benchmark_dev_overall",
+        "nim-minimax-m3.1-flash": "benchmark_dev_overall",
+        "nim-nemotron-ultra": "benchmark_dev_overall"
+      }
+    },
+    "servableModels": [
+      {
+        "id": "nim-laguna-xs",
+        "providerModelId": "poolside/laguna-xs-2.1",
+        "pricing": "unknown"
+      },
+      {
+        "id": "nim-nemotron-lightning",
+        "providerModelId": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "pricing": "unknown"
+      },
+      {
+        "id": "nim-minimax-m3.1-flash",
+        "providerModelId": "minimaxai/minimax-m3.1-flash",
+        "pricing": "unknown"
+      },
+      {
+        "id": "nim-nemotron-ultra",
+        "providerModelId": "nvidia/nemotron-3-ultra-550b-a55b",
+        "pricing": "unknown"
+      }
+    ],
+    "strategies": [
+      "auto:balanced",
+      "auto:cheapest",
+      "fixed:nim-laguna-xs",
+      "fixed:nim-nemotron-lightning",
+      "fixed:nim-minimax-m3.1-flash",
+      "fixed:nim-nemotron-ultra"
+    ],
+    "skipped": [
+      {
+        "strategy": "auto:research",
+        "reason": "research predictor not configured (see docs/RESEARCH_MODEL_INTEGRATION.md)"
+      }
+    ],
+    "temperature": 0,
+    "baseUrl": "http://127.0.0.1:4000",
+    "node": "v24.18.0",
+    "notes": [
+      "Small sample: 12 tasks × 2 run(s) per strategy. One task is 8.3 percentage points; differences of one or two tasks are not evidence of improvement.",
+      "This is the HOLDOUT split. Routing weights, tiers and quality scores were committed before this run (see git sha); nothing was tuned on these tasks.",
+      "4/4 servable models have no pricing (NVIDIA NIM free tier: `pricing: null`). Monetary cost and cost per successful task are therefore UNKNOWN, not zero; a token-count proxy is shown instead. The `cheapest` strategy cannot rank by price: it uses its safe fallback order (safeDefaultModel first), so `auto:cheapest` effectively runs the safe default model.",
+      "Research-model routing was not run: no predictor is deployed (docs/RESEARCH_MODEL_INTEGRATION.md). No numbers are reported for it.",
+      "Routy's classifier disagreed with the author's label on 7/12 tasks (h02-knights-knaves: unknown, h03-train-arrival: unknown, h04-twin-prime-sum: simple_qa, h09-invoice-json: mathematics, h10-agent-slugify: coding, h11-agent-csv: code_debugging, h12-long-employees: mathematics).",
+      "2 run(s) ended in infrastructure errors (rate limits, timeouts, upstream failures). They are counted as non-passing in every rate.",
+      "Model-written code ran in a temporary directory under Node's permission model (no reads/writes outside the workspace, no child processes) with a scrubbed environment and a hard timeout."
+    ]
+  },
+  "summaries": [
+    {
+      "strategy": "auto:balanced",
+      "runs": 24,
+      "passed": 20,
+      "failed": 1,
+      "invalid": 0,
+      "incomplete": 2,
+      "error": 1,
+      "completionRate": 0.875,
+      "passRate": 0.8333333333333334,
+      "costAvgUsd": null,
+      "costMedianUsd": null,
+      "unknownCostRuns": 24,
+      "costPerSuccessUsd": null,
+      "costPerSuccessNote": "unknown: 24/24 runs used models without pricing (never treated as free)",
+      "tokensPerSuccess": null,
+      "latencyP50Ms": 26700.370599999966,
+      "latencyP95Ms": 191515.48021999994,
+      "latencyAvgMs": 53292.691682608696,
+      "ttftAvgMs": 4762.104778260858,
+      "ttftP50Ms": 623.6553999999305,
+      "avgInputTokens": 5151.478260869565,
+      "avgOutputTokens": 2052,
+      "avgToolCalls": 1.25,
+      "avgToolCallsAgentTasks": 7.5,
+      "retryFrequency": 0,
+      "runsWithRetry": 0,
+      "fallbacks": 0,
+      "passRateByRun": [
+        0.8333333333333334,
+        0.8333333333333334
+      ],
+      "passRateStdDev": 0,
+      "modelDistribution": {
+        "nim-nemotron-lightning": 11,
+        "nim-minimax-m3.1-flash": 15
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "runs": 24,
+      "passed": 20,
+      "failed": 2,
+      "invalid": 0,
+      "incomplete": 2,
+      "error": 0,
+      "completionRate": 0.9166666666666666,
+      "passRate": 0.8333333333333334,
+      "costAvgUsd": null,
+      "costMedianUsd": null,
+      "unknownCostRuns": 24,
+      "costPerSuccessUsd": null,
+      "costPerSuccessNote": "unknown: 24/24 runs used models without pricing (never treated as free)",
+      "tokensPerSuccess": 8984.5,
+      "latencyP50Ms": 4812.00615000003,
+      "latencyP95Ms": 42952.13154500015,
+      "latencyAvgMs": 13594.425420833353,
+      "ttftAvgMs": 574.8535333333324,
+      "ttftP50Ms": 424.3170499999542,
+      "avgInputTokens": 6669.625,
+      "avgOutputTokens": 817.4583333333334,
+      "avgToolCalls": 1.25,
+      "avgToolCallsAgentTasks": 7.5,
+      "retryFrequency": 0,
+      "runsWithRetry": 0,
+      "fallbacks": 0,
+      "passRateByRun": [
+        0.8333333333333334,
+        0.8333333333333334
+      ],
+      "passRateStdDev": 0,
+      "modelDistribution": {
+        "nim-laguna-xs": 24
+      }
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "runs": 24,
+      "passed": 21,
+      "failed": 0,
+      "invalid": 0,
+      "incomplete": 3,
+      "error": 0,
+      "completionRate": 0.875,
+      "passRate": 0.875,
+      "costAvgUsd": null,
+      "costMedianUsd": null,
+      "unknownCostRuns": 24,
+      "costPerSuccessUsd": null,
+      "costPerSuccessNote": "unknown: 24/24 runs used models without pricing (never treated as free)",
+      "tokensPerSuccess": 8386.380952380952,
+      "latencyP50Ms": 6503.199400000158,
+      "latencyP95Ms": 144913.82068499975,
+      "latencyAvgMs": 23008.845945833396,
+      "ttftAvgMs": 666.5736541666847,
+      "ttftP50Ms": 413.89844999997877,
+      "avgInputTokens": 6183.291666666667,
+      "avgOutputTokens": 1154.7916666666667,
+      "avgToolCalls": 1.1666666666666667,
+      "avgToolCallsAgentTasks": 7,
+      "retryFrequency": 0,
+      "runsWithRetry": 0,
+      "fallbacks": null,
+      "passRateByRun": [
+        0.8333333333333334,
+        0.9166666666666666
+      ],
+      "passRateStdDev": 0.058925565098878904,
+      "modelDistribution": {
+        "nim-laguna-xs": 24
+      }
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "runs": 24,
+      "passed": 17,
+      "failed": 1,
+      "invalid": 0,
+      "incomplete": 6,
+      "error": 0,
+      "completionRate": 0.75,
+      "passRate": 0.7083333333333334,
+      "costAvgUsd": null,
+      "costMedianUsd": null,
+      "unknownCostRuns": 24,
+      "costPerSuccessUsd": null,
+      "costPerSuccessNote": "unknown: 24/24 runs used models without pricing (never treated as free)",
+      "tokensPerSuccess": 19612.70588235294,
+      "latencyP50Ms": 15576.149849999929,
+      "latencyP95Ms": 85660.08142500004,
+      "latencyAvgMs": 32244.438479166653,
+      "ttftAvgMs": 594.0590541666412,
+      "ttftP50Ms": 430.4202499999665,
+      "avgInputTokens": 10337.041666666666,
+      "avgOutputTokens": 3555.2916666666665,
+      "avgToolCalls": 1.8333333333333333,
+      "avgToolCallsAgentTasks": 11,
+      "retryFrequency": 0,
+      "runsWithRetry": 0,
+      "fallbacks": null,
+      "passRateByRun": [
+        0.75,
+        0.6666666666666666
+      ],
+      "passRateStdDev": 0.05892556509887899,
+      "modelDistribution": {
+        "nim-nemotron-lightning": 24
+      }
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "runs": 24,
+      "passed": 21,
+      "failed": 0,
+      "invalid": 0,
+      "incomplete": 2,
+      "error": 1,
+      "completionRate": 0.875,
+      "passRate": 0.875,
+      "costAvgUsd": null,
+      "costMedianUsd": null,
+      "unknownCostRuns": 24,
+      "costPerSuccessUsd": null,
+      "costPerSuccessNote": "unknown: 24/24 runs used models without pricing (never treated as free)",
+      "tokensPerSuccess": null,
+      "latencyP50Ms": 30137.927399999928,
+      "latencyP95Ms": 130867.28806000084,
+      "latencyAvgMs": 44494.3030086957,
+      "ttftAvgMs": 4601.892356521734,
+      "ttftP50Ms": 1651.0545999999158,
+      "avgInputTokens": 4004.3478260869565,
+      "avgOutputTokens": 1635.4782608695652,
+      "avgToolCalls": 0.8333333333333334,
+      "avgToolCallsAgentTasks": 5,
+      "retryFrequency": 0.08333333333333333,
+      "runsWithRetry": 2,
+      "fallbacks": null,
+      "passRateByRun": [
+        0.9166666666666666,
+        0.8333333333333334
+      ],
+      "passRateStdDev": 0.058925565098878904,
+      "modelDistribution": {
+        "nim-minimax-m3.1-flash": 23
+      }
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "runs": 24,
+      "passed": 21,
+      "failed": 0,
+      "invalid": 0,
+      "incomplete": 3,
+      "error": 0,
+      "completionRate": 0.875,
+      "passRate": 0.875,
+      "costAvgUsd": null,
+      "costMedianUsd": null,
+      "unknownCostRuns": 24,
+      "costPerSuccessUsd": null,
+      "costPerSuccessNote": "unknown: 24/24 runs used models without pricing (never treated as free)",
+      "tokensPerSuccess": 9934.666666666666,
+      "latencyP50Ms": 21522.3950500004,
+      "latencyP95Ms": 211573.01476000017,
+      "latencyAvgMs": 47375.06836250002,
+      "ttftAvgMs": 865.3382749997933,
+      "ttftP50Ms": 683.8109000003897,
+      "avgInputTokens": 6952.208333333333,
+      "avgOutputTokens": 1740.625,
+      "avgToolCalls": 1.375,
+      "avgToolCallsAgentTasks": 8.25,
+      "retryFrequency": 0,
+      "runsWithRetry": 0,
+      "fallbacks": null,
+      "passRateByRun": [
+        0.8333333333333334,
+        0.9166666666666666
+      ],
+      "passRateStdDev": 0.058925565098878904,
+      "modelDistribution": {
+        "nim-nemotron-ultra": 24
+      }
+    }
+  ],
+  "oracle": {
+    "strategy": "oracle",
+    "runs": 24,
+    "passed": 22,
+    "failed": 0,
+    "invalid": 0,
+    "incomplete": 2,
+    "error": 0,
+    "completionRate": 0.9166666666666666,
+    "passRate": 0.9166666666666666,
+    "costAvgUsd": null,
+    "costMedianUsd": null,
+    "unknownCostRuns": 24,
+    "costPerSuccessUsd": null,
+    "costPerSuccessNote": "unknown: 24/24 runs used models without pricing (never treated as free)",
+    "tokensPerSuccess": 7159.136363636364,
+    "latencyP50Ms": 6077.846150000114,
+    "latencyP95Ms": 54998.382974999906,
+    "latencyAvgMs": 13169.277091666736,
+    "ttftAvgMs": 880.366583333312,
+    "ttftP50Ms": 465.04719999979716,
+    "avgInputTokens": 5395.125,
+    "avgOutputTokens": 1167.4166666666667,
+    "avgToolCalls": 1,
+    "avgToolCallsAgentTasks": 6,
+    "retryFrequency": 0,
+    "runsWithRetry": 0,
+    "fallbacks": null,
+    "passRateByRun": [
+      0.9166666666666666,
+      0.9166666666666666
+    ],
+    "passRateStdDev": 0,
+    "modelDistribution": {
+      "nim-laguna-xs": 17,
+      "nim-nemotron-lightning": 3,
+      "nim-nemotron-ultra": 1,
+      "nim-minimax-m3.1-flash": 3
+    }
+  },
+  "records": [
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h01-capital",
+      "split": "holdout",
+      "category": "simple_qa",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "low",
+      "run": 1,
+      "startedAt": "2026-12-06T14:13:20.063Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [
+        "rd_febcd3a0128b4ca1a25f116c969fd98f"
+      ],
+      "requestIds": [
+        "req_59e69b5d6bf3414c8fac8f0b42316beb"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 547.2447000000001,
+      "latencyMs": 3351.4779000000003,
+      "inputTokens": 48,
+      "outputTokens": 351,
+      "reasoningTokens": 295,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"Ottawa\", expected \"Ottawa\"",
+      "routing": {
+        "selectedModels": [
+          "nim-nemotron-lightning"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h02-knights-knaves",
+      "split": "holdout",
+      "category": "general_reasoning",
+      "routedCategory": "unknown",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:13:23.421Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [
+        "rd_5268e473e42b41cfb7f0d18c819e0875"
+      ],
+      "requestIds": [
+        "req_2599ce2d667347ad876ddd2c442639c5"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 5268.6547,
+      "latencyMs": 52845.4472,
+      "inputTokens": 297,
+      "outputTokens": 1179,
+      "reasoningTokens": 906,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "failed",
+      "detail": "answer \"knave, knight, knave   (each 'knight' or 'knave')\", expected \"knave, knight, knave\"",
+      "routing": {
+        "selectedModels": [
+          "nim-minimax-m3.1-flash"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h03-train-arrival",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "unknown",
+      "routedComplexity": "low",
+      "run": 1,
+      "startedAt": "2026-12-06T14:14:16.269Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [
+        "rd_49c446ee10634df7b7cfc0930a8a1151"
+      ],
+      "requestIds": [
+        "req_7cbf34f9ac114e93b0f8df9a2bf62119"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 479.09419999999955,
+      "latencyMs": 5015.485699999997,
+      "inputTokens": 85,
+      "outputTokens": 535,
+      "reasoningTokens": 409,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"13:25\"",
+      "routing": {
+        "selectedModels": [
+          "nim-nemotron-lightning"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h04-twin-prime-sum",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:14:21.289Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [
+        "rd_dd8db8427dde4d2db946244414dc5cf5"
+      ],
+      "requestIds": [
+        "req_2853a00542c14e4d962b76744fc633ff"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 446.0807999999961,
+      "latencyMs": 6350.857199999999,
+      "inputTokens": 63,
+      "outputTokens": 1081,
+      "reasoningTokens": 743,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 236, expected 236",
+      "routing": {
+        "selectedModels": [
+          "nim-nemotron-lightning"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h05-roman",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T14:14:27.641Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [
+        "rd_452a918988bd4856a49f44059f998829"
+      ],
+      "requestIds": [
+        "req_d9918c85f540422d98635446009b0752"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 20517.2209,
+      "latencyMs": 44312.1663,
+      "inputTokens": 284,
+      "outputTokens": 575,
+      "reasoningTokens": 371,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass",
+      "routing": {
+        "selectedModels": [
+          "nim-minimax-m3.1-flash"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h06-lru-cache",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "very_high",
+      "run": 1,
+      "startedAt": "2026-12-06T14:15:12.129Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [
+        "rd_97d79b41972d4d1e9caae8c51c2ec5ac"
+      ],
+      "requestIds": [
+        "req_2836b909d91e48569e1c46a9478d621e"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 593.7028999999893,
+      "latencyMs": 52108.654599999994,
+      "inputTokens": 329,
+      "outputTokens": 805,
+      "reasoningTokens": 639,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass",
+      "routing": {
+        "selectedModels": [
+          "nim-minimax-m3.1-flash"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h07-fix-binary-search",
+      "split": "holdout",
+      "category": "code_debugging",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:16:04.427Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [
+        "rd_0c4b78ca16824d8e9408a836624b35e5"
+      ],
+      "requestIds": [
+        "req_6c414e6645b544bfa51ea47e335dbbba"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 630.4475000000093,
+      "latencyMs": 93844.82570000002,
+      "inputTokens": 433,
+      "outputTokens": 3790,
+      "reasoningTokens": 3580,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass",
+      "routing": {
+        "selectedModels": [
+          "nim-minimax-m3.1-flash"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h08-review-pagination",
+      "split": "holdout",
+      "category": "code_review",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T14:17:38.458Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [
+        "rd_66581e6fdf8b4ef0a5b6d60798b18680"
+      ],
+      "requestIds": [
+        "req_9e8ee5f292c64eeea7e000ddba2f7141"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 3318.0299999999697,
+      "latencyMs": 26700.370599999966,
+      "inputTokens": 365,
+      "outputTokens": 469,
+      "reasoningTokens": 331,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 6, expected 6",
+      "routing": {
+        "selectedModels": [
+          "nim-minimax-m3.1-flash"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h09-invoice-json",
+      "split": "holdout",
+      "category": "structured_output",
+      "routedCategory": "mathematics",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:18:05.160Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [
+        "rd_ccc56ccad2d941e9826df89e0bc95e0c"
+      ],
+      "requestIds": [
+        "req_77c015605ffd44b089ab2ee9fec93fe7"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 512.8228999999701,
+      "latencyMs": 10897.460699999996,
+      "inputTokens": 186,
+      "outputTokens": 948,
+      "reasoningTokens": 879,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "all fields match",
+      "routing": {
+        "selectedModels": [
+          "nim-nemotron-lightning"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h10-agent-slugify",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "coding",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:18:16.059Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [
+        "rd_ee0b5a35a4d441e7941b7d7355942a5e",
+        "rd_29b25209b2804d03a5fa0484b99a5518",
+        "rd_b876769e9ddb4617885582ebbdfb5389",
+        "rd_c3b5feba099143e4b46d3951edeabd34",
+        "rd_df79b7dc56d04690abe7824081984763",
+        "rd_e09f0fc833db47f895882fe6be8f676d",
+        "rd_0b50259a812e40ecb0c5a384bd86ddce",
+        "rd_7513617353f6437f8cbab829f7137ed7"
+      ],
+      "requestIds": [
+        "req_9d5c65bcad78489cbfc58c0e2449e69f",
+        "req_f75a14597a214dd387dc50f70a01ba66",
+        "req_567f2a66fc4b463e802fb63d6dd1b10d",
+        "req_61d3eecd412a4e33a44ebf5195fbbdda",
+        "req_2df4288f198a48098eb8a29a4fb8caef",
+        "req_40063f2d8f3945f3b60d94fc76deae70",
+        "req_d5faeb5798d34861896627e3a0409da4",
+        "req_28fef8d072fa4ddcbfb2ecde0e92c919"
+      ],
+      "turns": 8,
+      "toolCalls": 8,
+      "retries": 0,
+      "ttftMs": 509.1821999999811,
+      "latencyMs": 71051.03979999997,
+      "inputTokens": 17100,
+      "outputTokens": 2678,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass; ended by final_answer after 8 turns",
+      "routing": {
+        "selectedModels": [
+          "nim-nemotron-lightning",
+          "nim-nemotron-lightning",
+          "nim-nemotron-lightning",
+          "nim-nemotron-lightning",
+          "nim-nemotron-lightning",
+          "nim-nemotron-lightning",
+          "nim-minimax-m3.1-flash",
+          "nim-minimax-m3.1-flash"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h11-agent-csv",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:19:27.764Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [
+        "rd_662b27f5878540e4a78058ce33caf4a0",
+        "rd_443ad3a03422454994d8de28ac850512",
+        "rd_d30bd5b94cde4573a778fba5ffbd54d6",
+        "rd_87a022da07ac4e36a486016ffd25db82"
+      ],
+      "requestIds": [
+        "req_76e42199f5ca481f8fc041be3d8141b3",
+        "req_d3b9dd8021b8403b9f94b799587ab4c6",
+        "req_899ce7b536f841adbb5f5fa7306a5523",
+        "req_5814551872df4f92838b581d796d8136"
+      ],
+      "turns": 4,
+      "toolCalls": 5,
+      "retries": 0,
+      "ttftMs": 39135.77410000004,
+      "latencyMs": 214301.81490000006,
+      "inputTokens": 6066,
+      "outputTokens": 3425,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass; ended by final_answer after 4 turns",
+      "routing": {
+        "selectedModels": [
+          "nim-minimax-m3.1-flash",
+          "nim-minimax-m3.1-flash",
+          "nim-minimax-m3.1-flash",
+          "nim-minimax-m3.1-flash"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h12-long-employees",
+      "split": "holdout",
+      "category": "long_context",
+      "routedCategory": "mathematics",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T14:23:02.404Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [
+        "rd_4c0fadbd670c4caaa8e39053d198807e"
+      ],
+      "requestIds": [
+        "req_e6a3847b5e9c4e9b8139cb6da8362060"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1652.6850000000559,
+      "latencyMs": 96065.03029999998,
+      "inputTokens": 29039,
+      "outputTokens": 8192,
+      "reasoningTokens": 8191,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "length",
+      "status": "incomplete",
+      "detail": "truncated at max_tokens=8192",
+      "routing": {
+        "selectedModels": [
+          "nim-minimax-m3.1-flash"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h01-capital",
+      "split": "holdout",
+      "category": "simple_qa",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "low",
+      "run": 2,
+      "startedAt": "2026-12-06T14:24:38.471Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [
+        "rd_8fc9c2b30a1f4f09960aebc0d213ba9f"
+      ],
+      "requestIds": [
+        "req_f938c376f2fc4479a35c5e1caa393db2"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 442.1259999999311,
+      "latencyMs": 3957.4753999999957,
+      "inputTokens": 48,
+      "outputTokens": 313,
+      "reasoningTokens": 252,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"Ottawa\", expected \"Ottawa\"",
+      "routing": {
+        "selectedModels": [
+          "nim-nemotron-lightning"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h02-knights-knaves",
+      "split": "holdout",
+      "category": "general_reasoning",
+      "routedCategory": "unknown",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:24:42.433Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [
+        "rd_7044a2c767ae4fbba5a85c6941aca211"
+      ],
+      "requestIds": [
+        "req_69151ceae5eb4bf7892ed258b9a638f1"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 416.4776000001002,
+      "latencyMs": 6743.443200000096,
+      "inputTokens": 137,
+      "outputTokens": 919,
+      "reasoningTokens": 656,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"knave, knight, knave\", expected \"knave, knight, knave\"",
+      "routing": {
+        "selectedModels": [
+          "nim-nemotron-lightning"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h03-train-arrival",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "unknown",
+      "routedComplexity": "low",
+      "run": 2,
+      "startedAt": "2026-12-06T14:24:49.177Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [
+        "rd_0036ab90474249c7aee10dddd6a4d84a"
+      ],
+      "requestIds": [
+        "req_e7031c11762f4f5dababa1e34996858b"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 446.9352000000654,
+      "latencyMs": 3425.3850000000093,
+      "inputTokens": 85,
+      "outputTokens": 553,
+      "reasoningTokens": 445,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"13:25\"",
+      "routing": {
+        "selectedModels": [
+          "nim-nemotron-lightning"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h04-twin-prime-sum",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:24:52.604Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [
+        "rd_6c4556812bbe4108bcb4f017c7c2fd11"
+      ],
+      "requestIds": [
+        "req_4259ffcd1697476ba3415f69b9b4e263"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 430.7131999999983,
+      "latencyMs": 6875.038800000097,
+      "inputTokens": 63,
+      "outputTokens": 1053,
+      "reasoningTokens": 743,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 236, expected 236",
+      "routing": {
+        "selectedModels": [
+          "nim-nemotron-lightning"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h05-roman",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T14:24:59.480Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [
+        "rd_fa10e4af064748afb650e0ac99e69d52"
+      ],
+      "requestIds": [
+        "req_be71dfa8efed430dbfdb93b76633d51b"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 705.0142999999225,
+      "latencyMs": 11759.826599999913,
+      "inputTokens": 284,
+      "outputTokens": 716,
+      "reasoningTokens": 514,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass",
+      "routing": {
+        "selectedModels": [
+          "nim-minimax-m3.1-flash"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h06-lru-cache",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "very_high",
+      "run": 2,
+      "startedAt": "2026-12-06T14:25:11.489Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [
+        "rd_dfa86ee189f94fc79fc96ed541a51d41"
+      ],
+      "requestIds": [
+        "req_da0c9d1780904eedbb225544dc11fc83"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 13192.144699999946,
+      "latencyMs": 52556.257599999895,
+      "inputTokens": 329,
+      "outputTokens": 791,
+      "reasoningTokens": 626,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass",
+      "routing": {
+        "selectedModels": [
+          "nim-minimax-m3.1-flash"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h07-fix-binary-search",
+      "split": "holdout",
+      "category": "code_debugging",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:26:04.198Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [
+        "rd_4f76b549184a4a17980b941350be21d2"
+      ],
+      "requestIds": [
+        "req_4133f0d851a748819d2e93db14bc1789"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1578.076699999976,
+      "latencyMs": 156890.57149999996,
+      "inputTokens": 433,
+      "outputTokens": 4322,
+      "reasoningTokens": 4112,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass",
+      "routing": {
+        "selectedModels": [
+          "nim-minimax-m3.1-flash"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h08-review-pagination",
+      "split": "holdout",
+      "category": "code_review",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T14:28:41.269Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [
+        "rd_890a6c9b154449cdaa7f8718bd02ae24"
+      ],
+      "requestIds": [
+        "req_2f490856ab3c43d0baa44975fc0dac82"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 3025.495200000005,
+      "latencyMs": 15715.716200000024,
+      "inputTokens": 365,
+      "outputTokens": 422,
+      "reasoningTokens": 267,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 6, expected 6",
+      "routing": {
+        "selectedModels": [
+          "nim-minimax-m3.1-flash"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h09-invoice-json",
+      "split": "holdout",
+      "category": "structured_output",
+      "routedCategory": "mathematics",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:28:56.986Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [
+        "rd_51b926671b864f279a072c28fdc697dd"
+      ],
+      "requestIds": [
+        "req_5a425aa7176347779f8d3ac20526b12d"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 422.98159999994095,
+      "latencyMs": 6992.988699999987,
+      "inputTokens": 186,
+      "outputTokens": 1106,
+      "reasoningTokens": 1037,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "all fields match",
+      "routing": {
+        "selectedModels": [
+          "nim-nemotron-lightning"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h10-agent-slugify",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "coding",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:29:03.980Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [
+        "rd_e7007071deec424cbc433efd64d1b5c6",
+        "rd_6ed20aa734574d4296de5f1a99e5f423",
+        "rd_159f4a8f80d6432aa40b36b2b492c341",
+        "rd_6b504660ef9e4c549025f976c58be384",
+        "rd_2b7f6bf35a9a499eb29f26450992bb06",
+        "rd_fe4afed8553146d4ada63f8fee52a5cb",
+        "rd_39cd5bca29cf48ee85702510f33cecec",
+        "rd_97a32cfe17c443e8ab2c80df5a09db38",
+        "rd_c76c12a5e28446ec92739812da51b0a1",
+        "rd_cad49c9842804c40a73751dac5ef1fd8",
+        "rd_1c3cb518c7d2431787805b592857df18",
+        "rd_bb95cd562bb345d192656e00618b7c86"
+      ],
+      "requestIds": [
+        "req_41a99a8f6a9e425f87fedeb17bfaeb7f",
+        "req_176a6d4da28e443bb9615a71badd96cc",
+        "req_6d7f233c18274891b1c9ff60e61edcb1",
+        "req_cb846682068e4d5f82b1020a8f6901ff",
+        "req_f39e4e8eaaec4b708c69a31e10304423",
+        "req_4debfac7597143cb866fa0baab151eb6",
+        "req_d11dd1a39cf84734b8c9942d687a0d58",
+        "req_f0b69df073b2447d8004af8867cdccee",
+        "req_a1e18952860f4c618ba0b7af7a0ff6d7",
+        "req_5407099a35b248358dea760d793bf892",
+        "req_dd15427a48ca42579242c21c3278fc05",
+        "req_ec780e8d271f4266a785f7dbd10db854"
+      ],
+      "turns": 12,
+      "toolCalls": 12,
+      "retries": 0,
+      "ttftMs": 623.6553999999305,
+      "latencyMs": 88607.88250000018,
+      "inputTokens": 33220,
+      "outputTokens": 4781,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass; ended by final_answer after 12 turns",
+      "routing": {
+        "selectedModels": [
+          "nim-nemotron-lightning",
+          "nim-nemotron-lightning",
+          "nim-nemotron-lightning",
+          "nim-nemotron-lightning",
+          "nim-nemotron-lightning",
+          "nim-nemotron-lightning",
+          "nim-minimax-m3.1-flash",
+          "nim-minimax-m3.1-flash",
+          "nim-minimax-m3.1-flash",
+          "nim-minimax-m3.1-flash",
+          "nim-minimax-m3.1-flash",
+          "nim-minimax-m3.1-flash"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h11-agent-csv",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:30:33.465Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [
+        "rd_187b18b459ce4c23a00e68fb965e1caf",
+        "rd_282902105d1e4986acf904f3ca75cfb3",
+        "rd_8918e2bb299c48c3897de38a794d0211"
+      ],
+      "requestIds": [
+        "req_23d9f6a521694123ae790660410dbc70",
+        "req_4e35dfefd36745f48670ad1cdfd4d1a1",
+        "req_79c9731547154f799352aed03ffb3d4e"
+      ],
+      "turns": 3,
+      "toolCalls": 5,
+      "retries": 0,
+      "ttftMs": 2915.410200000042,
+      "latencyMs": 378180.1630999998,
+      "inputTokens": null,
+      "outputTokens": null,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": null,
+      "status": "error",
+      "detail": "turn 3: client_timeout: The operation was aborted due to timeout",
+      "errorCode": "client_timeout",
+      "httpStatus": 200,
+      "routing": {
+        "selectedModels": [
+          "nim-minimax-m3.1-flash",
+          "nim-minimax-m3.1-flash",
+          "nim-minimax-m3.1-flash"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:balanced",
+      "taskId": "h12-long-employees",
+      "split": "holdout",
+      "category": "long_context",
+      "routedCategory": "mathematics",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T14:36:51.863Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [
+        "rd_127843e196594bdf9109ade610ca1ab6"
+      ],
+      "requestIds": [
+        "req_7a7cb13ad06e4dec92217e1548975ed3"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 14633.850099999923,
+      "latencyMs": 195362.6923,
+      "inputTokens": 29039,
+      "outputTokens": 8192,
+      "reasoningTokens": 8191,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "length",
+      "status": "incomplete",
+      "detail": "truncated at max_tokens=8192",
+      "routing": {
+        "selectedModels": [
+          "nim-minimax-m3.1-flash"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h01-capital",
+      "split": "holdout",
+      "category": "simple_qa",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "low",
+      "run": 1,
+      "startedAt": "2026-12-06T14:40:37.229Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_70c960032744425d903a56fad8c97e3e"
+      ],
+      "requestIds": [
+        "req_e0b16aaa413f4da3923a8756e9b9cd1c"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 749.2465000001248,
+      "latencyMs": 2423.5725000000093,
+      "inputTokens": 72,
+      "outputTokens": 56,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"Ottawa\", expected \"Ottawa\"",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h02-knights-knaves",
+      "split": "holdout",
+      "category": "general_reasoning",
+      "routedCategory": "unknown",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:40:39.654Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_b487d1bd5bff4b8cb80d2a0a60f7d151"
+      ],
+      "requestIds": [
+        "req_0373685ceca148dbaf9d706f404f5d48"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 411.5830999999307,
+      "latencyMs": 5517.835399999982,
+      "inputTokens": 164,
+      "outputTokens": 503,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"knave, knight, knave\", expected \"knave, knight, knave\"",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h03-train-arrival",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "unknown",
+      "routedComplexity": "low",
+      "run": 1,
+      "startedAt": "2026-12-06T14:40:45.173Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_8e959ef6a5494f6ba23b5b468b04166e"
+      ],
+      "requestIds": [
+        "req_255cc3f495d44cf1a24593bb70405c03"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 471.02129999990575,
+      "latencyMs": 4855.272099999944,
+      "inputTokens": 108,
+      "outputTokens": 292,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"13:25\"",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h04-twin-prime-sum",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:40:50.029Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_eaa414ddfbad4e119cceca26613e2184"
+      ],
+      "requestIds": [
+        "req_1696415e304a448ea9169a8e7850183a"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 382.3162000000011,
+      "latencyMs": 4768.740200000117,
+      "inputTokens": 88,
+      "outputTokens": 407,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 236, expected 236",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h05-roman",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T14:40:54.799Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_a54e6f9ae4eb4c21bd377ea80df0e054"
+      ],
+      "requestIds": [
+        "req_a61c7e2ba360490a87b02a5252df1016"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 357.85920000006445,
+      "latencyMs": 3309.197800000198,
+      "inputTokens": 154,
+      "outputTokens": 269,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h06-lru-cache",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "very_high",
+      "run": 1,
+      "startedAt": "2026-12-06T14:40:58.271Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_e22097d024274c89a9c5f0dc78103081"
+      ],
+      "requestIds": [
+        "req_389e223c4104435d8451569cad064c6a"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 407.55569999990985,
+      "latencyMs": 5118.014999999898,
+      "inputTokens": 192,
+      "outputTokens": 446,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h07-fix-binary-search",
+      "split": "holdout",
+      "category": "code_debugging",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:41:03.514Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_5b3b69c1c0394475a542e0a74a2c3496"
+      ],
+      "requestIds": [
+        "req_54eba4bd67394caab2a01267149a47c2"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 420.5467999998946,
+      "latencyMs": 4073.366699999897,
+      "inputTokens": 321,
+      "outputTokens": 233,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h08-review-pagination",
+      "split": "holdout",
+      "category": "code_review",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T14:41:07.760Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_e908ca778a5a4333bd1bcb6592736e26"
+      ],
+      "requestIds": [
+        "req_ff2ac34934464c03a9de3eb5d450b6d0"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 427.5974999999162,
+      "latencyMs": 1054.1118999999017,
+      "inputTokens": 235,
+      "outputTokens": 77,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 6, expected 6",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h09-invoice-json",
+      "split": "holdout",
+      "category": "structured_output",
+      "routedCategory": "mathematics",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:41:08.815Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_e4609cf07c624b598de555949cfc5366"
+      ],
+      "requestIds": [
+        "req_129983cb8bcf48eca2f37070887d01a7"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 405.37329999986105,
+      "latencyMs": 935.4348999999929,
+      "inputTokens": 227,
+      "outputTokens": 72,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "all fields match",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h10-agent-slugify",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "coding",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:41:09.751Z",
+      "modelPerTurn": [
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_f3ae92383fc14261a095eac8c537ed7a",
+        "rd_aaf33cde2c76496ba8ddb1b293bd0fbb",
+        "rd_c9433a7317ce4a30b0ed5532c59602c4",
+        "rd_fd55ff4b86fe41058fc816547e3eb379",
+        "rd_b3ba0ec9393d46dbb0cb023133524cab",
+        "rd_fbe5d1a13a554dd890b126c9e6c661ae",
+        "rd_61ad3db6bea34480bd051bb86013cff8",
+        "rd_2cea16be24fe428ca8f7cc087d9f4352",
+        "rd_c38b62475e3e4aebb6735420918845d6",
+        "rd_02a4d4ca34aa41e69cce88127d5db4ee",
+        "rd_3eb0b5f72ac54a20a02a29a48f7dc3a1",
+        "rd_a5c8ffb57c994324baa379cc476e87e3"
+      ],
+      "requestIds": [
+        "req_7aba246a320345d78508a3e73d388aa6",
+        "req_264d02ea8eb74fcd80fc727393f68dd1",
+        "req_7b87f4038a9646de8cc5d90674d46812",
+        "req_bfa661a51f864b15a1835a666f0511c9",
+        "req_e4f298bf901645b6907781cc79bbb235",
+        "req_37cceefb6c854340b7b504bc1ad448a1",
+        "req_ad2d072ddff24e919b20196caeb7630e",
+        "req_9fa31ad01aea43b7819057beeebbe64a",
+        "req_b3a18e10132f4ec7ac5773166655e18b",
+        "req_bfd99757f2bb4f7d924915789d9cdce2",
+        "req_599e762fb41e4230a0e71be9b3872ff2",
+        "req_ebc4cae91456463dbc7428388fa405d3"
+      ],
+      "turns": 12,
+      "toolCalls": 12,
+      "retries": 0,
+      "ttftMs": 615.8702000000048,
+      "latencyMs": 46304.66720000026,
+      "inputTokens": 34931,
+      "outputTokens": 2689,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "tool_calls",
+      "status": "incomplete",
+      "detail": "tests fail (exit 1); ended by max_turns after 12 turns",
+      "testOutputTail": "✔ basic (1.9981ms)\n✖ whitespace, punctuation and separators collapse to single hyphens (1.248ms)\n✔ accents are removed (0.1903ms)\n✔ maxLength cuts at a word boundary (0.1818ms)\nℹ tests 4\nℹ suites 0\nℹ pass 3\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 21.8385\n\n✖ failing tests:\n\ntest at test\\slugify.test.mjs:11:1\n✖ whitespace, punctuation and separators collapse to single hyphens (1.248ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  \n  + 'version-20-release'\n  - 'version-2-0-release'\n              ^\n  \n      at TestContext.<anonymous> (file:///C:/Users/Manne%20Rithvik/AppData/Local/Temp/routy-bench-yt2tQg/test/slugify.test.mjs:14:10)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1325:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)\n      at Test.postRun (node:internal/test_runner/test:1465:19)\n      at Test.run (node:internal/test_runner/test:1390:12)\n      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: 'version-20-release',\n    expected: 'version-2-0-release',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h11-agent-csv",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:41:56.875Z",
+      "modelPerTurn": [
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_dbcea81c87e9494da7d93493bbbf95f6",
+        "rd_c166f1700a6942b59f79f2c5649083a3",
+        "rd_b10a61f3719c4cd7824893bc9a34fd6f",
+        "rd_4c4cf1b3d46b47d28c7f262dcdc8d541",
+        "rd_21b8e507079148749f2a972ed441a1c3"
+      ],
+      "requestIds": [
+        "req_19c63262e6b94cae84e437e0a8ea9332",
+        "req_e097ae0369494b228b6995eacc1ceba9",
+        "req_19e010bb6d744ee297ec851788f2a7ee",
+        "req_e6c26c09e05344efa83620de18692a2f",
+        "req_6a068b1f99cc4ceda81475f589035065"
+      ],
+      "turns": 5,
+      "toolCalls": 4,
+      "retries": 0,
+      "ttftMs": 614.3917000000365,
+      "latencyMs": 20185.931300000288,
+      "inputTokens": 5578,
+      "outputTokens": 944,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass; ended by final_answer after 5 turns",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h12-long-employees",
+      "split": "holdout",
+      "category": "long_context",
+      "routedCategory": "mathematics",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T14:42:17.390Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_6dc10b05746a44078923c14f9f05344b"
+      ],
+      "requestIds": [
+        "req_6bbd33aef00b413baaa7640a9f2045f6"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1831.965099999914,
+      "latencyMs": 143205.8089999999,
+      "inputTokens": 43251,
+      "outputTokens": 8192,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "length",
+      "status": "incomplete",
+      "detail": "truncated at max_tokens=8192",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h01-capital",
+      "split": "holdout",
+      "category": "simple_qa",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "low",
+      "run": 2,
+      "startedAt": "2026-12-06T14:44:40.596Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_f35f9026e6d24637b5fe9dfdd1c4852b"
+      ],
+      "requestIds": [
+        "req_8c8f158ae3e44aff8683edf5d67aae6f"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 442.8162000000011,
+      "latencyMs": 1351.5360999999102,
+      "inputTokens": 72,
+      "outputTokens": 87,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"Ottawa\", expected \"Ottawa\"",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h02-knights-knaves",
+      "split": "holdout",
+      "category": "general_reasoning",
+      "routedCategory": "unknown",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:44:41.949Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_ca72d64b204741a78f383fab1ef9801f"
+      ],
+      "requestIds": [
+        "req_dee74d83a52443e99aaa936557e4b0e2"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 535.6613000000361,
+      "latencyMs": 4999.69849999994,
+      "inputTokens": 164,
+      "outputTokens": 376,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"knave, knight, knave\", expected \"knave, knight, knave\"",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h03-train-arrival",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "unknown",
+      "routedComplexity": "low",
+      "run": 2,
+      "startedAt": "2026-12-06T14:44:46.950Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_2324cd46e5d245e389f439e4fd7e3d8d"
+      ],
+      "requestIds": [
+        "req_693c94afb3754cc8b93ff12adffb0c01"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 378.62819999991916,
+      "latencyMs": 4454.365599999903,
+      "inputTokens": 108,
+      "outputTokens": 289,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"13:25\"",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h04-twin-prime-sum",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:44:51.408Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_8254c482023745a9886e828d92dc9927"
+      ],
+      "requestIds": [
+        "req_f40ab4b5ff5c4ba69534aa78418443d4"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 356.95900000003166,
+      "latencyMs": 4221.063700000057,
+      "inputTokens": 88,
+      "outputTokens": 358,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 236, expected 236",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h05-roman",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T14:44:55.630Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_9443055958484c97a5faa9a338ef5b07"
+      ],
+      "requestIds": [
+        "req_69eea31ccc5f43bcbee3459842d6a3ed"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 370.28490000008605,
+      "latencyMs": 5898.793300000019,
+      "inputTokens": 154,
+      "outputTokens": 269,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h06-lru-cache",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "very_high",
+      "run": 2,
+      "startedAt": "2026-12-06T14:45:01.679Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_a55d3b06072b4540ae7a9cf82904a42a"
+      ],
+      "requestIds": [
+        "req_6b8d0f88ef864b4e97b15e42f98d0929"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 405.8998000000138,
+      "latencyMs": 4364.941000000108,
+      "inputTokens": 192,
+      "outputTokens": 423,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "failed",
+      "detail": "tests fail (exit 1)",
+      "testOutputTail": ":/Users/Manne%20Rithvik/AppData/Local/Temp/routy-bench-vFD1dV/solution.test.mjs:21:5)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1325:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)\n      at Test.postRun (node:internal/test_runner/test:1465:19)\n      at Test.run (node:internal/test_runner/test:1390:12)\n      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3)\n\ntest at solution.test.mjs:28:1\n✖ missing gets do not change state; non-string keys work (0.1688ms)\n  TypeError: Cannot set properties of null (setting 'next')\n      at remove (file:///C:/Users/Manne%20Rithvik/AppData/Local/Temp/routy-bench-vFD1dV/solution.mjs:25:15)\n      at moveToTail (file:///C:/Users/Manne%20Rithvik/AppData/Local/Temp/routy-bench-vFD1dV/solution.mjs:36:5)\n      at Object.get (file:///C:/Users/Manne%20Rithvik/AppData/Local/Temp/routy-bench-vFD1dV/solution.mjs:50:7)\n      at TestContext.<anonymous> (file:///C:/Users/Manne%20Rithvik/AppData/Local/Temp/routy-bench-vFD1dV/solution.test.mjs:33:18)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1325:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)\n      at Test.postRun (node:internal/test_runner/test:1465:19)\n      at Test.run (node:internal/test_runner/test:1390:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7)\n",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h07-fix-binary-search",
+      "split": "holdout",
+      "category": "code_debugging",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:45:06.199Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_6821d7b0eb384aa6a8e7f198912b7c1f"
+      ],
+      "requestIds": [
+        "req_a0ad61ab3b4a4c159e1fe3720ed7ab11"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 429.1217000000179,
+      "latencyMs": 5484.115900000092,
+      "inputTokens": 321,
+      "outputTokens": 233,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h08-review-pagination",
+      "split": "holdout",
+      "category": "code_review",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T14:45:11.842Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_bec23b6a022e485693f33a1453ba3317"
+      ],
+      "requestIds": [
+        "req_e8d2a4af70f645f4801a65f6495fe849"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 411.88980000000447,
+      "latencyMs": 2528.8947000000626,
+      "inputTokens": 235,
+      "outputTokens": 127,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 6, expected 6",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h09-invoice-json",
+      "split": "holdout",
+      "category": "structured_output",
+      "routedCategory": "mathematics",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:45:14.373Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_28072f9b98b14f5fbcc17eef34378c69"
+      ],
+      "requestIds": [
+        "req_2ed995f7026146d8975adc4e9f499bfc"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 421.0365999999922,
+      "latencyMs": 1420.0390000001062,
+      "inputTokens": 227,
+      "outputTokens": 72,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "all fields match",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h10-agent-slugify",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "coding",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:45:15.794Z",
+      "modelPerTurn": [
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_c824a89ce0554a2a9b69b08ab48f1a0c",
+        "rd_b55f5d7d5ab74c2ca3648de424e5db18",
+        "rd_761b64c754bb4c929fcd134d8cef7fb3",
+        "rd_02b6a5d76fbf41c6abf40001d6b1a51d",
+        "rd_e63ab51eaaad48d89156485955e034e3",
+        "rd_c6fc918fec3c4913847a9df40a59cc86",
+        "rd_f252fa945300411aba4bd78d385c0605",
+        "rd_0f2f03d7625645978ddd675f4521d7fe",
+        "rd_8a28bae01db946ca93d9d41cbce6b917"
+      ],
+      "requestIds": [
+        "req_06a74601369d46609ff17c19d1c6f552",
+        "req_8c75b38cd4b74ed1884bd73677d607d6",
+        "req_ff0044dc35084993b47909c2b65fd275",
+        "req_b743103c04e342a78436f6af54d4ed2c",
+        "req_3546cc75b436475fabbd09075f04ccf4",
+        "req_3c794bdb1cca4a0d955e772c104d1878",
+        "req_6c4fc106294944feb16607eec05fce11",
+        "req_02c45fb951114d289f84eca4f38640eb",
+        "req_d5803983bcaf403e8b2b84d70fec2dc3"
+      ],
+      "turns": 9,
+      "toolCalls": 8,
+      "retries": 0,
+      "ttftMs": 745.9805000000633,
+      "latencyMs": 23954.429499999853,
+      "inputTokens": 18314,
+      "outputTokens": 1534,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass; ended by final_answer after 9 turns",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h11-agent-csv",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:45:40.424Z",
+      "modelPerTurn": [
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_4c0500c7dded4941bf0ce7992ad4b6d4",
+        "rd_6f9771633ca4461b83b761ac4a235c58",
+        "rd_fbb1d281ee344b399ff8d646f2022d60",
+        "rd_46050db3f66a45a188b47b54420f0867",
+        "rd_c26c448dda6644d1b90cca6d0b70a42f",
+        "rd_3158d918024a4b62805adfb56ea742ab",
+        "rd_f350309e9535487f972a538afa73e502"
+      ],
+      "requestIds": [
+        "req_a6273e268edf4f89b43cf31dbd54e78e",
+        "req_3dc0a453a8d246aa8b5b050cef081663",
+        "req_43d463691e014101bdee71b9891c122e",
+        "req_50fdf2603e5946d6bf84ef95bccb63b0",
+        "req_14373917049b430dae1299d015d8164f",
+        "req_715b68674f054ed198a65492296861c0",
+        "req_730c89839f35417caa56004766078d2c"
+      ],
+      "turns": 7,
+      "toolCalls": 6,
+      "retries": 0,
+      "ttftMs": 541.723300000187,
+      "latencyMs": 20696.5998000002,
+      "inputTokens": 11624,
+      "outputTokens": 1476,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass; ended by final_answer after 7 turns",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs",
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_category"
+        ]
+      }
+    },
+    {
+      "strategy": "auto:cheapest",
+      "taskId": "h12-long-employees",
+      "split": "holdout",
+      "category": "long_context",
+      "routedCategory": "mathematics",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T14:46:01.635Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [
+        "rd_be6523e726944d90a817cdca5b73f1e3"
+      ],
+      "requestIds": [
+        "req_b4c7bd8f13774542b66dc202e70ec036"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1661.15690000006,
+      "latencyMs": 5139.778999999864,
+      "inputTokens": 43251,
+      "outputTokens": 195,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "failed",
+      "detail": "got 1055500, expected 13273000",
+      "routing": {
+        "selectedModels": [
+          "nim-laguna-xs"
+        ],
+        "fallbacks": 0,
+        "qualitySources": [
+          "benchmark_dev_overall"
+        ]
+      }
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h01-capital",
+      "split": "holdout",
+      "category": "simple_qa",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "low",
+      "run": 1,
+      "startedAt": "2026-12-06T14:46:36.791Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_f5ee62b4c5854752a62f6a8598ac81b6"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 350.4831000000704,
+      "latencyMs": 1216.3366000000387,
+      "inputTokens": 72,
+      "outputTokens": 57,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"Ottawa\", expected \"Ottawa\""
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h02-knights-knaves",
+      "split": "holdout",
+      "category": "general_reasoning",
+      "routedCategory": "unknown",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:46:38.008Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_050b1712ad7b4ff59f960365e070fde2"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 402.2323000000324,
+      "latencyMs": 7133.644099999918,
+      "inputTokens": 164,
+      "outputTokens": 442,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"knave, knight, knave\", expected \"knave, knight, knave\""
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h03-train-arrival",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "unknown",
+      "routedComplexity": "low",
+      "run": 1,
+      "startedAt": "2026-12-06T14:46:45.142Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_8317990c7cd542a1acccca4ed50833ff"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 357.57909999997355,
+      "latencyMs": 2748.5847000000067,
+      "inputTokens": 108,
+      "outputTokens": 218,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"13:25\""
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h04-twin-prime-sum",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:46:47.892Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_0f29081d413147b8943f8ae25180c28b"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 344.31569999991916,
+      "latencyMs": 6826.132500000065,
+      "inputTokens": 88,
+      "outputTokens": 358,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 236, expected 236"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h05-roman",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T14:46:54.719Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_8a77448adfba49fb996a2b05f82f9b14"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 356.58580000000075,
+      "latencyMs": 10646.942899999907,
+      "inputTokens": 154,
+      "outputTokens": 277,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h06-lru-cache",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "very_high",
+      "run": 1,
+      "startedAt": "2026-12-06T14:47:05.532Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_186b8142239946469fec6fda63128a26"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 421.7033999999985,
+      "latencyMs": 8228.41559999995,
+      "inputTokens": 192,
+      "outputTokens": 446,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h07-fix-binary-search",
+      "split": "holdout",
+      "category": "code_debugging",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:47:13.881Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_53a474d86f934678b3acc1e50773465b"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 2382.0213999999687,
+      "latencyMs": 4843.793999999994,
+      "inputTokens": 321,
+      "outputTokens": 227,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h08-review-pagination",
+      "split": "holdout",
+      "category": "code_review",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T14:47:18.905Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_6cafeae8caf245d0acd56bc48f4a5b6a"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 430.60739999986254,
+      "latencyMs": 1063.626500000013,
+      "inputTokens": 235,
+      "outputTokens": 62,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 6, expected 6"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h09-invoice-json",
+      "split": "holdout",
+      "category": "structured_output",
+      "routedCategory": "mathematics",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:47:19.969Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_6c2dfc03a44447c8899586a0a8201e2c"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 391.3185999998823,
+      "latencyMs": 1392.810599999968,
+      "inputTokens": 227,
+      "outputTokens": 72,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "all fields match"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h10-agent-slugify",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "coding",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:47:21.363Z",
+      "modelPerTurn": [
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_2e41a737fa1b4a638b919589fb9af295",
+        "req_e5d842dadc1c4b66b741920f0ab78cff",
+        "req_9e47aa8fb407487a83d6740fbd2d9fda",
+        "req_4e111bdaed91429fbca1f4f25f42d95c",
+        "req_08b9b7224f164e4ebaeed259ae9023f3",
+        "req_77cd1e0be3414117b97b5152ca051f47",
+        "req_cea5cc1b48c442dd810b3761ded86ba1",
+        "req_bb5410011977435591180162f5569f5d",
+        "req_f6e2cb2850b641d9bd5581b1f2a13c11",
+        "req_d489192fb4bf40f081d36a6ce0da5298",
+        "req_f4442dc22ec64d51bb604f78ab3141ef",
+        "req_0578baabf9c84b4ba04d4d83f8287a58"
+      ],
+      "turns": 12,
+      "toolCalls": 12,
+      "retries": 0,
+      "ttftMs": 781.4413000000641,
+      "latencyMs": 66942.70010000048,
+      "inputTokens": 28712,
+      "outputTokens": 3174,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "tool_calls",
+      "status": "incomplete",
+      "detail": "tests fail (exit 1); ended by max_turns after 12 turns",
+      "testOutputTail": "✔ basic (1.8915ms)\n✖ whitespace, punctuation and separators collapse to single hyphens (1.5399ms)\n✔ accents are removed (0.5291ms)\n✔ maxLength cuts at a word boundary (0.2247ms)\nℹ tests 4\nℹ suites 0\nℹ pass 3\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 27.2687\n\n✖ failing tests:\n\ntest at test\\slugify.test.mjs:11:1\n✖ whitespace, punctuation and separators collapse to single hyphens (1.5399ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  \n  + 'what-s-new'\n  - 'whats-new'\n         ^\n  \n      at TestContext.<anonymous> (file:///C:/Users/Manne%20Rithvik/AppData/Local/Temp/routy-bench-YTe6rB/test/slugify.test.mjs:15:10)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1325:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)\n      at Test.postRun (node:internal/test_runner/test:1465:19)\n      at Test.run (node:internal/test_runner/test:1390:12)\n      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: 'what-s-new',\n    expected: 'whats-new',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h11-agent-csv",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:48:28.623Z",
+      "modelPerTurn": [
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_e7732001a65a43088a005acdcdc1c766",
+        "req_abaf107f4c7e4a8683548c7e3ed9fecb",
+        "req_67de50d89e224067af19b43252cd4974",
+        "req_ada723434bbb4e3f811d4ae09771cff4",
+        "req_49c74c27c2894d679282dcf0e00b4cbd"
+      ],
+      "turns": 5,
+      "toolCalls": 4,
+      "retries": 0,
+      "ttftMs": 586.8212999999523,
+      "latencyMs": 21448.62089999998,
+      "inputTokens": 5544,
+      "outputTokens": 941,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass; ended by final_answer after 5 turns"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h12-long-employees",
+      "split": "holdout",
+      "category": "long_context",
+      "routedCategory": "mathematics",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T14:48:50.403Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_8dea024a7581430da228ca031f0224ba"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1932.6519000004046,
+      "latencyMs": 175745.80090000015,
+      "inputTokens": 43251,
+      "outputTokens": 8192,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "length",
+      "status": "incomplete",
+      "detail": "truncated at max_tokens=8192"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h01-capital",
+      "split": "holdout",
+      "category": "simple_qa",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "low",
+      "run": 2,
+      "startedAt": "2026-12-06T14:51:46.139Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_6a5397ec84c7460b9c59eb32e6ae56b9"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 370.22409999975935,
+      "latencyMs": 2885.3549999999814,
+      "inputTokens": 72,
+      "outputTokens": 77,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"Ottawa\", expected \"Ottawa\""
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h02-knights-knaves",
+      "split": "holdout",
+      "category": "general_reasoning",
+      "routedCategory": "unknown",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:51:49.025Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_cde0b9d6e15448b097f93a1e7b05a2ea"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 418.1610999996774,
+      "latencyMs": 9355.976099999622,
+      "inputTokens": 164,
+      "outputTokens": 591,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"knave, knight, knave\", expected \"knave, knight, knave\""
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h03-train-arrival",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "unknown",
+      "routedComplexity": "low",
+      "run": 2,
+      "startedAt": "2026-12-06T14:51:58.383Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_8083c1ced7804531afe14923181222ea"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 379.0136000001803,
+      "latencyMs": 6017.9375,
+      "inputTokens": 108,
+      "outputTokens": 238,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"13:25\""
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h04-twin-prime-sum",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:52:04.407Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_c075f80c46ed48908e536c3b992b5ecd"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 367.36830000020564,
+      "latencyMs": 9471.420600000303,
+      "inputTokens": 88,
+      "outputTokens": 405,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 236, expected 236"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h05-roman",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T14:52:13.880Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_d5ce374659b44d55b8a6d9327b3147e5"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 331.32239999994636,
+      "latencyMs": 4602.49850000022,
+      "inputTokens": 154,
+      "outputTokens": 353,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h06-lru-cache",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "very_high",
+      "run": 2,
+      "startedAt": "2026-12-06T14:52:18.655Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_cd3564964e774a0980e571267007b778"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 409.63580000028014,
+      "latencyMs": 6180.26630000025,
+      "inputTokens": 192,
+      "outputTokens": 417,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h07-fix-binary-search",
+      "split": "holdout",
+      "category": "code_debugging",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:52:25.002Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_903644f4ed5844639b74318d655b64f8"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 555.3237000000663,
+      "latencyMs": 4400.803500000387,
+      "inputTokens": 321,
+      "outputTokens": 233,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h08-review-pagination",
+      "split": "holdout",
+      "category": "code_review",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T14:52:29.564Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_3efa04019d7f445e80b798d804c455e9"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 405.2872999999672,
+      "latencyMs": 1101.6422000001185,
+      "inputTokens": 235,
+      "outputTokens": 77,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 6, expected 6"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h09-invoice-json",
+      "split": "holdout",
+      "category": "structured_output",
+      "routedCategory": "mathematics",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:52:30.667Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_ef68daf6b570460b988778c939b2b376"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 868.3138999999501,
+      "latencyMs": 3610.905599999707,
+      "inputTokens": 227,
+      "outputTokens": 72,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "all fields match"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h10-agent-slugify",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "coding",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:52:34.279Z",
+      "modelPerTurn": [
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_1d27287beccb4976b971e11e00ef3a62",
+        "req_58ab25afd6274166a7861949a69584c2",
+        "req_bb7b57445cb24246808dd0fde7df6973",
+        "req_6c227f0c84c5430d8c154a61a7b44703",
+        "req_a03fe27c9ea444c4827c553273fc79fa",
+        "req_77ad3c61ca994c8ea5ca09d6deaacd1f",
+        "req_b544697dec3241138d9d8fc2e5dcb947",
+        "req_4347f21fcf064ed2a80caf431547b2af",
+        "req_5ca6a4ee4bcd412f952901de15eaaadd"
+      ],
+      "turns": 9,
+      "toolCalls": 8,
+      "retries": 0,
+      "ttftMs": 629.4589000004344,
+      "latencyMs": 26989.30700000003,
+      "inputTokens": 19007,
+      "outputTokens": 1706,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass; ended by final_answer after 9 turns"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h11-agent-csv",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T14:53:01.934Z",
+      "modelPerTurn": [
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_ab0ba63f550d431c9f77c28a368d722e",
+        "req_a70487fbb82d436dbeba6ca17f1197cc",
+        "req_8f037b0e34814ae69cf956a96c404faf",
+        "req_b56630148ee74a36847bb240a04dc0e2",
+        "req_81f5bf7d3d374262a64c9e3af139065c"
+      ],
+      "turns": 5,
+      "toolCalls": 4,
+      "retries": 0,
+      "ttftMs": 543.9550000000745,
+      "latencyMs": 10685.350800000597,
+      "inputTokens": 5512,
+      "outputTokens": 888,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass; ended by final_answer after 5 turns"
+    },
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "h12-long-employees",
+      "split": "holdout",
+      "category": "long_context",
+      "routedCategory": "mathematics",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T14:53:12.922Z",
+      "modelPerTurn": [
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_c6fb6436f2f145228b5929939eb08c3b"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1981.9422999997623,
+      "latencyMs": 158673.43019999983,
+      "inputTokens": 43251,
+      "outputTokens": 8192,
+      "reasoningTokens": 0,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "length",
+      "status": "incomplete",
+      "detail": "truncated at max_tokens=8192"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h01-capital",
+      "split": "holdout",
+      "category": "simple_qa",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "low",
+      "run": 1,
+      "startedAt": "2026-12-06T14:56:21.615Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_b86d4c889f31490da4f753a4838351b8"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 391.78979999991134,
+      "latencyMs": 2018.505700000096,
+      "inputTokens": 48,
+      "outputTokens": 312,
+      "reasoningTokens": 265,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"Ottawa\", expected \"Ottawa\""
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h02-knights-knaves",
+      "split": "holdout",
+      "category": "general_reasoning",
+      "routedCategory": "unknown",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:56:23.635Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_4d33e35e96bf49b0998653e5bfd849dc"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1045.2108000000007,
+      "latencyMs": 5975.425999999978,
+      "inputTokens": 137,
+      "outputTokens": 914,
+      "reasoningTokens": 662,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"knave, knight, knave\", expected \"knave, knight, knave\""
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h03-train-arrival",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "unknown",
+      "routedComplexity": "low",
+      "run": 1,
+      "startedAt": "2026-12-06T14:56:29.612Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_436a9bced18b4e6c9f79eb149af4eebf"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 416.45039999997243,
+      "latencyMs": 3612.663900000043,
+      "inputTokens": 85,
+      "outputTokens": 584,
+      "reasoningTokens": 476,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"13:25\""
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h04-twin-prime-sum",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:56:33.226Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_b0a718535ca8429997fe3e430fe4f805"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 421.85069999983534,
+      "latencyMs": 6978.566899999976,
+      "inputTokens": 63,
+      "outputTokens": 1154,
+      "reasoningTokens": 897,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 236, expected 236"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h05-roman",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T14:56:40.206Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_64e61214add44201a362262b51e8275c"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 405.3251999998465,
+      "latencyMs": 8273.534099999815,
+      "inputTokens": 131,
+      "outputTokens": 1520,
+      "reasoningTokens": 1294,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h06-lru-cache",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "very_high",
+      "run": 1,
+      "startedAt": "2026-12-06T14:56:48.622Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_bf2ea9f4bb4e4afc8e0267fa83c2bf10"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 409.5547000002116,
+      "latencyMs": 17687.729700000025,
+      "inputTokens": 172,
+      "outputTokens": 2543,
+      "reasoningTokens": 2363,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h07-fix-binary-search",
+      "split": "holdout",
+      "category": "code_debugging",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:57:06.464Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_2616c7e6a93f4a93a652486166689bd0"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 382.0126999998465,
+      "latencyMs": 45617.96900000004,
+      "inputTokens": 273,
+      "outputTokens": 5741,
+      "reasoningTokens": 5534,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h08-review-pagination",
+      "split": "holdout",
+      "category": "code_review",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T14:57:52.271Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_f7e7cd57ca5d4bdfaa9ca096aefc2fb9"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 425.8582999999635,
+      "latencyMs": 5126.007100000046,
+      "inputTokens": 206,
+      "outputTokens": 744,
+      "reasoningTokens": 653,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 6, expected 6"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h09-invoice-json",
+      "split": "holdout",
+      "category": "structured_output",
+      "routedCategory": "mathematics",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:57:57.398Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_6db060d165714750ba15d6e46a4966e3"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 412.47469999967143,
+      "latencyMs": 8318.662500000093,
+      "inputTokens": 186,
+      "outputTokens": 1056,
+      "reasoningTokens": 987,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "all fields match"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h10-agent-slugify",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "coding",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:58:05.718Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_7ac112f0bd2744849c695ca225197b61",
+        "req_2d638cc2989e47e0a09223c0529dcc2d",
+        "req_bdc9f6732113467a9a0384a3f8cc4ccb",
+        "req_6513093d24d04bc49913f33029ab2499",
+        "req_5cd9ef2e7cf84085a857549c0d047f33",
+        "req_11cfeddad1b24d3f8ce47dfae2d45bc7",
+        "req_3223819a35fe46978c63daf730bdc7bf",
+        "req_17b3c9942f294fb3b986065153eaa098",
+        "req_8c5eb796b3f34b789b920339297264a9",
+        "req_b7082e5a5389498faeff2b377a3eb051",
+        "req_a1fc64b0601a432285ab3f23ccb6041b",
+        "req_adfbc89909104ea79d29e0e53fcf1a5e"
+      ],
+      "turns": 12,
+      "toolCalls": 13,
+      "retries": 0,
+      "ttftMs": 530.8864000001922,
+      "latencyMs": 86313.73680000007,
+      "inputTokens": 49549,
+      "outputTokens": 7015,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "tool_calls",
+      "status": "incomplete",
+      "detail": "tests fail (exit 1); ended by max_turns after 12 turns",
+      "testOutputTail": "ik/AppData/Local/Temp/routy-bench-A17Gvg/test/slugify.test.mjs:15:10)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1325:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)\n      at Test.postRun (node:internal/test_runner/test:1465:19)\n      at Test.run (node:internal/test_runner/test:1390:12)\n      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: 'what-s-new',\n    expected: 'whats-new',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n\ntest at test\\slugify.test.mjs:23:1\n✖ maxLength cuts at a word boundary (0.3236ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  'the' !== 'the-quick'\n  \n      at TestContext.<anonymous> (file:///C:/Users/Manne%20Rithvik/AppData/Local/Temp/routy-bench-A17Gvg/test/slugify.test.mjs:25:10)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1325:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)\n      at Test.postRun (node:internal/test_runner/test:1465:19)\n      at Test.run (node:internal/test_runner/test:1390:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: 'the',\n    expected: 'the-quick',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h11-agent-csv",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T14:59:33.017Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_a9adb9e917ce4d5e9e93a71bbf40714e",
+        "req_746a2344005447aa8045c944727d1df7",
+        "req_e2bb04705d6c43008c6a62696b4bffd8"
+      ],
+      "turns": 3,
+      "toolCalls": 3,
+      "retries": 0,
+      "ttftMs": 447.35949999978766,
+      "latencyMs": 67334.42040000018,
+      "inputTokens": 2446,
+      "outputTokens": 8310,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "length",
+      "status": "incomplete",
+      "detail": "tests fail (exit 1); ended by truncated after 3 turns",
+      "testOutputTail": "runner/test:1325:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)\n      at Test.postRun (node:internal/test_runner/test:1465:19)\n      at Test.run (node:internal/test_runner/test:1390:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: [Array],\n    expected: [],\n    operator: 'deepStrictEqual',\n    diff: 'simple'\n  }\n\ntest at test\\csv.test.mjs:23:1\n✖ toObjects (0.6275ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\n  + actual - expected\n  \n    [\n      {\n        id: '1',\n  +     name: '\"Doe'\n  -     name: 'Doe, Jane'\n      },\n      {\n        id: '2',\n        name: 'Bob'\n      },\n  +   {\n  +     id: '',\n  +     name: undefined\n  +   }\n    ]\n  \n      at TestContext.<anonymous> (file:///C:/Users/Manne%20Rithvik/AppData/Local/Temp/routy-bench-apPEyR/test/csv.test.mjs:24:10)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1325:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)\n      at Test.postRun (node:internal/test_runner/test:1465:19)\n      at Test.run (node:internal/test_runner/test:1390:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: [Array],\n    expected: [Array],\n    operator: 'deepStrictEqual',\n    diff: 'simple'\n  }\n"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h12-long-employees",
+      "split": "holdout",
+      "category": "long_context",
+      "routedCategory": "mathematics",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T15:00:40.543Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_294d7cc715fc4049b061ee05312b9629"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1569.278799999971,
+      "latencyMs": 63693.99679999985,
+      "inputTokens": 42263,
+      "outputTokens": 8192,
+      "reasoningTokens": 8192,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "length",
+      "status": "incomplete",
+      "detail": "truncated at max_tokens=8192"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h01-capital",
+      "split": "holdout",
+      "category": "simple_qa",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "low",
+      "run": 2,
+      "startedAt": "2026-12-06T15:01:44.239Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_3b5436f008844573967fa22733a4185d"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 422.4983000000939,
+      "latencyMs": 3844.9142999998294,
+      "inputTokens": 48,
+      "outputTokens": 290,
+      "reasoningTokens": 239,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"Ottawa\", expected \"Ottawa\""
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h02-knights-knaves",
+      "split": "holdout",
+      "category": "general_reasoning",
+      "routedCategory": "unknown",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:01:48.084Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_b637d072403c4e20a1ab364ee421f241"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 420.43960000015795,
+      "latencyMs": 16076.797999999952,
+      "inputTokens": 137,
+      "outputTokens": 890,
+      "reasoningTokens": 666,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"knave, knight, knave\", expected \"knave, knight, knave\""
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h03-train-arrival",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "unknown",
+      "routedComplexity": "low",
+      "run": 2,
+      "startedAt": "2026-12-06T15:02:04.162Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_fdf367ba7ba7415393f66025feeb48b9"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 434.98219999996945,
+      "latencyMs": 6182.943299999926,
+      "inputTokens": 85,
+      "outputTokens": 582,
+      "reasoningTokens": 474,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"13:25\""
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h04-twin-prime-sum",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:02:10.346Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_1f5dba9e353e41ed9b50ba6f73320847"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 405.5973000000231,
+      "latencyMs": 19934.046399999876,
+      "inputTokens": 63,
+      "outputTokens": 2684,
+      "reasoningTokens": 1630,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 236, expected 236"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h05-roman",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T15:02:30.281Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_14d96b5ed21b4f95b3cb13c3571d974f"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 400.9309999998659,
+      "latencyMs": 15075.501699999906,
+      "inputTokens": 131,
+      "outputTokens": 1925,
+      "reasoningTokens": 1616,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h06-lru-cache",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "very_high",
+      "run": 2,
+      "startedAt": "2026-12-06T15:02:45.528Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_ebd0b9c4694642068fcb0402ede47de2"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 939.009100000374,
+      "latencyMs": 52006.002800000366,
+      "inputTokens": 172,
+      "outputTokens": 4157,
+      "reasoningTokens": 3960,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "failed",
+      "detail": "tests fail (exit 1)",
+      "testOutputTail": "221ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  2 !== undefined\n  \n      at TestContext.<anonymous> (file:///C:/Users/Manne%20Rithvik/AppData/Local/Temp/routy-bench-V5DlRp/solution.test.mjs:11:10)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1325:25)\n      at Test.start (node:internal/test_runner/test:1191:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:385:17) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: 2,\n    expected: undefined,\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n\ntest at solution.test.mjs:17:1\n✖ updating refreshes recency without growing (0.5403ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  undefined !== 10\n  \n      at TestContext.<anonymous> (file:///C:/Users/Manne%20Rithvik/AppData/Local/Temp/routy-bench-V5DlRp/solution.test.mjs:23:10)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1325:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)\n      at Test.postRun (node:internal/test_runner/test:1465:19)\n      at Test.run (node:internal/test_runner/test:1390:12)\n      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: undefined,\n    expected: 10,\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h07-fix-binary-search",
+      "split": "holdout",
+      "category": "code_debugging",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:03:37.700Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_82f8172a443044b2844e3263c2526c15"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 443.1030000001192,
+      "latencyMs": 110056.95660000015,
+      "inputTokens": 273,
+      "outputTokens": 6083,
+      "reasoningTokens": 5876,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h08-review-pagination",
+      "split": "holdout",
+      "category": "code_review",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T15:05:27.892Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_f218009a12db429d9e4178132651e5d1"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1074.9556999998167,
+      "latencyMs": 5733.458999999799,
+      "inputTokens": 206,
+      "outputTokens": 782,
+      "reasoningTokens": 652,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 6, expected 6"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h09-invoice-json",
+      "split": "holdout",
+      "category": "structured_output",
+      "routedCategory": "mathematics",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:05:33.627Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_22ad5eb82d1f42ecbcb7e62e93f1fd36"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1103.4111999999732,
+      "latencyMs": 8060.038900000043,
+      "inputTokens": 186,
+      "outputTokens": 1040,
+      "reasoningTokens": 971,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "all fields match"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h10-agent-slugify",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "coding",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:05:41.689Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_0dde723931fd466a802b6b9b307bd1a3",
+        "req_425d8647c0374a28acdbb3f2e0fd0403",
+        "req_fec77e978c38418e8a0467d7024f407d",
+        "req_a86d58d71c2f46bb82ccdcd1306adce0",
+        "req_35e8f9edddab47b0a077a6d00fbe9b66",
+        "req_b33a0b38445743e38930d39cad498cb2",
+        "req_682999fc102740f082df7c8cbd340141",
+        "req_79be20aefe4545648c496354a775cb76",
+        "req_08a6efbb2fdd4dd591d3511acdacb378",
+        "req_e569feb310ac40c19d0fa497f6f8050c",
+        "req_3d76b491bc7e4c9880120c7e5ddf3ad1",
+        "req_a890b20d2c104ef9b79fc4b08d188cf2"
+      ],
+      "turns": 12,
+      "toolCalls": 13,
+      "retries": 0,
+      "ttftMs": 486.01410000026226,
+      "latencyMs": 80021.2554999995,
+      "inputTokens": 40792,
+      "outputTokens": 9837,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "tool_calls",
+      "status": "incomplete",
+      "detail": "tests fail (exit 1); ended by max_turns after 12 turns",
+      "testOutputTail": "✔ basic (2.1239ms)\n✔ whitespace, punctuation and separators collapse to single hyphens (0.2871ms)\n✔ accents are removed (0.251ms)\n✖ maxLength cuts at a word boundary (1.2972ms)\nℹ tests 4\nℹ suites 0\nℹ pass 3\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 23.0508\n\n✖ failing tests:\n\ntest at test\\slugify.test.mjs:23:1\n✖ maxLength cuts at a word boundary (1.2972ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  \n  + 'brown'\n  - 'the-quick'\n  \n      at TestContext.<anonymous> (file:///C:/Users/Manne%20Rithvik/AppData/Local/Temp/routy-bench-yADOZx/test/slugify.test.mjs:24:10)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1325:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)\n      at Test.postRun (node:internal/test_runner/test:1465:19)\n      at Test.run (node:internal/test_runner/test:1390:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: 'brown',\n    expected: 'the-quick',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h11-agent-csv",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:07:02.579Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning",
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_02fe095f96b748bb8187e969f3ce0462",
+        "req_d4c6eb3447dc433cb462903573c4e6a2",
+        "req_0c03fb3e3d9a4c83b26c33c941402959",
+        "req_2fffa15f87334710a452d3bfeb23a8d4",
+        "req_9901ecf3a7ef4788bbf181b5fe514105",
+        "req_78d620a2cbe1482e9c44df37cd9ec7d9",
+        "req_b0e9e8ddd48d44b9a67a0d55afa110b9",
+        "req_417f266bef4b4a20861df44d792f9eba",
+        "req_87043815f4824696b43b63417891d323",
+        "req_48f96ceeac0b4c41b1f0eaf2214a5f6b",
+        "req_1d5dc9c1cc6a4b57a0c293c8f5c7352d",
+        "req_454d26cfedb84db9b824ee916697a675",
+        "req_249a01da24ad4dbabb288a132e639199",
+        "req_d0cfcefe5a404883871eb4ea4fcfd825"
+      ],
+      "turns": 14,
+      "toolCalls": 15,
+      "retries": 0,
+      "ttftMs": 483.3321999995969,
+      "latencyMs": 81956.03429999994,
+      "inputTokens": 68174,
+      "outputTokens": 10780,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "tool_calls",
+      "status": "incomplete",
+      "detail": "tests fail (exit 1); ended by max_turns after 14 turns",
+      "testOutputTail": "✔ simple rows, trailing newline (2.2613ms)\n✔ CRLF line endings (0.1926ms)\n✔ quoted fields with commas, escaped quotes and newlines (0.1708ms)\n✖ empty fields (1.3325ms)\n✔ toObjects (0.2597ms)\nℹ tests 5\nℹ suites 0\nℹ pass 4\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 27.267\n\n✖ failing tests:\n\ntest at test\\csv.test.mjs:18:1\n✖ empty fields (1.3325ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\n  + actual - expected\n  ... Skipped lines\n  \n    [\n      [\n        'a',\n        '',\n        'c'\n  ...\n        '',\n  -     ''\n      ]\n    ]\n  \n      at TestContext.<anonymous> (file:///C:/Users/Manne%20Rithvik/AppData/Local/Temp/routy-bench-I94oz4/test/csv.test.mjs:19:10)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1325:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)\n      at Test.postRun (node:internal/test_runner/test:1465:19)\n      at Test.run (node:internal/test_runner/test:1390:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: [Array],\n    expected: [Array],\n    operator: 'deepStrictEqual',\n    diff: 'simple'\n  }\n"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-lightning",
+      "taskId": "h12-long-employees",
+      "split": "holdout",
+      "category": "long_context",
+      "routedCategory": "mathematics",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T15:08:25.291Z",
+      "modelPerTurn": [
+        "nim-nemotron-lightning"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_70c0cb75d68a4d87a324626cbd44d4c3"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 785.091599999927,
+      "latencyMs": 53967.35380000016,
+      "inputTokens": 42263,
+      "outputTokens": 8192,
+      "reasoningTokens": 8192,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "length",
+      "status": "incomplete",
+      "detail": "truncated at max_tokens=8192"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h01-capital",
+      "split": "holdout",
+      "category": "simple_qa",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "low",
+      "run": 1,
+      "startedAt": "2026-12-06T15:09:49.269Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_3785e1a57b0049bcae00a21da9a2eea8"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 568.8516000001691,
+      "latencyMs": 2242.8903000000864,
+      "inputTokens": 209,
+      "outputTokens": 105,
+      "reasoningTokens": 39,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"Ottawa\", expected \"Ottawa\""
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h02-knights-knaves",
+      "split": "holdout",
+      "category": "general_reasoning",
+      "routedCategory": "unknown",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T15:09:51.512Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_28070f841f72462ab33e64c0eb089988"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 22297.130900000222,
+      "latencyMs": 49659.91839999985,
+      "inputTokens": 297,
+      "outputTokens": 743,
+      "reasoningTokens": 480,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"knave, knight, knave\", expected \"knave, knight, knave\""
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h03-train-arrival",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "unknown",
+      "routedComplexity": "low",
+      "run": 1,
+      "startedAt": "2026-12-06T15:10:41.173Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_00805eab683a47f39074ee055ea56c8a"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 498.41419999999925,
+      "latencyMs": 14844.32779999962,
+      "inputTokens": 241,
+      "outputTokens": 252,
+      "reasoningTokens": 171,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"13:25\""
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h04-twin-prime-sum",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T15:10:56.019Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_e1aba01023a74640b3e7938d1f69043b"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1330.5433000000194,
+      "latencyMs": 30061.32970000012,
+      "inputTokens": 222,
+      "outputTokens": 702,
+      "reasoningTokens": 511,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 236, expected 236"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h05-roman",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T15:11:26.081Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_092f0d69c5d14a67b667d118a2453c83"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 6433.081599999685,
+      "latencyMs": 42590.79960000003,
+      "inputTokens": 284,
+      "outputTokens": 735,
+      "reasoningTokens": 520,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h06-lru-cache",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "very_high",
+      "run": 1,
+      "startedAt": "2026-12-06T15:12:08.839Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_67fa2ac4b92a44b5ad162eaf4cf5e20b"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 804.9501000000164,
+      "latencyMs": 31656.46299999999,
+      "inputTokens": 329,
+      "outputTokens": 1339,
+      "reasoningTokens": 1162,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h07-fix-binary-search",
+      "split": "holdout",
+      "category": "code_debugging",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T15:12:40.665Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_b38f30d10ef8403094317f3acad41fa7"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 646.7145000002347,
+      "latencyMs": 28071.18619999988,
+      "inputTokens": 433,
+      "outputTokens": 1607,
+      "reasoningTokens": 1403,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h08-review-pagination",
+      "split": "holdout",
+      "category": "code_review",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T15:13:08.931Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_98165496e54140ce83d9de8ad68a63d8"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 956.5232000001706,
+      "latencyMs": 30137.927399999928,
+      "inputTokens": 365,
+      "outputTokens": 435,
+      "reasoningTokens": 304,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 6, expected 6"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h09-invoice-json",
+      "split": "holdout",
+      "category": "structured_output",
+      "routedCategory": "mathematics",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T15:13:39.070Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_e590707bf9e14330a5c2830909563eda"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 11443.579100000206,
+      "latencyMs": 13709.461000000127,
+      "inputTokens": 324,
+      "outputTokens": 219,
+      "reasoningTokens": 163,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "all fields match"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h10-agent-slugify",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "coding",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T15:13:52.780Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_824998e24b4a4933b1abc8929d3c1b18",
+        "req_cd1c1b0eea774d63861c7f44c0293368",
+        "req_9fc1e6a8d6154730be6d767ac71b8467",
+        "req_edef87af1e254334923dc2cb81fb7c9f",
+        "req_1c669a6c06f44e938236622db3bb35b8",
+        "req_5d564e1908d5403c8d91f8002653cadd",
+        "req_cb92eea4e61b46859c0bc1ae22148184"
+      ],
+      "turns": 7,
+      "toolCalls": 8,
+      "retries": 0,
+      "ttftMs": 5753.582799999975,
+      "latencyMs": 55180.32929999987,
+      "inputTokens": 11592,
+      "outputTokens": 2829,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass; ended by final_answer after 7 turns"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h11-agent-csv",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T15:14:48.438Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_34dfa2b7397b4cab8c8bf315a060bfb5",
+        "req_ef5cd4a3645140a1965edd7fe5b009f3",
+        "req_c615d3e4e5454f6ba45d5e18bd6212c6",
+        "req_8abbc9d6f94641ceb19ddede3c5ce023",
+        "req_9d9e757510454d4ba7c8dc019ad02c55",
+        "req_375cdf8d97244509b0f1e9930098ce8e"
+      ],
+      "turns": 6,
+      "toolCalls": 7,
+      "retries": 1,
+      "ttftMs": 25212.912300000433,
+      "latencyMs": 132635.40350000095,
+      "inputTokens": 11208,
+      "outputTokens": 3367,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass; ended by final_answer after 6 turns"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h12-long-employees",
+      "split": "holdout",
+      "category": "long_context",
+      "routedCategory": "mathematics",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T15:17:06.724Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_9d54d94afd8a4373bd7c6a9df9cac122"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 2285.774799999781,
+      "latencyMs": 114954.24910000013,
+      "inputTokens": 29039,
+      "outputTokens": 8192,
+      "reasoningTokens": 8191,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "length",
+      "status": "incomplete",
+      "detail": "truncated at max_tokens=8192"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h01-capital",
+      "split": "holdout",
+      "category": "simple_qa",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "low",
+      "run": 2,
+      "startedAt": "2026-12-06T15:19:01.676Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_694e8de2414a43bea2e964c355105588"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 11339.947399999946,
+      "latencyMs": 12850.850700000301,
+      "inputTokens": 209,
+      "outputTokens": 98,
+      "reasoningTokens": 39,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"Ottawa\", expected \"Ottawa\""
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h02-knights-knaves",
+      "split": "holdout",
+      "category": "general_reasoning",
+      "routedCategory": "unknown",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:19:14.528Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_9b9dd26e96ec4f6eb6f96a5f1dfc5c9f"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1651.0545999999158,
+      "latencyMs": 11534.77069999976,
+      "inputTokens": 297,
+      "outputTokens": 780,
+      "reasoningTokens": 475,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"knave, knight, knave\", expected \"knave, knight, knave\""
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h03-train-arrival",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "unknown",
+      "routedComplexity": "low",
+      "run": 2,
+      "startedAt": "2026-12-06T15:19:26.064Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_44eb3a554b424f4da13dcb88f22a394a"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1256.1507999999449,
+      "latencyMs": 4180.905600000173,
+      "inputTokens": 241,
+      "outputTokens": 237,
+      "reasoningTokens": 153,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"13:25\""
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h04-twin-prime-sum",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:19:30.246Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_72a7381e8a084c4a8981b22de66dff6b"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 563.9320999998599,
+      "latencyMs": 24507.936400000006,
+      "inputTokens": 222,
+      "outputTokens": 833,
+      "reasoningTokens": 594,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 236, expected 236"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h05-roman",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T15:19:54.756Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_81e703a59dd546348858be319fed5d32"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 3742.218799999915,
+      "latencyMs": 33384.11599999992,
+      "inputTokens": 284,
+      "outputTokens": 656,
+      "reasoningTokens": 458,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h06-lru-cache",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "very_high",
+      "run": 2,
+      "startedAt": "2026-12-06T15:20:28.447Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_54ca51528e5e4c8fbea57e28bdaf3800"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 2286.5759999998845,
+      "latencyMs": 39831.55910000019,
+      "inputTokens": 329,
+      "outputTokens": 957,
+      "reasoningTokens": 791,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h07-fix-binary-search",
+      "split": "holdout",
+      "category": "code_debugging",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:21:08.496Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_a3a549ee9ea649f19b145da2501bb42f"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 938.1053000004031,
+      "latencyMs": 55646.722700000275,
+      "inputTokens": 433,
+      "outputTokens": 2194,
+      "reasoningTokens": 1974,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h08-review-pagination",
+      "split": "holdout",
+      "category": "code_review",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T15:22:04.363Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_ebdb94cced684a5dbedf71c66a07fae2"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 2108.2563999998383,
+      "latencyMs": 22168.201600000262,
+      "inputTokens": 365,
+      "outputTokens": 629,
+      "reasoningTokens": 417,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 6, expected 6"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h09-invoice-json",
+      "split": "holdout",
+      "category": "structured_output",
+      "routedCategory": "mathematics",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:22:26.532Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_700fc4a6b5a0428cba5f9df475f4ef33"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 924.4095999998972,
+      "latencyMs": 2329.8794999998063,
+      "inputTokens": 324,
+      "outputTokens": 174,
+      "reasoningTokens": 118,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "all fields match"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h10-agent-slugify",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "coding",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:22:28.863Z",
+      "modelPerTurn": [
+        null
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_0ceafa3733e245b68572893389023452"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": null,
+      "latencyMs": 254.2585999998264,
+      "inputTokens": null,
+      "outputTokens": null,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": null,
+      "status": "error",
+      "detail": "turn 1: provider_unavailable: The upstream provider is currently unavailable.",
+      "errorCode": "provider_unavailable",
+      "httpStatus": 503
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h11-agent-csv",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:22:29.128Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash",
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_eeca3fab8bdf4ef69111e8f52f4963c3",
+        "req_816095b589d04f548de03a70ddb36510",
+        "req_b5fa4c9b2d1644c58156a6915b83e887",
+        "req_0957c961189d438e8cc64e4ee3218b6d"
+      ],
+      "turns": 4,
+      "toolCalls": 5,
+      "retries": 1,
+      "ttftMs": 1144.9777000001632,
+      "latencyMs": 167870.8067999999,
+      "inputTokens": 5814,
+      "outputTokens": 2341,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass; ended by final_answer after 4 turns"
+    },
+    {
+      "strategy": "fixed:nim-minimax-m3.1-flash",
+      "taskId": "h12-long-employees",
+      "split": "holdout",
+      "category": "long_context",
+      "routedCategory": "mathematics",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T15:25:22.484Z",
+      "modelPerTurn": [
+        "nim-minimax-m3.1-flash"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_304b3dc63b084d2e86901e30dcae6cdc"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1655.8370999991894,
+      "latencyMs": 103318.93479999993,
+      "inputTokens": 29039,
+      "outputTokens": 8192,
+      "reasoningTokens": 8191,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "length",
+      "status": "incomplete",
+      "detail": "truncated at max_tokens=8192"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h01-capital",
+      "split": "holdout",
+      "category": "simple_qa",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "low",
+      "run": 1,
+      "startedAt": "2026-12-06T15:27:35.805Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_cf303b4ba06b48c6954c1adfa48cbc30"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 516.7730000000447,
+      "latencyMs": 4801.41309999954,
+      "inputTokens": 48,
+      "outputTokens": 128,
+      "reasoningTokens": 92,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"Ottawa\", expected \"Ottawa\""
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h02-knights-knaves",
+      "split": "holdout",
+      "category": "general_reasoning",
+      "routedCategory": "unknown",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T15:27:40.608Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_4edf609b95c14c548aee43f579664a71"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1029.7082000002265,
+      "latencyMs": 12384.721200000495,
+      "inputTokens": 137,
+      "outputTokens": 551,
+      "reasoningTokens": 538,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"knave, knight, knave\", expected \"knave, knight, knave\""
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h03-train-arrival",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "unknown",
+      "routedComplexity": "low",
+      "run": 1,
+      "startedAt": "2026-12-06T15:27:52.998Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_95f056725b904a528cfbf534ee7d3224"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 640.5079000005499,
+      "latencyMs": 6896.784300000407,
+      "inputTokens": 85,
+      "outputTokens": 376,
+      "reasoningTokens": 295,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"13:25\""
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h04-twin-prime-sum",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T15:27:59.896Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_ae023784e30c40418cb7a2fd378040b8"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 493.2389000002295,
+      "latencyMs": 23115.963800000027,
+      "inputTokens": 63,
+      "outputTokens": 1099,
+      "reasoningTokens": 995,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 236, expected 236"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h05-roman",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T15:28:23.016Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_91e2d36749d748fdb24482696fa344d2"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 499.4869999997318,
+      "latencyMs": 7293.81780000031,
+      "inputTokens": 131,
+      "outputTokens": 352,
+      "reasoningTokens": 107,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h06-lru-cache",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "very_high",
+      "run": 1,
+      "startedAt": "2026-12-06T15:28:30.496Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_37d87070b2314fe6b4652da6b0aa69e5"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1465.0484999995679,
+      "latencyMs": 26228.537299999967,
+      "inputTokens": 172,
+      "outputTokens": 883,
+      "reasoningTokens": 437,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h07-fix-binary-search",
+      "split": "holdout",
+      "category": "code_debugging",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T15:28:56.890Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_c1418003b7a146058ff7fc8ada648148"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 470.24759999942034,
+      "latencyMs": 25927.201999999583,
+      "inputTokens": 273,
+      "outputTokens": 1101,
+      "reasoningTokens": 894,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h08-review-pagination",
+      "split": "holdout",
+      "category": "code_review",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T15:29:22.969Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_4548d923a87c4ddeb4a85e075ac1f216"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 699.8938000006601,
+      "latencyMs": 22145.22550000064,
+      "inputTokens": 206,
+      "outputTokens": 595,
+      "reasoningTokens": 533,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 6, expected 6"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h09-invoice-json",
+      "split": "holdout",
+      "category": "structured_output",
+      "routedCategory": "mathematics",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T15:29:45.115Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_23449e9632344493a905054882599c41"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 508.3506999993697,
+      "latencyMs": 9018.958300000057,
+      "inputTokens": 186,
+      "outputTokens": 336,
+      "reasoningTokens": 267,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "all fields match"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h10-agent-slugify",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "coding",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T15:29:54.135Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_3b6e3d458ca54a438b2b732940e419e7",
+        "req_bc1ffb5e79f445d991d5f0bfde325f55",
+        "req_56792843f439477aa1029d3da48456c5",
+        "req_11990ed1e7af408eb0b9b59d7c5058c7",
+        "req_bf8b7524a5b44b9e852fe8e6ed5aebbc",
+        "req_13f64b05241244908206f193e157c538",
+        "req_281acb8a3bc24cb2aacdedd016c7b848",
+        "req_f45d57784d2546bd97aa11b7dd1221b6",
+        "req_0e2e69d732044bb99625c0edec220820",
+        "req_a4428d4bd84f444f86dc368d0829089b",
+        "req_6b6730971983436cbe22fe29681124d3",
+        "req_3ac3c2c86ff64a9cbf2fe9bf1006dce0"
+      ],
+      "turns": 12,
+      "toolCalls": 13,
+      "retries": 0,
+      "ttftMs": 647.6076999995857,
+      "latencyMs": 263966.16610000003,
+      "inputTokens": 39048,
+      "outputTokens": 7744,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "tool_calls",
+      "status": "incomplete",
+      "detail": "tests fail (exit 1); ended by max_turns after 12 turns",
+      "testOutputTail": "✔ basic (2.5545ms)\n✔ whitespace, punctuation and separators collapse to single hyphens (0.1829ms)\n✔ accents are removed (0.1899ms)\n✖ maxLength cuts at a word boundary (0.9734ms)\nℹ tests 4\nℹ suites 0\nℹ pass 3\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 25.9028\n\n✖ failing tests:\n\ntest at test\\slugify.test.mjs:23:1\n✖ maxLength cuts at a word boundary (0.9734ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  'the' !== 'the-quick'\n  \n      at TestContext.<anonymous> (file:///C:/Users/Manne%20Rithvik/AppData/Local/Temp/routy-bench-vWl9K3/test/slugify.test.mjs:25:10)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1325:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)\n      at Test.postRun (node:internal/test_runner/test:1465:19)\n      at Test.run (node:internal/test_runner/test:1390:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: 'the',\n    expected: 'the-quick',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h11-agent-csv",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 1,
+      "startedAt": "2026-12-06T15:34:13.224Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_a927f8a7f938474996210eebf2a4a722",
+        "req_fd4a8d0e2ee64dc3aae4d8a0903891b4",
+        "req_167f19d8bbe541539405fd511a30f1fe",
+        "req_6357ade603be46be8ccfcf91f286fedd",
+        "req_f0b26dc6165f430ba757e541908c9811"
+      ],
+      "turns": 5,
+      "toolCalls": 5,
+      "retries": 0,
+      "ttftMs": 839.973000000231,
+      "latencyMs": 42476.92219999991,
+      "inputTokens": 6422,
+      "outputTokens": 983,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass; ended by final_answer after 5 turns"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h12-long-employees",
+      "split": "holdout",
+      "category": "long_context",
+      "routedCategory": "mathematics",
+      "routedComplexity": "high",
+      "run": 1,
+      "startedAt": "2026-12-06T15:34:56.076Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_8ec61e7bbe964a17bc460c065d0de0ad"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1809.3975999997929,
+      "latencyMs": 177380.0820999993,
+      "inputTokens": 42263,
+      "outputTokens": 8192,
+      "reasoningTokens": 8192,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "length",
+      "status": "incomplete",
+      "detail": "truncated at max_tokens=8192"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h01-capital",
+      "split": "holdout",
+      "category": "simple_qa",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "low",
+      "run": 2,
+      "startedAt": "2026-12-06T15:37:53.459Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_626d134565c3480185a5cdac4134b040"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1005.7358999997377,
+      "latencyMs": 4054.389600000344,
+      "inputTokens": 48,
+      "outputTokens": 123,
+      "reasoningTokens": 87,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"Ottawa\", expected \"Ottawa\""
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h02-knights-knaves",
+      "split": "holdout",
+      "category": "general_reasoning",
+      "routedCategory": "unknown",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:37:57.515Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_dcb512f6b9474d3596cc1a3ead2e3c5a"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 476.5627999994904,
+      "latencyMs": 13700.644899999723,
+      "inputTokens": 137,
+      "outputTokens": 579,
+      "reasoningTokens": 566,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"knave, knight, knave\", expected \"knave, knight, knave\""
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h03-train-arrival",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "unknown",
+      "routedComplexity": "low",
+      "run": 2,
+      "startedAt": "2026-12-06T15:38:11.217Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_d77b7523906a452499ee3fd8b722997e"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 667.7280000001192,
+      "latencyMs": 5861.375800000504,
+      "inputTokens": 85,
+      "outputTokens": 347,
+      "reasoningTokens": 281,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "answer \"13:25\""
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h04-twin-prime-sum",
+      "split": "holdout",
+      "category": "mathematics",
+      "routedCategory": "simple_qa",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:38:17.079Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_f6322b9970854fbf9b3a2d88fa762541"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 464.68479999992996,
+      "latencyMs": 20899.564600000158,
+      "inputTokens": 63,
+      "outputTokens": 1240,
+      "reasoningTokens": 1129,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 236, expected 236"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h05-roman",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T15:38:37.980Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_c05a83f07a5a4b57b6737ea373847545"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1397.0896999994293,
+      "latencyMs": 13554.638100000098,
+      "inputTokens": 131,
+      "outputTokens": 521,
+      "reasoningTokens": 186,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h06-lru-cache",
+      "split": "holdout",
+      "category": "code_generation",
+      "routedCategory": "code_generation",
+      "routedComplexity": "very_high",
+      "run": 2,
+      "startedAt": "2026-12-06T15:38:51.913Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_570e98fd3a584f98a81fa52e5686bd52"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 980.3598999995738,
+      "latencyMs": 48175.042100000195,
+      "inputTokens": 172,
+      "outputTokens": 1480,
+      "reasoningTokens": 1089,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h07-fix-binary-search",
+      "split": "holdout",
+      "category": "code_debugging",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:39:40.305Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_56ef75fdd56147b18f723220ead9f12e"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 476.2434999998659,
+      "latencyMs": 34341.19939999934,
+      "inputTokens": 273,
+      "outputTokens": 1517,
+      "reasoningTokens": 1310,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h08-review-pagination",
+      "split": "holdout",
+      "category": "code_review",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T15:40:14.824Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_3aba995b346148a8bd090317d3fda1e4"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 491.0748999994248,
+      "latencyMs": 11686.36670000013,
+      "inputTokens": 206,
+      "outputTokens": 553,
+      "reasoningTokens": 489,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "got 6, expected 6"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h09-invoice-json",
+      "split": "holdout",
+      "category": "structured_output",
+      "routedCategory": "mathematics",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:40:26.512Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_9a027fb426254c97a2f0aef50818a8e8"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1466.5947999991477,
+      "latencyMs": 9198.10879999958,
+      "inputTokens": 186,
+      "outputTokens": 360,
+      "reasoningTokens": 291,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "all fields match"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h10-agent-slugify",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "coding",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:40:35.713Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_2a5f085453a140a7b46506946dcd7b5f",
+        "req_ebc13c4bbef94d45b30a49e3a41b77d2",
+        "req_4887f230003a4f15b242c6a30073626a",
+        "req_e27ddd529dd6487b814e82af39cd08ba",
+        "req_d3b74124e6614859a5e7b7efa2b7f0f8",
+        "req_008aca27abf24c2cb142e6df57e2d5f9",
+        "req_7d520377c8a84d0cae691cc63bb7572f",
+        "req_2ca9d70836364245bd0baae11df2f94b",
+        "req_12f2bba7d64b49a88043a0332923b358",
+        "req_c8a6271a8d5e47708e69b1a02b570ddc"
+      ],
+      "turns": 10,
+      "toolCalls": 10,
+      "retries": 0,
+      "ttftMs": 759.8646999998018,
+      "latencyMs": 109918.20480000041,
+      "inputTokens": 27962,
+      "outputTokens": 3604,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass; ended by final_answer after 10 turns"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h11-agent-csv",
+      "split": "holdout",
+      "category": "tool_orchestration",
+      "routedCategory": "code_debugging",
+      "routedComplexity": "medium",
+      "run": 2,
+      "startedAt": "2026-12-06T15:42:26.697Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra",
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_f081b595da57401780317d294b2fbe69",
+        "req_4fbfc12290ae44019ba3c452c925c69e",
+        "req_3aa9c78a588b45d79d84c818b5d404ca",
+        "req_d746bfaa30254ec1bb21e3185c4151a1",
+        "req_301ec815e20b45f69ddfd7411ce74ef2"
+      ],
+      "turns": 5,
+      "toolCalls": 5,
+      "retries": 0,
+      "ttftMs": 1202.9114999994636,
+      "latencyMs": 26369.25049999915,
+      "inputTokens": 6293,
+      "outputTokens": 919,
+      "reasoningTokens": null,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "stop",
+      "status": "passed",
+      "detail": "tests pass; ended by final_answer after 5 turns"
+    },
+    {
+      "strategy": "fixed:nim-nemotron-ultra",
+      "taskId": "h12-long-employees",
+      "split": "holdout",
+      "category": "long_context",
+      "routedCategory": "mathematics",
+      "routedComplexity": "high",
+      "run": 2,
+      "startedAt": "2026-12-06T15:42:53.453Z",
+      "modelPerTurn": [
+        "nim-nemotron-ultra"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_8fe0d267db2544f582f298a957ebe3ce"
+      ],
+      "turns": 1,
+      "toolCalls": 0,
+      "retries": 0,
+      "ttftMs": 1759.0341999996454,
+      "latencyMs": 217607.06170000043,
+      "inputTokens": 42263,
+      "outputTokens": 8192,
+      "reasoningTokens": 8192,
+      "costUsd": null,
+      "costKnown": false,
+      "finishReason": "length",
+      "status": "incomplete",
+      "detail": "truncated at max_tokens=8192"
+    }
+  ]
+}

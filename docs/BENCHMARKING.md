@@ -131,4 +131,48 @@ a clearly labelled proxy.
 See `benchmarks/results/` for the committed reports. The summary below is copied
 from them.
 
-_(filled in after the live runs; see the final section of this file)_
+### Live run, 2026-12-06 (NVIDIA NIM free tier, dataset v1)
+
+**Dev split** (`benchmarks/results/2026-12-06T13-47-14-280Z-dev/`): fixed models, 1 run, used only to derive `config/quality-scores.json`.
+
+| Model | Passed (of 12) | p95 latency |
+|---|---|---|
+| nim-laguna-xs | 10 | 13.5 s |
+| nim-nemotron-lightning | 11 | 45.1 s |
+| nim-minimax-m3.1-flash | 11 (+1 client timeout at 300 s) | 107.8 s |
+| nim-nemotron-ultra | 11 | 116.9 s |
+
+The resulting quality scores (overall dev pass rate, smoothed toward the tier prior) are:
+laguna 0.793, lightning 0.864, minimax 0.946, ultra 0.893. They were committed in
+`1cf7ee9` **before** the holdout run. Routing weights and tiers were not changed.
+
+**Holdout split** (`benchmarks/results/2026-12-06T14-13-19-929Z-holdout/`): 12 tasks × 2 runs = 24 runs per strategy, git `1cf7ee9`, clean tree.
+
+| Strategy | Pass rate | Passed / failed / incomplete / error | p50 latency | p95 latency | Tokens per success (proxy) |
+|---|---|---|---|---|---|
+| `auto:balanced` | 83.3% | 20 / 1 / 2 / 1 | 26.7 s | 191.5 s | – (1 run without usage) |
+| `auto:cheapest` (= laguna, no pricing) | 83.3% | 20 / 2 / 2 / 0 | 4.8 s | 43.0 s | 8,985 |
+| `fixed:nim-laguna-xs` | 87.5% | 21 / 0 / 3 / 0 | 6.5 s | 144.9 s | 8,386 |
+| `fixed:nim-nemotron-lightning` | 70.8% | 17 / 1 / 6 / 0 | 15.6 s | 85.7 s | 19,613 |
+| `fixed:nim-minimax-m3.1-flash` | 87.5% | 21 / 0 / 2 / 1 | 30.1 s | 130.9 s | – (1 run without usage) |
+| `fixed:nim-nemotron-ultra` | 87.5% | 21 / 0 / 3 / 0 | 21.5 s | 211.6 s | 9,935 |
+| _oracle (hindsight best-of fixed)_ | 91.7% | 22 / 0 / 2 / 0 | 6.1 s | 55.0 s | 7,159 |
+
+- Research routing was skipped: no predictor is deployed.
+- Monetary cost is **unknown** for every run, because no NIM model has pricing.
+
+**Conclusion: on this benchmark, intelligent routing did not improve correctness or latency.**
+- `auto:balanced` passed 20/24. Three fixed models passed 21/24 each.
+- `auto:balanced` sent most hard tasks to `nim-minimax-m3.1-flash`, the top model by dev quality, and its p95 latency was the second worst.
+- The paired comparison shows balanced was better than `nim-nemotron-lightning` (4 wins / 1 loss), but 1 win / 2 losses against each of the other three models.
+- The oracle row (91.7%) shows there is little headroom on these tasks: the four models are nearly interchangeable here.
+- No cost conclusion is possible.
+
+**Known defects and caveats in this run (not corrected in the primary numbers):**
+- **h02 prompt-template defect:** the `ANSWER:` format hint contained a parenthetical, and one model copied it after a correct answer (`auto:balanced` run 1, minimax). The frozen evaluator scored that run as failed. Re-scored post hoc, treating that one run as passed, `auto:balanced` would be 21/24 (87.5%): equal to the best fixed models, still not better. Dataset v2 should drop the parenthetical. v1 stays frozen.
+- **h12 truncation:** h12 (long context, ~67 KB) was truncated at `max_tokens=8192` in 11 of its 12 runs across the six strategies, and the twelfth was wrong: no strategy solved it. The reasoning models spend their whole budget thinking. The task measures the token budget as much as correctness.
+- **Classifier errors:** Routy's classifier disagreed with the author's label on 7/12 holdout tasks. Examples: invoice JSON → `mathematics`, logic puzzle → `unknown`, code review → `code_debugging`.
+- **Small sample:** 24 runs per strategy. One run is 4.2 points.
+
+`pnpm bench:routing-overhead` (shipped config with quality scores, Windows laptop):
+p50 0.07 ms, p95 0.42 ms, p99 0.61 ms, max 1.2 ms over 1,026 decisions. The worst synthetic agent-sized input (~150K chars, 30 tools) had a p95 of 0.60 ms. This is in-process only and excludes the network (`benchmarks/results/2026-12-06T15-47-24-150Z-overhead/`).
