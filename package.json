@@ -20,7 +20,8 @@
     "sessions:cleanup": "tsx --env-file-if-exists=.env scripts/sessions-cleanup.ts",
     "smoke": "tsx --env-file-if-exists=.env scripts/smoke-test.ts",
     "bench": "tsx --env-file-if-exists=.env benchmarks/run.ts",
-    "bench:routing-overhead": "tsx benchmarks/routing-overhead.ts"
+    "bench:routing-overhead": "tsx benchmarks/routing-overhead.ts",
+    "bench:session-overhead": "tsx --env-file-if-exists=.env benchmarks/session-overhead.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

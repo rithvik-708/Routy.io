@@ -1,8 +1,8 @@
-import { copyFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createWorkspace, runNodeTests } from "./sandbox.js";
-import type { BenchTask } from "./tasks.js";
+import type { BenchTask, Evaluator } from "./tasks.js";
 
 /**
  * passed     – evaluated and correct
@@ -142,18 +142,122 @@ export async function evaluateChat(task: BenchTask, content: string): Promise<Ev
       }
     }
     case "agent_tests":
+    case "agent_test_generation":
+    case "agent_file_json":
+    case "agent_files_regex":
+    case "all":
       throw new Error("agent tasks are evaluated by the agent runner");
   }
 }
 
-/** Restore pristine test files into an agent workspace and run them. */
+/**
+ * Evaluate an agent workspace with the task's evaluator. v1 behaviour (agent_tests
+ * without hiddenTests) is unchanged: pristine test files are restored and run.
+ * Throws only on evaluator/infrastructure faults (the runner records those as eval_error).
+ */
 export async function evaluateAgentWorkspace(task: BenchTask, workspace: string): Promise<EvalResult> {
-  if (task.evaluator.type !== "agent_tests") throw new Error("not an agent task");
-  for (const t of task.evaluator.tests) copyFileSync(join(task.dir, "workspace", t), join(workspace, t));
-  const r = await runNodeTests(workspace, task.evaluator.tests);
+  const ev = task.evaluator;
+  if (ev.type === "answer" || ev.type === "numeric" || ev.type === "json" || ev.type === "code") throw new Error("not an agent task");
+  return evaluateAgent(task, ev, workspace);
+}
+
+type AgentEvaluator = Exclude<Evaluator, { type: "answer" | "numeric" | "json" | "code" }>;
+type SubEvaluator = Exclude<AgentEvaluator, { type: "all" }>;
+
+async function evaluateAgent(task: BenchTask, ev: AgentEvaluator, workspace: string): Promise<EvalResult> {
+  switch (ev.type) {
+    case "agent_tests":
+      return evalAgentTests(task, ev, workspace);
+    case "agent_test_generation":
+      return evalTestGeneration(task, ev, workspace);
+    case "agent_file_json":
+      return evalFileJson(ev, workspace);
+    case "agent_files_regex":
+      return evalFilesRegex(ev, workspace);
+    case "all": {
+      const results: EvalResult[] = [];
+      for (const sub of ev.evaluators as SubEvaluator[]) results.push(await evaluateAgent(task, sub, workspace));
+      const failed = results.filter((r) => r.status !== "passed");
+      return {
+        status: failed.length ? "failed" : "passed",
+        detail: results.map((r, i) => `[${(ev.evaluators[i] as SubEvaluator).type}] ${r.status}: ${r.detail}`).join("; "),
+        ...(failed.find((r) => r.testOutput) ? { testOutput: failed.find((r) => r.testOutput)!.testOutput! } : {}),
+      };
+    }
+  }
+}
+
+function copyInto(src: string, dest: string) {
+  mkdirSync(dirname(dest), { recursive: true });
+  copyFileSync(src, dest);
+}
+
+async function evalAgentTests(task: BenchTask, ev: Extract<Evaluator, { type: "agent_tests" }>, workspace: string): Promise<EvalResult> {
+  for (const t of ev.tests) copyInto(join(task.dir, "workspace", t), join(workspace, t));
+  for (const t of ev.hiddenTests ?? []) copyInto(join(task.dir, "hidden", t), join(workspace, t));
+  const files = [...ev.tests, ...(ev.hiddenTests ?? [])];
+  const r = await runNodeTests(workspace, files);
   return {
     status: r.passed ? "passed" : "failed",
-    detail: r.timedOut ? "tests timed out" : r.passed ? "tests pass" : `tests fail (exit ${r.exitCode})`,
+    detail: r.timedOut ? "tests timed out" : r.passed ? `tests pass${ev.hiddenTests?.length ? ` (incl. ${ev.hiddenTests.length} hidden)` : ""}` : `tests fail (exit ${r.exitCode})`,
     testOutput: r.output.slice(-4000),
   };
+}
+
+async function evalTestGeneration(task: BenchTask, ev: Extract<Evaluator, { type: "agent_test_generation" }>, workspace: string): Promise<EvalResult> {
+  const missing = ev.testFiles.filter((f) => !existsSync(join(workspace, f)));
+  if (missing.length) return { status: "failed", detail: `test file(s) not written: ${missing.join(", ")}` };
+  // Fresh workspace = pristine workspace + reference overlay (+ mutant overlay) + ONLY the agent's test files.
+  const runAgainst = async (mutant: string | null) => {
+    const ws = createWorkspace(join(task.dir, "workspace"));
+    try {
+      if (existsSync(join(task.dir, "reference"))) cpSync(join(task.dir, "reference"), ws.dir, { recursive: true });
+      if (mutant) cpSync(join(task.dir, "mutants", mutant), ws.dir, { recursive: true });
+      for (const f of ev.testFiles) copyInto(join(workspace, f), join(ws.dir, f));
+      return await runNodeTests(ws.dir, ev.testFiles);
+    } finally {
+      ws.dispose();
+    }
+  };
+  const ref = await runAgainst(null);
+  if (!ref.passed) return { status: "failed", detail: `agent tests fail on the reference implementation${ref.timedOut ? " (timeout)" : ""}`, testOutput: ref.output.slice(-4000) };
+  // No syntactic "has test()" check: top-level asserts are valid node --test suites; an empty suite cannot kill mutants.
+  const survived: string[] = [];
+  for (const m of ev.mutants) if ((await runAgainst(m)).passed) survived.push(m);
+  return {
+    status: survived.length ? "failed" : "passed",
+    detail: survived.length ? `mutants not detected: ${survived.join(", ")} (${ev.mutants.length - survived.length}/${ev.mutants.length} killed)` : `pass on reference; ${ev.mutants.length}/${ev.mutants.length} mutants killed`,
+  };
+}
+
+function evalFileJson(ev: Extract<Evaluator, { type: "agent_file_json" }>, workspace: string): EvalResult {
+  const p = join(workspace, ev.file);
+  if (!existsSync(p)) return { status: "invalid", detail: `${ev.file} not written` };
+  let obj: unknown;
+  try {
+    obj = JSON.parse(readFileSync(p, "utf8"));
+  } catch {
+    return { status: "invalid", detail: `${ev.file} is not valid JSON` };
+  }
+  if (typeof obj !== "object" || obj === null || Array.isArray(obj)) return { status: "invalid", detail: `${ev.file} is not a JSON object` };
+  const rec = obj as Record<string, unknown>;
+  const wrong = Object.entries(ev.expected).filter(([k, v]) => !isDeepStrictEqual(rec[k], v)).map(([k]) => k);
+  const extra = ev.allowExtraKeys ? [] : Object.keys(rec).filter((k) => !(k in ev.expected));
+  const ok = wrong.length === 0 && extra.length === 0;
+  return { status: ok ? "passed" : "failed", detail: ok ? `${ev.file}: all fields match` : `${ev.file} mismatched: ${[...wrong, ...extra.map((k) => `+${k}`)].join(", ")}` };
+}
+
+function evalFilesRegex(ev: Extract<Evaluator, { type: "agent_files_regex" }>, workspace: string): EvalResult {
+  const problems: string[] = [];
+  for (const f of ev.files) {
+    const p = join(workspace, f.path);
+    if (!existsSync(p)) {
+      problems.push(`${f.path} missing`);
+      continue;
+    }
+    const text = readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+    for (const re of f.required) if (!new RegExp(re, "m").test(text)) problems.push(`${f.path} lacks /${re}/`);
+    for (const re of f.forbidden) if (new RegExp(re, "m").test(text)) problems.push(`${f.path} still has /${re}/`);
+  }
+  return { status: problems.length ? "failed" : "passed", detail: problems.length ? problems.join("; ").slice(0, 400) : "all file patterns satisfied" };
 }

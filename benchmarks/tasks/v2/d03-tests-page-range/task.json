@@ -1,0 +1,31 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "d03-tests-page-range",
+  "split": "dev",
+  "category": "code_generation",
+  "taskType": "test_generation",
+  "complexity": "moderate",
+  "description": "Write a test suite for parseRange that passes on the implementation and catches subtle bugs (mutants).",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "src/range.mjs has no tests. Write a thorough test suite for parseRange in a new file test/range.test.mjs using node:test and node:assert/strict. Cover every behaviour described in the function's documentation, so that the suite passes on the current implementation but would fail if any documented behaviour broke. Run your tests before finishing. Do not change src/range.mjs.",
+  "timeoutMs": 600000,
+  "maxTurns": 14,
+  "evaluator": {
+    "type": "agent_test_generation",
+    "testFiles": [
+      "test/range.test.mjs"
+    ],
+    "mutants": [
+      "no-dedupe",
+      "reversed-empty",
+      "exclusive-end",
+      "no-trim",
+      "zero-allowed"
+    ]
+  }
+}

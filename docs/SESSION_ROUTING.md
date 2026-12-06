@@ -1,0 +1,167 @@
+# Session-aware routing (Phase 3)
+
+Without sessions, Routy routes every request on its own. A coding agent sends many requests for one task: explore, read, edit, run tests, fix, verify. Routing each one separately can switch models between turns because rolling statistics or the shape of the request changed, even though the task did not. Session-aware routing keeps one task on one model unless there is a stated reason to switch, and records that reason.
+
+## Identifying a session
+
+The first source that is present wins:
+
+| # | Source | Recorded as |
+|---|---|---|
+| 1 | `routing.session_id` in the request body | `routy_body` |
+| 2 | `X-Routy-Session-ID` header | `routy_header` |
+| 3 | An allowlisted client header (`routing.json` → `session.clientHeaders`, default `["x-opencode-session-id"]`) | `client_header:<name>` |
+| 4 | None of the above | no session: request-level routing, unchanged from Phase 2 |
+
+- Ids must match `^[A-Za-z0-9._:-]{1,128}$`.
+- An invalid **explicit** id (sources 1 and 2) returns `400 invalid_session` with the matching `param`.
+- An invalid **client header** is ignored, so a client quirk never fails inference.
+- Routy never builds a session id from prompt content.
+
+**OpenCode.** OpenCode 2.2.6 sends `x-opencode-session-id`, which stays the same across a conversation's agent turns (verified live). Its background title request carries the same id but has no tools. With `session.anchorRequiresTools` (default `true`), only a request that carries tools can set the session's first model. Side requests before that point are routed per request (action `no_anchor`).
+
+### Request fields
+
+```json
+{
+  "model": "auto",
+  "messages": [...],
+  "routing": {
+    "session_id": "task-1234",
+    "session_affinity": "adaptive",
+    "session_metadata": { "repo": "routy", "ticket": "R-12" }
+  }
+}
+```
+
+- `session_affinity` takes `strict`, `adaptive` or `disabled`. The default is `session.defaultAffinity` (`adaptive`). It returns 400 when combined with an explicit model, or when `policy.allowClientAffinity` is `false`.
+- `session_metadata` holds at most 8 keys (`[A-Za-z0-9_.-]{1,32}`), each value at most 64 characters. Use it only for non-sensitive labels, because it is stored.
+- Explicit models (`"model": "nim-..."`) are still tracked as sessions for analytics but are never rerouted.
+
+### Response headers
+
+`x-routy-session-id` and `x-routy-session-action` are sent on streaming and non-streaming responses. The actions are:
+
+| Action | Meaning |
+|---|---|
+| `initial` | First preferred model chosen for the session |
+| `retain` | The preferred model was kept |
+| `switch` | Adaptive switch for a stated reason (see below) |
+| `forced_switch` | The preferred model could not be used: health, a hard constraint, or a pre-response fallback |
+| `no_affinity` | Session tracked; affinity disabled or explicit model |
+| `no_anchor` | Tool-less request before the session has a model |
+| `unavailable` | Session store unreadable or at capacity; routed per request |
+
+## Affinity modes
+
+Affinity runs **after** hard constraints and the strategy ranking, and only re-orders the *eligible* models. It can therefore never bring back a model that a capability check, exclusion, cost or latency limit, or health check rejected. A current model that is no longer eligible always produces a `forced_switch`.
+
+- **disabled:** the Phase 2 ranking on every request.
+- **strict:** keep the current model while it is eligible; otherwise `forced_switch` (`model_down`, `model_unavailable`, `hard_constraint:<reasons>`).
+- **adaptive** (default): keep the current model unless one of these triggers fires:
+
+| Trigger | Condition (defaults) |
+|---|---|
+| `repeated_failures` | ≥ 2 consecutive failed requests of the current model **in this session**. Client disconnects are not failures. |
+| `latency_exceeded` | ≥ 2 turns above `max_latency_ms` (request) or `session.switching.maxTurnLatencyMs`, **and** an eligible alternative is estimated faster |
+| `quality_advantage` | The strategy's best alternative beats the current model by more than the margin, after ≥ 2 turns on the current model and ≥ 3 turns since the last switch |
+
+  Otherwise the action is `retain`, with reason `strategy_agrees` or `retain_hysteresis`; the advantage and threshold are recorded.
+
+### Hysteresis
+
+Hysteresis comes from three mechanisms:
+
+1. **Margin per strategy** (`session.switching.margins`):
+   - `balanced`: 0.15 utility
+   - `quality_first`: 0.05 quality
+   - `cheapest`: a 20% known-cost saving
+   - `research`: 0.10
+2. **Minimum dwell:** 2 turns on a model before a non-forced switch.
+3. **Cooldown:** 3 turns after a switch.
+
+The margin is halved (`phaseChangeMarginFactor` 0.5) when the task phase changes with heuristic confidence ≥ 0.5, or when complexity jumps by ≥ 2 levels against the complexity at which the model was chosen.
+
+These values were set from first principles before any v2 benchmark run, and were not tuned on holdout data:
+- In balanced utility units, 0.15 is about the gap between neighbouring tiers. Smaller gaps are within the noise of the rolling latency and quality estimates.
+- A dwell of 2 lets a model see a task's first exchange before being judged.
+- A cooldown of 3 prevents flip-flopping.
+
+### Interaction with fallback
+
+If pre-response fallback runs a different model, the **executed** model becomes the session's preferred model (`forced_switch`, reason `fallback:<error code>`). The failure counts against the original model.
+
+## Task lifecycle phase
+
+`src/core/routing/lifecycle/task-phase-classifier.ts` is deterministic and makes no model calls. It classifies the current turn as one of:
+- `planning`, `repository_exploration`, `code_analysis`
+- `implementation`, `debugging`, `testing`
+- `review`, `completion`, `unknown`
+
+**Inputs:**
+- whether the conversation has an assistant turn
+- the role of the last message
+- **names** of recent tool calls, mapped through `lifecycle.toolKinds`
+- whether exec arguments look like a test command, and whether tool output shows test pass or fail patterns (bounded linear regexes run in memory; the text is never stored)
+- first-turn keywords and the previous phase
+
+The output is `{phase, confidence, confidenceKind: "heuristic", explanation, signals}`. Weak or conflicting signals give `unknown`.
+
+**Uses:**
+1. It is recorded on every decision and session turn.
+2. A phase change lowers the adaptive switching margin.
+3. `lifecycle.phaseQualityMultiplier` can weight balanced routing per phase. It ships **neutral** (1.0), because "phase X favours model Y" is unproven.
+
+## Persistence
+
+Migration `0003_routing_sessions` is additive only. It adds:
+- **`routing_sessions`**: one row per session id. It holds lifecycle, generation, the initial routing settings, the current strategy and affinity, the current model, provider and phase, aggregate counters (requests, switches, errors, fallbacks, tool calls, tokens, latency), `model_history` (up to 50 segments), `recent` (a ring buffer of structured turns) and `version`.
+- **`inference_requests.session_id`**
+- **`routing_decisions`** columns: `session_id`, `session_action`, `session_reason`, `task_phase`, `task_phase_confidence`, `session_context` (counts and ids only).
+
+Routy stores no prompts, completions or tool output.
+
+## Lifecycle, concurrency and failure policy
+
+**Lifecycle**
+- A session expires after `idleTimeoutMs` (30 min) of inactivity or after `maxLifetimeMs` (24 h).
+- A background sweeper marks idle rows expired. `pnpm sessions:cleanup [--days N]` deletes sessions that ended more than `retentionDays` (30) ago.
+- `DELETE /v1/routing/sessions/:sessionId` terminates a session.
+- Reusing an expired or terminated id revives the same row as `generation + 1`, with affinity reset and aggregates continuing.
+
+**Cache and storage**
+- `SessionManager` keeps an LRU cache (read-through, write-behind).
+- A cache miss is one indexed read, bounded by `lookupTimeoutMs` (50 ms). Concurrent misses for one id share that read.
+- Snapshots are saved through a per-session serialized queue with a version guard, so an older snapshot never overwrites a newer one.
+
+**Concurrency**
+- The session-aware part of routing (context, decide, commit) runs under a per-session lock, so concurrent requests of one session see each other's commits.
+- Only the decision is serialized, not inference.
+- Twenty concurrent first requests of a new session produce one row, one preferred model and `request_count = 20` (tested).
+
+**When the store is unavailable**
+- A lookup error or timeout, an open circuit breaker (3 failures → 30 s), or a full cache (`maxActiveSessions`) all fall back to request-level routing with action `unavailable`.
+- Write failures are logged and never fail a request.
+- On a cold PostgreSQL pool, the first connection can take longer than the 50 ms lookup budget (about 140 ms measured locally). That first request after startup is routed per request.
+
+**Single instance only.** The session cache is in-process. Running several replicas needs sticky load balancing by session id.
+
+## Analytics and explain (admin key)
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /v1/analytics/sessions/summary?since&until` | Totals by status, average requests, duration and switches, failure rates, tokens, affinity, model, source and phase distributions. Monetary cost is not aggregated. |
+| `GET /v1/analytics/sessions?status&model&affinity&since&until&limit&cursor` | Keyset-paginated list (limit ≤ 100) |
+| `GET /v1/analytics/sessions/:sessionId` | Session state, model history, provider history, recent requests |
+| `GET /v1/analytics/sessions/:sessionId/decisions?limit&cursor` | The session's routing decisions in chronological order, with session action and reason, phase and context |
+| `POST /v1/routing/session/explain` | Chat body plus session id. Dry run: shows the session context, the affinity outcome, and what request-level routing would have picked. Changes nothing. |
+
+Without PostgreSQL, the analytics endpoints return `503 analytics_unavailable`.
+
+## Performance
+
+`pnpm bench:session-overhead` measures the in-process overhead. Results are in `benchmarks/results/*-session-overhead/report.md`. On a cache hit, session routing added about 0.2 ms p95 locally (target < 10 ms p95). A PostgreSQL cache miss was about 1.3 ms p95.
+
+## Configuration reference
+
+All fields have defaults (`src/core/routing/routing.config.ts`): `session.*`, `session.switching.*`, `lifecycle.*`, `policy.allowClientAffinity`. Set `session.enabled: false` to turn session tracking off completely.

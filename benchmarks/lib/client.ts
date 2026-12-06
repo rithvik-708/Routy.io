@@ -27,6 +27,9 @@ export interface ChatResult {
   provider: string | null;
   routingMode: string | null;
   decisionId: string | null;
+  /** x-routy-session-action (initial|retain|switch|forced_switch|no_affinity|no_anchor|unavailable), if a session was used. */
+  sessionAction: string | null;
+  sessionId: string | null;
 }
 
 export interface ClientOptions {
@@ -57,11 +60,11 @@ export class RoutyClient {
     return { status: res.status, json: (await res.json()) as T };
   }
 
-  async chat(body: Record<string, unknown>): Promise<ChatResult> {
+  async chat(body: Record<string, unknown>, headers: Record<string, string> = {}): Promise<ChatResult> {
     const sleep = this.opts.sleep ?? defaultSleep;
     let retries = 0;
     for (;;) {
-      const r = await this.once(body);
+      const r = await this.once(body, headers);
       const retryable = r.httpStatus === 429 || (r.httpStatus === 0 && r.errorCode === "network");
       if (!retryable || retries >= this.opts.maxRetries) return { ...r, retries };
       retries++;
@@ -70,7 +73,7 @@ export class RoutyClient {
     }
   }
 
-  private async once(body: Record<string, unknown>): Promise<Omit<ChatResult, "retries"> & { retryAfterMs?: number }> {
+  private async once(body: Record<string, unknown>, headers: Record<string, string>): Promise<Omit<ChatResult, "retries"> & { retryAfterMs?: number }> {
     const started = performance.now();
     const base: Omit<ChatResult, "retries"> = {
       ok: false,
@@ -87,13 +90,15 @@ export class RoutyClient {
       provider: null,
       routingMode: null,
       decisionId: null,
+      sessionAction: null,
+      sessionId: null,
     };
     const signal = AbortSignal.timeout(this.opts.timeoutMs);
     let res: Response;
     try {
       res = await fetch(`${this.opts.baseUrl}/v1/chat/completions`, {
         method: "POST",
-        headers: { authorization: `Bearer ${this.opts.apiKey}`, "content-type": "application/json" },
+        headers: { ...headers, authorization: `Bearer ${this.opts.apiKey}`, "content-type": "application/json" },
         body: JSON.stringify({ ...body, stream: true, stream_options: { include_usage: true } }),
         signal,
       });
@@ -109,6 +114,8 @@ export class RoutyClient {
       provider: h.get("x-routy-provider"),
       routingMode: h.get("x-routy-routing-mode"),
       decisionId: h.get("x-routy-decision-id"),
+      sessionAction: h.get("x-routy-session-action"),
+      sessionId: h.get("x-routy-session-id"),
     };
     if (!res.ok) {
       let code = `http_${res.status}`;

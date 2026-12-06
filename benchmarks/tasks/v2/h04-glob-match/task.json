@@ -1,0 +1,28 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "h04-glob-match",
+  "split": "holdout",
+  "category": "code_generation",
+  "taskType": "feature_implementation",
+  "complexity": "complex",
+  "description": "Implement glob matching to a written spec; hidden tests check the edge cases.",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "Implement match(pattern, path) in src/glob.mjs according to the rules in README.md. The visible tests (test/glob.test.mjs) are not exhaustive: every rule in README.md will be checked.",
+  "timeoutMs": 900000,
+  "maxTurns": 20,
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/glob.test.mjs"
+    ],
+    "hiddenTests": [
+      "test/glob.hidden.test.mjs"
+    ],
+    "maxTurns": 20
+  }
+}

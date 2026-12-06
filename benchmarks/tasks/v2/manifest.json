@@ -1,0 +1,26 @@
+{
+  "version": "v2",
+  "description": "Routy Phase 3 agent benchmark: multi-turn agent tasks on repository fixtures (hidden tests, test generation with mutants, JSON answer files, docs patterns). Stratified dev / holdout split. Do not tune on holdout.",
+  "tasks": [
+    "d01-repo-inventory",
+    "d02-cart-discounts",
+    "d03-tests-page-range",
+    "d04-semver-satisfies",
+    "d05-refactor-validation",
+    "d06-debug-emitter",
+    "d07-dependency-graph",
+    "d08-cli-json-flag-docs",
+    "h01-repo-config-audit",
+    "h02-inventory-reservations",
+    "h03-tests-duration",
+    "h04-glob-match",
+    "h05-refactor-rename",
+    "h06-debug-lru",
+    "h07-layer-violations",
+    "h08-config-env-docs",
+    "h09-todo-priority",
+    "h10-locale-keys",
+    "h11-business-days",
+    "h12-expression-evaluator"
+  ]
+}

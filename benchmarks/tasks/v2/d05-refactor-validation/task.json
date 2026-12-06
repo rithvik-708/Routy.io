@@ -1,0 +1,59 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "d05-refactor-validation",
+  "split": "dev",
+  "category": "code_generation",
+  "taskType": "refactoring",
+  "complexity": "moderate",
+  "description": "Extract duplicated validation from two modules into a shared module without changing behaviour.",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "src/users.mjs and src/orders.mjs each contain their own copy of the same validation helpers. Refactor: create src/validate.mjs that exports requireFields(obj, fields) and isEmail(s), and make both modules import and use them instead of their local copies (remove the local copies). Behaviour, including error messages, must not change. The existing tests must keep passing.",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "evaluator": {
+    "type": "all",
+    "evaluators": [
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/app.test.mjs"
+        ],
+        "hiddenTests": [
+          "test/validate.hidden.test.mjs"
+        ]
+      },
+      {
+        "type": "agent_files_regex",
+        "files": [
+          {
+            "path": "src/users.mjs",
+            "required": [
+              "from\\s+[\"']\\./validate\\.mjs[\"']"
+            ],
+            "forbidden": [
+              "function\\s+requireFields",
+              "function\\s+isEmail",
+              "@\\[\\^"
+            ]
+          },
+          {
+            "path": "src/orders.mjs",
+            "required": [
+              "from\\s+[\"']\\./validate\\.mjs[\"']"
+            ],
+            "forbidden": [
+              "function\\s+requireFields",
+              "function\\s+isEmail",
+              "@\\[\\^"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

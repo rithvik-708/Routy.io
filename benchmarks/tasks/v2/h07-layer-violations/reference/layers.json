@@ -1,0 +1,9 @@
+{
+  "violations": [
+    "data/prices.mjs -> services/tax.mjs",
+    "services/price.mjs -> ui/view.mjs",
+    "util/format.mjs -> services/tax.mjs"
+  ],
+  "mostImported": "util/format.mjs",
+  "maxDepth": 7
+}

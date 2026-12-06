@@ -32,7 +32,31 @@ export interface RunRecord {
   finishReason: string | null;
   startedAt: string;
   /** Filled from routing_decisions when DATABASE_URL is available. */
-  routing?: { selectedModels: string[]; fallbacks: number; qualitySources: string[] };
+  routing?: {
+    selectedModels: string[];
+    fallbacks: number;
+    qualitySources: string[];
+    sessionActions?: string[];
+    sessionReasons?: string[];
+    phases?: string[];
+  };
+  // ---- v2 (multi-turn agent sessions)
+  taskType?: string;
+  complexity?: string | null;
+  sessionId?: string;
+  /**
+   * Failure taxonomy (v2): error_infra = gateway/provider/timeout (status error); eval_error =
+   * evaluator fault (status error, excluded from denominators); incomplete_* = no final answer.
+   */
+  failureKind?: "error_infra" | "eval_error" | "incomplete_turns" | "incomplete_length" | "incomplete_timeout";
+  /** End-to-end wall time including tool execution. */
+  wallMs?: number | null;
+  toolMs?: number;
+  /** Changes of executed model between consecutive turns. */
+  modelSwitches?: number;
+  sessionActions?: (string | null)[];
+  lengthTruncations?: number;
+  endedBy?: string;
 }
 
 export interface StrategySummary {
@@ -224,7 +248,7 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
   L.push("");
   L.push("`Tokens / success` in the summary is a **proxy** (input + output tokens per passed task), not money: token prices differ by model and are unknown here.");
   L.push("");
-  const auto = summaries.filter((s) => s.strategy.startsWith("auto:"));
+  const auto = summaries.filter((s) => s.strategy.startsWith("auto:") || s.strategy.startsWith("session:"));
   if (auto.length) {
     L.push("## Routing choices (auto strategies)");
     L.push("");

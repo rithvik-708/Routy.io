@@ -1,0 +1,28 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "h11-business-days",
+  "split": "holdout",
+  "category": "code_debugging",
+  "taskType": "bug_fix",
+  "complexity": "complex",
+  "description": "Fix several date-arithmetic bugs across two modules so business-day calculations follow README.md.",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "The business-day calculator gives wrong due dates around holidays, and other reports suggest more problems. README.md specifies the behaviour. Fix src/ so that it follows README.md exactly. The visible tests (test/calendar.test.mjs) do not cover every rule.",
+  "timeoutMs": 900000,
+  "maxTurns": 20,
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/calendar.test.mjs"
+    ],
+    "hiddenTests": [
+      "test/calendar.hidden.test.mjs"
+    ],
+    "maxTurns": 20
+  }
+}

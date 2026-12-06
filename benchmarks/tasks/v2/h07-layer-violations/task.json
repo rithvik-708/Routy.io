@@ -1,0 +1,33 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "h07-layer-violations",
+  "split": "holdout",
+  "category": "tool_orchestration",
+  "taskType": "dependency_analysis",
+  "complexity": "moderate",
+  "description": "Check a layered architecture's import rules and measure the import graph.",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "search_files",
+    "write_file"
+  ],
+  "prompt": "This project is meant to follow a layered architecture: files in src/ui/ may import from ui, services and util; files in src/services/ may import from services, data and util; files in src/data/ may import from data and util; files in src/util/ may import only from util. src/main.mjs is the entry point and may import anything.\n\nAnalyse the static `import ... from` statements (ignore commented-out code) and write `layers.json` at the repository root with exactly these keys, using paths relative to src/:\n\n- \"violations\": every import that breaks the rules, as strings of the form \"<importing file> -> <imported file>\", sorted alphabetically.\n- \"mostImported\": the file imported by the largest number of distinct other files.\n- \"maxDepth\": the number of import edges on the longest import chain starting at main.mjs.\n\nDo not modify the source files.",
+  "timeoutMs": 600000,
+  "maxTurns": 18,
+  "evaluator": {
+    "type": "agent_file_json",
+    "file": "layers.json",
+    "expected": {
+      "violations": [
+        "data/prices.mjs -> services/tax.mjs",
+        "services/price.mjs -> ui/view.mjs",
+        "util/format.mjs -> services/tax.mjs"
+      ],
+      "mostImported": "util/format.mjs",
+      "maxDepth": 7
+    },
+    "allowExtraKeys": false
+  }
+}

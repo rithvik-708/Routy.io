@@ -1,0 +1,28 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "h12-expression-evaluator",
+  "split": "holdout",
+  "category": "code_generation",
+  "taskType": "feature_implementation",
+  "complexity": "complex",
+  "description": "Implement an arithmetic expression evaluator to a written grammar; hidden tests check precedence and errors.",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "Implement evaluate(expression, vars) in src/calc.mjs according to README.md. Do not use eval, Function or any library. The visible tests (test/calc.test.mjs) are not exhaustive: every rule in README.md will be checked.",
+  "timeoutMs": 900000,
+  "maxTurns": 20,
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/calc.test.mjs"
+    ],
+    "hiddenTests": [
+      "test/calc.hidden.test.mjs"
+    ],
+    "maxTurns": 20
+  }
+}

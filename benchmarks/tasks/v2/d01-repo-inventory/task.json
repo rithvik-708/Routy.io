@@ -1,0 +1,33 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "d01-repo-inventory",
+  "split": "dev",
+  "category": "tool_orchestration",
+  "taskType": "repository_exploration",
+  "complexity": "moderate",
+  "description": "Answer four questions about a repository by exploring it; write answers.json.",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "search_files",
+    "write_file"
+  ],
+  "prompt": "Explore this repository and answer the following questions. Write your answers to a new file `answers.json` at the repository root, as a JSON object with exactly these keys:\n\n- \"retries\": the numeric value of MAX_RETRIES that src/http/retry.mjs actually uses.\n- \"legacyFormatCallSites\": how many places in src/ call legacyFormat(...). Count only real calls in code; do not count the definition, imports, or mentions in comments.\n- \"unusedUtilExports\": the names of functions exported from files in src/util/ that are not imported by any other file in the repository, sorted alphabetically.\n- \"indexImportCount\": how many distinct modules src/index.mjs imports directly.\n\nDo not modify any other file.",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "evaluator": {
+    "type": "agent_file_json",
+    "file": "answers.json",
+    "expected": {
+      "retries": 4,
+      "legacyFormatCallSites": 3,
+      "unusedUtilExports": [
+        "slugify",
+        "truncate"
+      ],
+      "indexImportCount": 3
+    },
+    "allowExtraKeys": false
+  }
+}

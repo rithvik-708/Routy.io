@@ -1,0 +1,7 @@
+{
+  "cart.isEmpty": "Your cart is empty",
+  "cart.title": "Cart",
+  "checkout.confirm": "Confirm order",
+  "checkout.pay": "Pay now",
+  "nav.home": "Home"
+}

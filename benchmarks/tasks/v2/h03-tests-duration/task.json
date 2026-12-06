@@ -1,0 +1,31 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "h03-tests-duration",
+  "split": "holdout",
+  "category": "code_generation",
+  "taskType": "test_generation",
+  "complexity": "moderate",
+  "description": "Write a test suite for parseDuration that passes on the implementation and catches subtle bugs (mutants).",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "src/duration.mjs has no tests. Write a thorough test suite for parseDuration in a new file test/duration.test.mjs using node:test and node:assert/strict. Cover every behaviour described in the function's documentation, so that the suite passes on the current implementation but would fail if any documented behaviour broke. Run your tests before finishing. Do not change src/duration.mjs.",
+  "timeoutMs": 600000,
+  "maxTurns": 14,
+  "evaluator": {
+    "type": "agent_test_generation",
+    "testFiles": [
+      "test/duration.test.mjs"
+    ],
+    "mutants": [
+      "unit-order",
+      "out-of-order",
+      "repeat-allowed",
+      "empty-zero",
+      "day-wrong"
+    ]
+  }
+}

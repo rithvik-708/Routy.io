@@ -1,0 +1,28 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "h02-inventory-reservations",
+  "split": "holdout",
+  "category": "code_debugging",
+  "taskType": "bug_fix",
+  "complexity": "moderate",
+  "description": "Fix reservation bugs across two modules so the inventory follows README.md; hidden tests check every rule.",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "Warehouse staff report that orders sometimes oversell stock. README.md documents how the inventory must behave. Fix the code in src/ so that it follows README.md exactly. The visible tests (test/inventory.test.mjs) cover only part of the rules.",
+  "timeoutMs": 900000,
+  "maxTurns": 20,
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/inventory.test.mjs"
+    ],
+    "hiddenTests": [
+      "test/inventory.hidden.test.mjs"
+    ],
+    "maxTurns": 20
+  }
+}

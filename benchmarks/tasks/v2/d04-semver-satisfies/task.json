@@ -1,0 +1,28 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "d04-semver-satisfies",
+  "split": "dev",
+  "category": "code_generation",
+  "taskType": "feature_implementation",
+  "complexity": "complex",
+  "description": "Implement semver range matching to a written grammar; hidden tests check the edge cases.",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "Implement satisfies(version, range) in src/satisfies.mjs according to the grammar in README.md. src/semver.mjs already provides parse() and compare(). The visible tests (test/satisfies.test.mjs) are not exhaustive: every rule in README.md will be checked.",
+  "timeoutMs": 900000,
+  "maxTurns": 20,
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/satisfies.test.mjs"
+    ],
+    "hiddenTests": [
+      "test/satisfies.hidden.test.mjs"
+    ],
+    "maxTurns": 20
+  }
+}

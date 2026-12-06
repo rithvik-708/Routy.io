@@ -1,0 +1,29 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "h10-locale-keys",
+  "split": "holdout",
+  "category": "tool_orchestration",
+  "taskType": "repeated_tool_calls",
+  "complexity": "simple",
+  "description": "Rename a key and add a translated key in ten locale files.",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "Update every locale file in locales/ (ten JSON files):\n\n1. Rename the key \"cart.empty\" to \"cart.isEmpty\", keeping its value.\n2. Add the key \"checkout.confirm\" with this translation for each locale:\n\n| Locale | checkout.confirm |\n|---|---|\n| en | Confirm order |\n| de | Bestellung bestätigen |\n| fr | Confirmer la commande |\n| es | Confirmar pedido |\n| it | Conferma ordine |\n| pt | Confirmar encomenda |\n| nl | Bestelling bevestigen |\n| sv | Bekräfta beställning |\n| pl | Potwierdź zamówienie |\n| tr | Siparişi onayla |\n\nLeave all other keys and values unchanged. Keep the files valid JSON (UTF-8). Run the tests when done.",
+  "timeoutMs": 900000,
+  "maxTurns": 30,
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/locales.test.mjs"
+    ],
+    "hiddenTests": [
+      "test/locales.hidden.test.mjs"
+    ],
+    "maxTurns": 30
+  }
+}

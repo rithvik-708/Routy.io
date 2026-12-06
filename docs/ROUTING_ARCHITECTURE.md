@@ -1,4 +1,4 @@
-# Routing architecture (Phase 2)
+# Routing architecture (Phases 2–3)
 
 Routy Phase 2 adds an **Intelligent Inference Routing Engine** in front of the Phase 1
 gateway. The engine decides *which* model should serve a request, then hands
@@ -67,7 +67,9 @@ The optional research predictor is the only async step.
    - **Cost:** `input/1e6 × price_in + output/1e6 × price_out`, with a range. If a model has no pricing, its cost is **unknown**. It is never 0.
    - **Latency:** `TTFT p50 + tokens / decode throughput` from precomputed history, or the historical p50, or the configured fallback, and the source is recorded. Degraded and down health apply multiplicative penalties.
    - **Quality:** the benchmark **dev-split** pass rate for the (model, category) pair, then the model's overall dev pass rate, then the configured tier prior, then unknown. Measured rates are smoothed toward the tier prior. Unknown quality is never given a maximum.
+   Phase 3 adds **task phase** (`lifecycle/task-phase-classifier.ts`) to analysis. It is deterministic and uses tool names, the role of the last message and test-output patterns. Its confidence is heuristic.
 6. **Strategy** (`strategies/`) ranks the eligible candidates. See [ROUTING_POLICIES.md](ROUTING_POLICIES.md).
+6b. **Session affinity** (Phase 3, `session/session-affinity.ts`, only when the request has a session) re-orders the eligible ranking: strict, adaptive with hysteresis, or disabled. Because it only re-orders models that are already eligible, it can never override a hard constraint. See [SESSION_ROUTING.md](SESSION_ROUTING.md).
 7. **Decision** (`decision/decision-builder.ts`) builds a `RoutingDecision` with:
    - the selected model and provider, task category and complexity
    - the estimates, confidence, ranking and every candidate's evaluation (capped at 64)
@@ -133,7 +135,7 @@ p95 under 50 ms; it is a measurement, not a guarantee.
 - Pre-response fallback, `no_eligible_model` / `no_available_model`, cost-constrained
   filtering and cost-based ranking are covered by mock-provider tests. None of them has fired
   in live traffic yet. Live fallback rate so far: 0.
-- Routing is per request. In an agent session each turn is routed independently,
-  so the model can change between turns. Session stickiness is a Phase 3 candidate.
+- Phase 3 added sessions. Requests without a session id are still routed per request.
+  The session cache is in-process, so a multi-replica deployment needs sticky routing by session id.
 - Only one live provider (NIM) has been validated. The second-provider paths
   (cross-provider fallback, mixed pricing) are tested with mocks only.

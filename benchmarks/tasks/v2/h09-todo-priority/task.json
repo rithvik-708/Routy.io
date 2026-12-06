@@ -1,0 +1,29 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "h09-todo-priority",
+  "split": "holdout",
+  "category": "code_generation",
+  "taskType": "multi_file_change",
+  "complexity": "complex",
+  "description": "Add a priority field across model, serialization and sorting modules; hidden tests check the whole flow.",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "Add task priorities to this todo library. Requirements:\n\n1. createTask accepts an optional priority: \"low\", \"normal\" or \"high\" (default \"normal\"); the returned task has a priority field. Any other value throws Error(\"invalid priority: <value>\").\n2. toLine writes the priority in parentheses after the checkbox when it is not \"normal\", e.g. \"[ ] (high) Pay rent\" or \"[x] (low) Water plants\"; normal tasks are written exactly as before.\n3. fromLine parses that format back into { done, title, priority }; lines without \"(high) \" or \"(low) \" have priority \"normal\" (a title such as \"(draft) notes\" stays part of the title).\n4. sortTasks orders high before normal before low, and keeps creation order (id) within the same priority.\n5. dump/load in src/store.mjs must round-trip priorities.\n\nKeep the existing tests passing.",
+  "timeoutMs": 900000,
+  "maxTurns": 20,
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/todo.test.mjs"
+    ],
+    "hiddenTests": [
+      "test/todo.hidden.test.mjs"
+    ],
+    "maxTurns": 20
+  }
+}

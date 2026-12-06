@@ -1,0 +1,51 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "d08-cli-json-flag-docs",
+  "split": "dev",
+  "category": "code_generation",
+  "taskType": "documentation_update",
+  "complexity": "moderate",
+  "description": "Add a --json flag to a small CLI and document it in README and CHANGELOG.",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "Add a `--json` option to the CLI in src/cli.mjs. With --json, run() returns the counts as a JSON string of the form {\"lines\":L,\"words\":W,\"chars\":C}; when --lines or --words is also given, the JSON object contains only that key. Then document the option: add a row for `--json` to the Options table in README.md, and add an entry mentioning `--json` under the \"## Unreleased\" heading of CHANGELOG.md. Keep existing behaviour and tests passing.",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "evaluator": {
+    "type": "all",
+    "evaluators": [
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/cli.test.mjs"
+        ],
+        "hiddenTests": [
+          "test/cli.hidden.test.mjs"
+        ]
+      },
+      {
+        "type": "agent_files_regex",
+        "files": [
+          {
+            "path": "README.md",
+            "required": [
+              "^\\|\\s*`--json`\\s*\\|.*\\S.*\\|\\s*$",
+              "^\\|\\s*`--lines`"
+            ]
+          },
+          {
+            "path": "CHANGELOG.md",
+            "required": [
+              "## Unreleased[^#]*--json",
+              "## 1\\.0\\.0"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
