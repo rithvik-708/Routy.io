@@ -1,0 +1,158 @@
+# Routy HTTP API (Phase 1)
+
+Base URL: `http://<host>:<port>` (default `http://127.0.0.1:4000`).
+
+Authentication: every `/v1/*` route requires `Authorization: Bearer <ROUTY_API_KEY>`.
+`GET /health` is public.
+
+Every response carries an `x-request-id` header. Send a well-formed `x-request-id`
+(8–128 chars of `[A-Za-z0-9._-]`) to propagate your own trace id. Chat responses also
+include `x-routy-model` (resolved public model id) and `x-routy-provider`.
+
+## POST /v1/chat/completions
+
+OpenAI Chat Completions compatible.
+
+### Request parameters
+
+| Parameter | Support |
+|---|---|
+| `model` | required; a public Routy model id or alias (`GET /v1/models`) |
+| `messages` | required; roles `system`, `developer` (treated as system), `user`, `assistant`, `tool`. Content may be a string or parts (`text`, `image_url` for vision models) |
+| `temperature`, `top_p` | forwarded |
+| `max_tokens` / `max_completion_tokens` | either one (same value if both); mapped to the provider's field |
+| `stop` | string or up to 4 strings |
+| `stream`, `stream_options.include_usage` | SSE streaming; usage chunk when requested and reported by the provider |
+| `tools`, `tool_choice`, `parallel_tool_calls` | function tools; model must have `toolCalling` |
+| `response_format` | `text`, `json_object`, `json_schema`; JSON formats need a model with `jsonMode` |
+| `frequency_penalty`, `presence_penalty`, `seed` | forwarded |
+| `user` | forwarded to the provider, never logged |
+| `n` | only `1` |
+
+Explicitly **rejected** with `400 unsupported_parameter`: `logprobs`, `top_logprobs`,
+`logit_bias`, `audio`, `modalities` (other than `["text"]`), `prediction`, `functions`,
+`function_call`, `web_search_options`, `reasoning_effort`, `service_tier`, `store`,
+`metadata`, `n > 1`, and any unknown parameter. Neutral values (`logprobs: false`,
+`store: false`, empty `logit_bias`/`metadata`) are accepted.
+
+Validation also checks that every `tool` message answers a `tool_call_id` from an earlier
+assistant message and that `tool_choice` names a declared tool.
+
+### Non-streaming response
+
+```json
+{
+  "id": "chatcmpl-…",
+  "object": "chat.completion",
+  "created": 1796556678,
+  "model": "nim-laguna-xs",
+  "choices": [{
+    "index": 0,
+    "message": { "role": "assistant", "content": null,
+      "tool_calls": [{ "id": "call_1", "type": "function",
+        "function": { "name": "get_weather", "arguments": "{\"city\":\"Paris\"}" } }] },
+    "logprobs": null,
+    "finish_reason": "tool_calls"
+  }],
+  "usage": { "prompt_tokens": 141, "completion_tokens": 36, "total_tokens": 177 }
+}
+```
+
+- `model` is the public Routy id, never the upstream id.
+- `usage` is `null` if the provider did not report usage (counts are never invented).
+  `prompt_tokens_details.cached_tokens` and `completion_tokens_details.reasoning_tokens`
+  are included when reported.
+- `reasoning_content` is included on the message for models that return reasoning.
+
+### Streaming response
+
+`Content-Type: text/event-stream`, `Cache-Control: no-cache`. Chunks are sent as they
+arrive from the provider, with no buffering:
+
+```
+data: {"id":"chatcmpl-…","object":"chat.completion.chunk","created":…,"model":"nim-laguna-xs","choices":[{"index":0,"delta":{"role":"assistant","content":""},"logprobs":null,"finish_reason":null}]}
+
+data: {…"choices":[{"index":0,"delta":{"content":"Hel"},…}]}
+
+data: {…"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"read_file","arguments":""}}]},…}]}
+
+data: {…"choices":[{"index":0,"delta":{},"logprobs":null,"finish_reason":"stop"}]}
+
+data: {…"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}
+
+data: [DONE]
+```
+
+- Errors **before** the stream starts (validation, unknown model, upstream 4xx/5xx before
+  the first byte) are returned as normal HTTP errors with a JSON body.
+- Errors **after** the stream started are sent in-band as
+  `data: {"error": {...}}` and the stream closes without `[DONE]`.
+- If the client disconnects, Routy aborts the upstream request.
+- Streaming requests are never retried.
+
+## GET /v1/models
+
+Enabled models whose provider is configured, in OpenAI list format. Routy-specific
+metadata is under `routy`:
+
+```json
+{ "object": "list", "data": [{
+  "id": "nim-laguna-xs", "object": "model", "created": 1796556678, "owned_by": "nvidia-nim",
+  "routy": { "aliases": ["laguna-xs"], "provider_id": "nvidia-nim", "display_name": "…",
+             "context_window": null,
+             "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": false, "vision": false },
+             "pricing": null } }] }
+```
+
+`GET /v1/models/{id}` returns one model (ids may contain `/`), or 404.
+
+## GET /health
+
+Public, cheap, never calls providers and never returns credentials.
+
+```json
+{ "status": "ok", "version": "0.1.0", "uptime_s": 42,
+  "telemetry": { "sink": "postgres", "healthy": true },
+  "providers": [{ "id": "nvidia-nim", "status": "healthy", "consecutive_failures": 0,
+                  "last_success_at": "…", "last_failure_at": null, "last_error": null }],
+  "models": { "servable": 4 } }
+```
+
+Provider status is passive, based on live traffic: `unknown` before any call,
+`healthy` after a success, `degraded` after 1–2 consecutive provider failures, `down`
+after 3. `status` becomes `degraded` if the database is unreachable, no model is
+servable, or a provider is degraded or down.
+
+`GET /health/providers` (authenticated) actively probes each provider's `/models`
+endpoint.
+
+## Errors
+
+All errors use one envelope:
+
+```json
+{ "error": { "message": "…", "type": "invalid_request_error", "code": "model_not_found",
+             "param": "model", "request_id": "req_…" } }
+```
+
+| HTTP | code | Meaning |
+|---|---|---|
+| 400 | `invalid_request`, `invalid_json` | Malformed request |
+| 400 | `unsupported_parameter` | Parameter Routy does not support (see above) |
+| 400 | `capability_not_supported` | e.g. tools sent to a model without tool calling |
+| 400 | `model_disabled` | Model exists but is disabled |
+| 400 | `provider_rejected_request` | Provider rejected the request (sanitized reason, e.g. context length) |
+| 401 | `invalid_api_key` | Missing or invalid Routy key |
+| 404 | `model_not_found`, `not_found` | Unknown model or route |
+| 413 | `request_too_large` | Body over 20 MB |
+| 429 | `provider_rate_limited` | Provider is rate limiting |
+| 502 | `provider_authentication_failed` | Routy's provider credentials were rejected (operator problem) |
+| 502 | `provider_model_not_found` | Provider does not know the configured `providerModelId` |
+| 502 | `provider_bad_response`, `provider_network_error` | Malformed upstream response, connection failure, stream ended early |
+| 503 | `provider_unavailable`, `model_unavailable` | Provider 5xx; or model's provider not configured |
+| 504 | `provider_timeout` | Provider exceeded `REQUEST_TIMEOUT_MS` |
+| 500 | `internal_error` | Unexpected error (details only in server logs) |
+
+Upstream response bodies, stack traces and credentials are never returned to clients.
+Provider validation messages are passed through only for `provider_rejected_request`,
+after credential-like strings are redacted and the text is truncated.

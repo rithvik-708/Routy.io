@@ -1,0 +1,26 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "routy": {
+      "name": "Routy",
+      "package": "@ai-sdk/openai-compatible",
+      "env": ["ROUTY_API_KEY"],
+      "settings": {
+        "baseURL": "http://127.0.0.1:4000/v1",
+        "apiKey": "{env:ROUTY_API_KEY}"
+      },
+      "compatibility": {
+        "reasoningField": "reasoning_content",
+        "maxTokensField": "max_tokens",
+        "streamUsage": true
+      },
+      "models": {
+        "nim-laguna-xs": { "name": "Laguna XS 2.1 via Routy", "capabilities": { "tools": true, "temperature": true } },
+        "nim-minimax-m3.1-flash": { "name": "MiniMax M3.1 Flash via Routy", "capabilities": { "tools": true, "temperature": true } },
+        "nim-nemotron-lightning": { "name": "Nemotron 3.5 Lightning via Routy", "capabilities": { "tools": true, "temperature": true } },
+        "nim-nemotron-ultra": { "name": "Nemotron 3 Ultra via Routy", "capabilities": { "tools": true, "temperature": true } }
+      }
+    }
+  },
+  "model": "routy/nim-laguna-xs"
+}

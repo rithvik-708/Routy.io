@@ -1,0 +1,120 @@
+# Using Routy with OpenCode
+
+OpenCode talks to Routy as a custom OpenAI-compatible provider. The configuration below
+was checked against **OpenCode v2.2.6**: its config schema at
+`https://opencode.ai/config.json`, referenced by the installed binary, plus a real
+end-to-end run (see *Verification*).
+
+OpenCode 2.x replaced the old `provider` / `options.baseURL` keys with `providers` /
+`settings.baseURL`. The old keys are still accepted but marked deprecated in the schema.
+
+## 1. Start Routy
+
+```bash
+pnpm dev                       # http://127.0.0.1:4000
+```
+
+## 2. Configure OpenCode
+
+Put this in `opencode.json` in your project (or in `~/.config/opencode/opencode.json`
+for all projects). The same file is in the repo as
+[`opencode.example.json`](../opencode.example.json).
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "routy": {
+      "name": "Routy",
+      "package": "@ai-sdk/openai-compatible",
+      "env": ["ROUTY_API_KEY"],
+      "settings": {
+        "baseURL": "http://127.0.0.1:4000/v1",
+        "apiKey": "{env:ROUTY_API_KEY}"
+      },
+      "compatibility": {
+        "reasoningField": "reasoning_content",
+        "maxTokensField": "max_tokens",
+        "streamUsage": true
+      },
+      "models": {
+        "nim-laguna-xs": { "name": "Laguna XS 2.1 via Routy", "capabilities": { "tools": true, "temperature": true } },
+        "nim-minimax-m3.1-flash": { "name": "MiniMax M3.1 Flash via Routy", "capabilities": { "tools": true, "temperature": true } },
+        "nim-nemotron-lightning": { "name": "Nemotron 3.5 Lightning via Routy", "capabilities": { "tools": true, "temperature": true } },
+        "nim-nemotron-ultra": { "name": "Nemotron 3 Ultra via Routy", "capabilities": { "tools": true, "temperature": true } }
+      }
+    }
+  },
+  "model": "routy/nim-laguna-xs"
+}
+```
+
+Notes:
+
+- The model keys under `models` must be Routy public model ids (`GET /v1/models`).
+- `{env:ROUTY_API_KEY}` is resolved by OpenCode from the environment, so the key never
+  sits in the file. Set it before starting OpenCode:
+  - bash: `export ROUTY_API_KEY=...`
+  - PowerShell: `$env:ROUTY_API_KEY = "..."`
+- `reasoningField: "reasoning_content"` makes OpenCode display reasoning from models that
+  return it. Routy forwards the provider's `reasoning_content` unchanged.
+- `streamUsage: true` makes OpenCode request `stream_options.include_usage`, so token
+  usage appears in OpenCode and in Routy's telemetry.
+- If OpenCode runs as a background service (`opencode service`), restart it after
+  editing the config, or use `--standalone`.
+
+## 3. Check and use
+
+```bash
+opencode models | grep routy        # routy/nim-laguna-xs, ...
+opencode run -m routy/nim-laguna-xs "Say hi"
+opencode                            # interactive; pick a routy/* model with /models
+```
+
+In Routy's logs every OpenCode turn appears as an `inference completed` entry. It also
+appears as a row in `inference_requests`:
+
+```sql
+select created_at, resolved_model, streaming, status, input_tokens, output_tokens,
+       tool_call_count, finish_reason, latency_ms, ttft_ms
+from inference_requests order by id desc limit 20;
+```
+
+## Verification
+
+Verified on 2026-12-06 with OpenCode v2.2.6 on Windows 11, Routy on `127.0.0.1:4000`, and
+NVIDIA NIM as the upstream (`routy/nim-laguna-xs` → `poolside/laguna-xs-2.1`).
+
+1. `opencode models` listed all four `routy/*` models from the config above.
+2. `opencode run -m routy/nim-laguna-xs "Say hi"` produced a streamed reply.
+3. Real coding task, run headless in an empty project:
+
+   ```
+   opencode run --standalone -m routy/nim-laguna-xs \
+     "Create a small TypeScript utility library with three functions, add unit tests,
+      and ensure all tests pass. Use npm and vitest. Run the tests at the end and report the result."
+   ```
+
+   The agent ran `npm init`, installed `typescript vitest @types/node tsx`, wrote
+   `tsconfig.json`, `src/utils.ts` (`factorial`, `isValidEmail`, `average`) and
+   `src/utils.test.ts`, then ran `npm test` and `npm run build`. Re-running the tests
+   independently afterwards gave **10/10 passing**.
+
+Routy telemetry for steps 2–3 (`inference_requests`):
+
+| Metric | Value |
+|---|---|
+| Requests | 13, all `success`, all streamed |
+| Tool-call turns | 10 (`finish_reason = tool_calls`), 10 tool calls passed through |
+| Provider-reported usage | 13/13 requests; 228,796 input / 2,525 output tokens |
+| Avg time to first token / latency | 2.2 s / 4.4 s |
+| Errors | 0 (no `unsupported_parameter` rejections: OpenCode's request shape passes Routy's strict validation) |
+
+What this shows: requests reach Routy, model resolution works (OpenCode only knows
+`nim-laguna-xs`), streaming works, tool calls and tool results survive the round trip in
+both directions, and the agent completes a real task.
+
+Known caveat: the first headless run in a fresh environment hung without sending any
+request to Routy, apparently during OpenCode's own first-run initialisation. It could not
+be reproduced afterwards. If `opencode run` hangs, check Routy's log: if no
+`/v1/chat/completions` request arrived, the problem is on the OpenCode side.
