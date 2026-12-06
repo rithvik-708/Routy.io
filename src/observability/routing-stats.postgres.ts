@@ -74,8 +74,9 @@ export class PostgresRoutingStats implements RoutingStatsSource {
              (percentile_cont(0.5) within group (order by latency_ms) filter (where status = 'success'))::float8 as p50,
              (percentile_cont(0.95) within group (order by latency_ms) filter (where status = 'success'))::float8 as p95,
              (percentile_cont(0.5) within group (order by ttft_ms) filter (where status = 'success' and ttft_ms is not null))::float8 as ttft,
-             (percentile_cont(0.5) within group (order by output_tokens * 1000.0 / generation_ms)
-                filter (where status = 'success' and output_tokens > 0 and generation_ms > 0))::float8 as tps
+             -- decode throughput: tokens after the first one arrived (streamed calls only), so TTFT is not counted twice
+             (percentile_cont(0.5) within group (order by output_tokens * 1000.0 / (latency_ms - ttft_ms))
+                filter (where status = 'success' and output_tokens > 0 and ttft_ms is not null and latency_ms > ttft_ms))::float8 as tps
       from inference_requests
       where created_at > now() - make_interval(secs => ${secs})
         and resolved_model is not null

@@ -14,7 +14,7 @@ export interface ModelStats {
   latencyP50Ms?: number;
   latencyP95Ms?: number;
   ttftP50Ms?: number;
-  /** Median output tokens per second of generation time (successful calls with usage). */
+  /** Median decode throughput: output tokens / (latency - TTFT), streamed successful calls with usage. */
   outputTokensPerSec?: number;
 }
 
@@ -120,7 +120,9 @@ export class InMemoryRoutingStats implements RoutingStatsSource {
       const lat = ok.map((o) => o.latencyMs).sort((a, b) => a - b);
       const ttft = ok.flatMap((o) => (o.ttftMs !== null ? [o.ttftMs] : [])).sort((a, b) => a - b);
       const tps = ok
-        .flatMap((o) => (o.outputTokens && o.generationMs && o.generationMs > 0 ? [(o.outputTokens * 1000) / o.generationMs] : []))
+        .flatMap((o) =>
+          o.outputTokens && o.ttftMs !== null && o.latencyMs > o.ttftMs ? [(o.outputTokens * 1000) / (o.latencyMs - o.ttftMs)] : [],
+        )
         .sort((a, b) => a - b);
       models.set(modelId, {
         modelId,
