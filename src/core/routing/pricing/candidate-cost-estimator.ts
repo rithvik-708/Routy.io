@@ -1,0 +1,60 @@
+import type { ModelPricing } from "../../models/model.types.js";
+import { DEFAULT_OUTPUT_TOKENS, type RoutingConfig } from "../routing.config.js";
+import type { ComplexityLevel, CostEstimate, OutputLengthEstimate, TaskCategory } from "../routing.types.js";
+import { outputKey, type RoutingStatsSnapshot } from "../stats/routing-stats.js";
+
+/**
+ * Expected output length. Order of preference:
+ *   historical (this model + category, >= minSamples successful calls)
+ *   heuristic  (category base x complexity multiplier from config)
+ * Always capped by the request's max_tokens. Bounds express the uncertainty.
+ */
+export function estimateOutputLength(opts: {
+  modelId: string;
+  category: TaskCategory;
+  complexity: ComplexityLevel;
+  maxTokens?: number | undefined;
+  stats: RoutingStatsSnapshot;
+  minSamples: number;
+  cfg: RoutingConfig["outputLength"];
+}): OutputLengthEstimate {
+  const cap = (n: number) => Math.max(1, Math.round(opts.maxTokens !== undefined ? Math.min(n, opts.maxTokens) : n));
+  const hist = opts.stats.outputTokens.get(outputKey(opts.modelId, opts.category));
+  if (hist && hist.sampleCount >= opts.minSamples) {
+    return {
+      expectedTokens: cap(hist.p50),
+      lowerBound: cap(hist.p10),
+      upperBound: cap(hist.p90),
+      confidence: Math.min(0.8, 0.4 + hist.sampleCount / 100),
+      source: "historical",
+    };
+  }
+  const base = opts.cfg.baseTokensByCategory[opts.category] ?? DEFAULT_OUTPUT_TOKENS[opts.category];
+  const expected = base * opts.cfg.complexityMultiplier[opts.complexity];
+  return {
+    expectedTokens: cap(expected),
+    lowerBound: cap(expected * opts.cfg.lowerBoundFactor),
+    upperBound: cap(expected * opts.cfg.upperBoundFactor),
+    confidence: 0.3,
+    source: "heuristic",
+  };
+}
+
+const usd = (inTok: number, outTok: number, p: ModelPricing) =>
+  (inTok / 1_000_000) * p.inputPerMillionTokens + (outTok / 1_000_000) * p.outputPerMillionTokens;
+
+/**
+ * Pre-inference cost estimate (spec formula). Unknown pricing yields
+ * `known: false` and no numbers: unknown is never treated as free.
+ */
+export function estimateCandidateCost(inputTokens: number, output: OutputLengthEstimate, pricing: ModelPricing | null): CostEstimate {
+  if (!pricing) return { known: false };
+  const round = (n: number) => Math.round(n * 1e10) / 1e10;
+  return {
+    known: true,
+    expectedUsd: round(usd(inputTokens, output.expectedTokens, pricing)),
+    lowerUsd: round(usd(inputTokens, output.lowerBound, pricing)),
+    upperUsd: round(usd(inputTokens, output.upperBound, pricing)),
+    pricingVersion: pricing.version,
+  };
+}

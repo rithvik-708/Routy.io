@@ -11,6 +11,14 @@ export const pricingSchema = z
     version: z.string().min(1),
     /** Where the price came from (URL or note). Required so prices are traceable. */
     source: z.string().min(1),
+    /** Authoritative price-sheet URL, when there is one. */
+    sourceUrl: z.url().optional(),
+    /** Date the price takes effect (ISO date). */
+    effectiveFrom: z.iso.date().optional(),
+    /** Date someone checked the price against the source (ISO date). */
+    verifiedAt: z.iso.date().optional(),
+    /** "verified" only when checked against an authoritative source; anything else is unverified. */
+    verificationStatus: z.enum(["verified", "unverified"]).optional(),
   })
   .strict();
 

@@ -1,5 +1,6 @@
 import type { Logger } from "../../observability/logger.js";
 import { ProviderError, capabilityNotSupported, internalError } from "../../utils/errors.js";
+import { missingCapabilities, requiredCapabilities } from "../models/capabilities.js";
 import type { ModelRegistry } from "../models/model-registry.js";
 import type { ModelConfig } from "../models/model.types.js";
 import type { ProviderHealthTracker } from "../providers/health-tracker.js";
@@ -38,6 +39,12 @@ export interface InferenceServiceDeps {
   models: ModelRegistry;
   providers: ProviderRegistry;
   health: ProviderHealthTracker;
+  /**
+   * Optional per-model health (same semantics as provider health, keyed by public
+   * model id). Used by routing so one failing model does not take down every model
+   * of a shared provider.
+   */
+  modelHealth?: ProviderHealthTracker;
   logger: Logger;
   maxRetries: number;
   retryBaseDelayMs: number;
@@ -60,10 +67,6 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-function hasImages(messages: ChatMessage[]): boolean {
-  return messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === "image_url"));
-}
-
 /**
  * Orchestration layer: resolves models and providers, enforces capabilities,
  * executes the call (with conservative retries for non-streaming requests) and
@@ -75,18 +78,29 @@ export class InferenceService {
   /** Resolve the model and provider and validate capabilities. Throws RoutyError. */
   prepare(req: InferenceRequest, tracker: InferenceTracker): PreparedInference {
     tracker.requestedModel = req.model;
-    tracker.streaming = req.stream;
     const { config: model } = this.deps.models.resolve(req.model);
+    return this.prepareForModel(model, req, tracker);
+  }
+
+  /**
+   * Prepare a call to an already-selected model (used by routing). Never touches
+   * tracker.requestedModel, so telemetry keeps what the client asked for (e.g. "auto").
+   */
+  prepareForModel(model: ModelConfig, req: InferenceRequest, tracker: InferenceTracker): PreparedInference {
+    tracker.streaming = req.stream;
     tracker.model = model;
 
-    const caps = model.capabilities;
-    if (req.stream && !caps.streaming) throw capabilityNotSupported(model.id, "streaming", "stream");
-    if ((req.tools?.length ?? 0) > 0 && !caps.toolCalling) throw capabilityNotSupported(model.id, "tool calling", "tools");
-    const rf = req.params.responseFormat?.type;
-    if ((rf === "json_object" || rf === "json_schema") && !caps.jsonMode) {
-      throw capabilityNotSupported(model.id, "JSON response formats", "response_format");
+    const missing = missingCapabilities(model, requiredCapabilities(req));
+    switch (missing[0]) {
+      case "streaming":
+        throw capabilityNotSupported(model.id, "streaming", "stream");
+      case "tool_calling":
+        throw capabilityNotSupported(model.id, "tool calling", "tools");
+      case "json_mode":
+        throw capabilityNotSupported(model.id, "JSON response formats", "response_format");
+      case "vision":
+        throw capabilityNotSupported(model.id, "image inputs", "messages");
     }
-    if (!caps.vision && hasImages(req.messages)) throw capabilityNotSupported(model.id, "image inputs", "messages");
 
     const provider = this.deps.providers.get(model.providerId);
     // The registry already checks provider availability; this guards against drift.
@@ -103,6 +117,16 @@ export class InferenceService {
     return { model, provider, normalized };
   }
 
+  private recordSuccess(p: PreparedInference) {
+    this.deps.health.recordSuccess(p.provider.id);
+    this.deps.modelHealth?.recordSuccess(p.model.id);
+  }
+
+  private recordFailure(p: PreparedInference, err: ProviderError) {
+    this.deps.health.recordFailure(p.provider.id, err.kind);
+    this.deps.modelHealth?.recordFailure(p.model.id, err.kind);
+  }
+
   /** Non-streaming generation with bounded retries on transient provider errors. */
   async complete(p: PreparedInference, tracker: InferenceTracker, signal: AbortSignal): Promise<NormalizedResponse> {
     const { provider } = p;
@@ -111,7 +135,7 @@ export class InferenceService {
       try {
         const res = await provider.generate(p.normalized, { signal, requestId: tracker.requestId });
         tracker.markUpstreamEnd();
-        this.deps.health.recordSuccess(provider.id);
+        this.recordSuccess(p);
         tracker.upstreamStatus = res.upstreamStatus;
         tracker.usage = res.usage;
         const first = res.choices[0];
@@ -120,7 +144,7 @@ export class InferenceService {
         return res;
       } catch (err) {
         if (!(err instanceof ProviderError)) throw err;
-        this.deps.health.recordFailure(provider.id, err.kind);
+        this.recordFailure(p, err);
         if (err.upstreamStatus !== null) tracker.upstreamStatus = err.upstreamStatus;
         const canRetry = err.retryable && attempt < this.deps.maxRetries && !signal.aborted;
         if (!canRetry) throw err;
@@ -177,10 +201,10 @@ export class InferenceService {
       }
       tracker.markUpstreamEnd();
       tracker.toolCallCount = toolCallIndexes.size;
-      this.deps.health.recordSuccess(provider.id);
+      this.recordSuccess(p);
     } catch (err) {
       tracker.toolCallCount = toolCallIndexes.size;
-      if (err instanceof ProviderError) this.deps.health.recordFailure(provider.id, err.kind);
+      if (err instanceof ProviderError) this.recordFailure(p, err);
       throw err;
     }
   }

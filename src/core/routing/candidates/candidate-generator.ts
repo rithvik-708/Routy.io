@@ -1,0 +1,154 @@
+import type { ModelConfig } from "../../models/model.types.js";
+import type { ProviderHealthSnapshot } from "../../providers/health-tracker.js";
+import { estimateLatency, type HealthLevel } from "../latency/latency-estimator.js";
+import { estimateCandidateCost, estimateOutputLength } from "../pricing/candidate-cost-estimator.js";
+import type { QualityStore } from "../quality/quality-store.js";
+import type { RoutingConfig } from "../routing.config.js";
+import type { AnalyzedRoutingRequest, Availability, CandidateEvaluation, ModelCandidate, RejectionReason } from "../routing.types.js";
+import type { RoutingStatsSnapshot } from "../stats/routing-stats.js";
+import { constraintRejections, staticRejections } from "./candidate-filter.js";
+
+export interface CandidateGenerationInput {
+  request: AnalyzedRoutingRequest;
+  models: ModelConfig[];
+  isProviderAvailable: (providerId: string) => boolean;
+  modelHealth: (modelId: string) => ProviderHealthSnapshot | undefined;
+  providerHealth: (providerId: string) => ProviderHealthSnapshot | undefined;
+  stats: RoutingStatsSnapshot;
+  quality: QualityStore;
+  cfg: RoutingConfig;
+  now?: number;
+}
+
+export interface CandidateGenerationResult {
+  /** Eligible candidates (hard constraints satisfied). */
+  candidates: ModelCandidate[];
+  /** One evaluation per configured model, eligible or not, in registry order. */
+  evaluations: CandidateEvaluation[];
+  notes: string[];
+}
+
+/**
+ * Builds a candidate for every model in the registry and records an explicit
+ * rejection reason for each excluded one. Hard requirements (enabled, provider
+ * configured, capabilities, exclusions, context window, client/admin limits) are
+ * applied before any strategy sees the candidates.
+ */
+export function generateCandidates(input: CandidateGenerationInput): CandidateGenerationResult {
+  const { request, cfg, stats } = input;
+  const { features, classification, complexity, requirements } = request.analysis;
+  const now = input.now ?? Date.now();
+  const inputTokens = features.estimatedInputTokens.value;
+  const notes: string[] = [];
+
+  const evaluations: CandidateEvaluation[] = [];
+  const eligible: ModelCandidate[] = [];
+  const downButOtherwiseEligible: Array<{ cand: ModelCandidate; ev: CandidateEvaluation }> = [];
+
+  for (const model of input.models) {
+    const rejections: RejectionReason[] = staticRejections({
+      model,
+      providerAvailable: input.isProviderAvailable(model.providerId),
+      requirements,
+      constraints: request.constraints,
+      estimatedInputTokens: inputTokens,
+    });
+    if (rejections.length > 0) {
+      evaluations.push({ modelId: model.id, providerId: model.providerId, eligible: false, rejectionReasons: rejections });
+      continue;
+    }
+
+    const { level: health, excludedAsDown } = healthOf(model, input, now);
+    const output = estimateOutputLength({
+      modelId: model.id,
+      category: classification.primaryCategory,
+      complexity: complexity.level,
+      maxTokens: request.maxTokens,
+      stats,
+      minSamples: cfg.stats.minSamples,
+      cfg: cfg.outputLength,
+    });
+    const cost = estimateCandidateCost(inputTokens, output, model.pricing);
+    const latency = estimateLatency({ modelId: model.id, expectedOutputTokens: output.expectedTokens, stats, minSamples: cfg.stats.minSamples, health, cfg });
+    const quality = input.quality.estimate(model.id, classification.primaryCategory);
+    const ms = stats.models.get(model.id);
+    const successRate = ms && ms.sampleCount >= cfg.stats.minSamples ? ms.successRate : undefined;
+    const availability: Availability = health === "healthy" ? "available" : health === "degraded" ? "degraded" : "unavailable";
+
+    const cand: ModelCandidate = {
+      modelId: model.id,
+      providerId: model.providerId,
+      capabilities: model.capabilities,
+      ...(model.pricing ? { pricing: model.pricing } : {}),
+      estimatedInputTokens: inputTokens,
+      estimatedOutputTokens: output.expectedTokens,
+      ...(cost.expectedUsd !== undefined ? { estimatedCostUsd: cost.expectedUsd } : {}),
+      estimatedLatencyMs: latency.expectedMs,
+      ...(quality ? { historicalQualityScore: quality.score, quality } : {}),
+      availability,
+      model,
+      output,
+      cost,
+      latency,
+      ...(successRate !== undefined ? { successRate } : {}),
+    };
+    const ev: CandidateEvaluation = {
+      modelId: model.id,
+      providerId: model.providerId,
+      eligible: true,
+      rejectionReasons: [],
+      costKnown: cost.known,
+      ...(cost.expectedUsd !== undefined ? { estimatedCostUsd: cost.expectedUsd } : {}),
+      estimatedLatencyMs: latency.expectedMs,
+      latencySource: latency.source,
+      estimatedOutputTokens: output.expectedTokens,
+      ...(quality ? { qualityScore: quality.score, qualitySource: quality.source } : {}),
+    };
+
+    const cons = constraintRejections({
+      constraints: request.constraints,
+      costKnown: cost.known,
+      estimatedCostUsd: cost.expectedUsd,
+      estimatedLatencyMs: latency.expectedMs,
+      qualityScore: quality?.score,
+    });
+    if (cons.length > 0) {
+      ev.eligible = false;
+      ev.rejectionReasons = cons;
+    } else if (excludedAsDown) {
+      ev.eligible = false;
+      ev.rejectionReasons = ["model_down"];
+      downButOtherwiseEligible.push({ cand, ev });
+    } else {
+      eligible.push(cand);
+    }
+    evaluations.push(ev);
+  }
+
+  // Never let health exclusions alone empty the candidate set: keep down models with a penalty.
+  if (eligible.length === 0 && downButOtherwiseEligible.length > 0) {
+    for (const { cand, ev } of downButOtherwiseEligible) {
+      cand.keptDespiteDown = true;
+      ev.eligible = true;
+      ev.rejectionReasons = [];
+      eligible.push(cand);
+    }
+    notes.push("all otherwise-eligible models are marked down; kept them with a health penalty instead of failing");
+  }
+  return { candidates: eligible, evaluations, notes };
+}
+
+function healthOf(model: ModelConfig, input: CandidateGenerationInput, now: number): { level: HealthLevel; excludedAsDown: boolean } {
+  const m = input.modelHealth(model.id);
+  if (m?.status === "down") {
+    const last = m.lastFailureAt ? Date.parse(m.lastFailureAt) : now;
+    const coolingDown = now - last < input.cfg.health.cooldownMs;
+    // After the cooldown the model is half-open: eligible again, with a penalty.
+    return { level: coolingDown ? "down" : "degraded", excludedAsDown: coolingDown };
+  }
+  if (m?.status === "degraded") return { level: "degraded", excludedAsDown: false };
+  const p = input.providerHealth(model.providerId);
+  // Provider-wide health is only a penalty: one model's failures must not exclude its siblings.
+  if (p?.status === "down" || p?.status === "degraded") return { level: "degraded", excludedAsDown: false };
+  return { level: "healthy", excludedAsDown: false };
+}

@@ -1,0 +1,259 @@
+/**
+ * Provider-neutral routing types. Nothing here depends on the OpenAI wire format:
+ * an API adapter turns its request into a RoutingRequest, and the routing engine
+ * returns a RoutingDecision that the existing InferenceService executes.
+ */
+import type { ChatMessage, ToolChoice, ToolDefinition } from "../inference/inference.types.js";
+import type { CapabilityRequirements } from "../models/capabilities.js";
+import type { ModelConfig, ModelPricing } from "../models/model.types.js";
+import type { RequestFeatures } from "./features/feature.types.js";
+
+export type RoutingMode = "fixed" | "intelligent" | "shadow";
+
+export const TASK_CATEGORIES = [
+  "simple_qa",
+  "general_reasoning",
+  "coding",
+  "code_generation",
+  "code_debugging",
+  "code_review",
+  "mathematics",
+  "summarization",
+  "data_extraction",
+  "tool_orchestration",
+  "long_context",
+  "structured_output",
+  "unknown",
+] as const;
+export type TaskCategory = (typeof TASK_CATEGORIES)[number];
+
+export const COMPLEXITY_LEVELS = ["low", "medium", "high", "very_high"] as const;
+export type ComplexityLevel = (typeof COMPLEXITY_LEVELS)[number];
+
+export interface RoutingConstraints {
+  maxEstimatedCostUsd?: number;
+  maxLatencyMs?: number;
+  minQualityScore?: number;
+  requireStreaming?: boolean;
+  requireToolCalling?: boolean;
+  requireJsonMode?: boolean;
+  preferredProviderIds?: string[];
+  excludedProviderIds?: string[];
+  excludedModelIds?: string[];
+}
+
+/** Per-request routing controls from the client (validated by the API layer). */
+export interface ClientRoutingControls {
+  mode?: RoutingMode;
+  strategy?: "balanced" | "cheapest" | "quality_first" | "research";
+  maxCostUsd?: number;
+  maxLatencyMs?: number;
+  minQualityScore?: number;
+  preferredProviders?: string[];
+  excludedProviders?: string[];
+  excludedModels?: string[];
+}
+
+export interface RoutingRequest {
+  requestId: string;
+  /** In memory only. Never persisted or logged by the routing layer. */
+  messages: ChatMessage[];
+  requestedModel?: string;
+  stream: boolean;
+  tools?: ToolDefinition[];
+  toolChoice?: ToolChoice;
+  responseFormat?: "text" | "json_object" | "json_schema";
+  maxTokens?: number;
+  constraints: RoutingConstraints;
+  metadata?: Record<string, unknown>;
+}
+
+// ---- Analysis results ----------------------------------------------------------------
+
+export interface ClassificationResult {
+  primaryCategory: TaskCategory;
+  secondaryCategories: TaskCategory[];
+  /**
+   * Heuristic confidence in [0,1]: margin between the top two category scores
+   * combined with the strength of the top score. NOT a calibrated probability.
+   */
+  confidence: number;
+  confidenceKind: "heuristic";
+  signals: string[];
+  scores: Partial<Record<TaskCategory, number>>;
+}
+
+export interface ComplexityResult {
+  level: ComplexityLevel;
+  /** Transparent weighted sum of signal contributions (see routing config). */
+  score: number;
+  /** Heuristic: distance of the score from the nearest level threshold. Not calibrated. */
+  confidence: number;
+  confidenceKind: "heuristic";
+  reasons: string[];
+}
+
+export interface AnalyzedRoutingRequest extends RoutingRequest {
+  analysis: {
+    features: RequestFeatures;
+    classification: ClassificationResult;
+    complexity: ComplexityResult;
+    requirements: CapabilityRequirements;
+  };
+}
+
+// ---- Candidates ------------------------------------------------------------------------
+
+export interface OutputLengthEstimate {
+  expectedTokens: number;
+  lowerBound: number;
+  upperBound: number;
+  /** Heuristic confidence, not calibrated. */
+  confidence: number;
+  source: "heuristic" | "historical" | "model";
+}
+
+export interface CostEstimate {
+  /** Point estimate; undefined when pricing is unknown (never 0). */
+  expectedUsd?: number;
+  lowerUsd?: number;
+  upperUsd?: number;
+  known: boolean;
+  pricingVersion?: string;
+}
+
+export interface LatencyEstimate {
+  expectedMs: number;
+  source: "historical" | "historical_p50" | "config_fallback";
+  sampleCount: number;
+  /** Multiplier applied for degraded/down health (1 = none). */
+  healthPenaltyFactor: number;
+}
+
+export interface QualityEstimate {
+  score: number;
+  source: "benchmark_dev_category" | "benchmark_dev_overall" | "tier_heuristic" | "predictor";
+  sampleCount: number;
+}
+
+export type Availability = "available" | "degraded" | "unavailable";
+
+export interface ModelCandidate {
+  modelId: string;
+  providerId: string;
+  capabilities: ModelConfig["capabilities"];
+  pricing?: ModelPricing;
+  estimatedInputTokens: number;
+  estimatedOutputTokens?: number;
+  estimatedCostUsd?: number;
+  estimatedLatencyMs?: number;
+  historicalQualityScore?: number;
+  availability: Availability;
+
+  // Routy detail used by strategies and telemetry.
+  model: ModelConfig;
+  output: OutputLengthEstimate;
+  cost: CostEstimate;
+  latency: LatencyEstimate;
+  quality?: QualityEstimate;
+  /** Share of recent calls that did not fail for provider reasons; undefined without data. */
+  successRate?: number;
+  /** True when kept despite being down because nothing else was eligible. */
+  keptDespiteDown?: boolean;
+}
+
+export type RejectionReason =
+  | "model_disabled"
+  | "provider_not_configured"
+  | "model_excluded"
+  | "provider_excluded"
+  | "missing_capability:streaming"
+  | "missing_capability:tool_calling"
+  | "missing_capability:json_mode"
+  | "missing_capability:vision"
+  | "context_window_exceeded"
+  | "model_down"
+  | "cost_unknown_under_cost_constraint"
+  | "cost_exceeds_limit"
+  | "latency_exceeds_limit"
+  | "quality_unknown_under_quality_constraint"
+  | "quality_below_minimum";
+
+export interface ScoreComponents {
+  [name: string]: number | null;
+}
+
+export interface CandidateEvaluation {
+  modelId: string;
+  providerId?: string;
+  eligible: boolean;
+  rejectionReasons: string[];
+  estimatedCostUsd?: number;
+  costKnown?: boolean;
+  estimatedLatencyMs?: number;
+  latencySource?: LatencyEstimate["source"];
+  estimatedOutputTokens?: number;
+  qualityScore?: number;
+  qualitySource?: QualityEstimate["source"];
+  utilityScore?: number;
+  rank?: number;
+  components?: ScoreComponents;
+  predictedCorrectness?: number;
+  predictedOutputTokens?: number;
+}
+
+// ---- Strategy output and decision ----------------------------------------------------------
+
+export interface RankedCandidate {
+  modelId: string;
+  utility?: number;
+  components?: ScoreComponents;
+}
+
+export interface StrategySelection {
+  /** Eligible candidates in preference order; [0] is the selection. Used for fallback. */
+  ranking: RankedCandidate[];
+  reasons: string[];
+  /** Name of the strategy that actually produced the ranking (may be a safe fallback). */
+  effectiveStrategy: string;
+  /** Strategy-level confidence (heuristic). */
+  confidence: number;
+}
+
+export interface PredictionSummary {
+  modelVersion: string;
+  predictions: Array<{ modelId: string; predictedCorrectness?: number; predictedOutputTokens?: number; confidence?: number }>;
+}
+
+export interface RoutingDecision {
+  decisionId: string;
+  requestId: string;
+  mode: RoutingMode;
+  strategy: string;
+  requestedModel?: string;
+  selectedModel: string;
+  selectedProvider: string;
+  taskCategory: TaskCategory;
+  complexity: ComplexityLevel;
+  estimatedCostUsd?: number;
+  estimatedLatencyMs?: number;
+  qualityScore?: number;
+  confidence: number;
+  candidateModels: CandidateEvaluation[];
+  reasons: string[];
+  timestamp: Date;
+
+  // Routy extensions.
+  /** Eligible model ids in preference order (selection first). */
+  ranking: string[];
+  classification: ClassificationResult;
+  complexityDetail: ComplexityResult;
+  /** Derived, non-sensitive features (counts and booleans only). */
+  features: RequestFeatures;
+  estimatedInputTokens: number;
+  estimatedOutputTokens?: number;
+  costKnown: boolean;
+  qualitySource?: QualityEstimate["source"];
+  prediction?: PredictionSummary;
+  decisionLatencyMs: number;
+}
