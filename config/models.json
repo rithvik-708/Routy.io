@@ -1,0 +1,25 @@
+{
+  "models": [
+    {
+      "id": "nim-llama-3.3-70b",
+      "aliases": ["llama-3.3-70b"],
+      "displayName": "Llama 3.3 70B Instruct (NVIDIA NIM)",
+      "providerId": "nvidia-nim",
+      "providerModelId": "meta/llama-3.3-70b-instruct",
+      "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": true },
+      "contextWindow": 128000,
+      "pricing": null,
+      "enabled": true
+    },
+    {
+      "id": "gpt-4o-mini",
+      "displayName": "GPT-4o mini (OpenAI)",
+      "providerId": "openai",
+      "providerModelId": "gpt-4o-mini",
+      "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": true, "vision": true },
+      "contextWindow": 128000,
+      "pricing": null,
+      "enabled": true
+    }
+  ]
+}

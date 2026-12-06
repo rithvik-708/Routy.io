@@ -1,0 +1,51 @@
+import type { FastifyError, FastifyInstance } from "fastify";
+import {
+  RoutyError,
+  internalError,
+  invalidRequest,
+  notFoundRoute,
+  toErrorEnvelope,
+} from "../../utils/errors.js";
+
+function fromFastifyError(err: FastifyError): RoutyError | null {
+  if (err.code === "FST_ERR_CTP_BODY_TOO_LARGE") {
+    return new RoutyError({ status: 413, type: "invalid_request_error", code: "request_too_large", message: "Request body is too large." });
+  }
+  if (err.code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") {
+    return new RoutyError({
+      status: 415,
+      type: "invalid_request_error",
+      code: "unsupported_media_type",
+      message: "Content-Type must be application/json.",
+    });
+  }
+  if (err.code === "FST_ERR_CTP_EMPTY_JSON_BODY" || err.code === "FST_ERR_CTP_INVALID_JSON_BODY" || err instanceof SyntaxError) {
+    return invalidRequest("Request body is not valid JSON.", null, "invalid_json");
+  }
+  if (typeof err.statusCode === "number" && err.statusCode >= 400 && err.statusCode < 500) {
+    return invalidRequest("Malformed request.");
+  }
+  return null;
+}
+
+/** Normalize every error into the Routy/OpenAI error envelope. */
+export function registerErrorHandling(app: FastifyInstance): void {
+  app.setErrorHandler((err: FastifyError, request, reply) => {
+    let routyErr: RoutyError;
+    if (err instanceof RoutyError) routyErr = err;
+    else routyErr = fromFastifyError(err) ?? internalError(err);
+
+    if (routyErr.status >= 500 && !(err instanceof RoutyError && err.type !== "internal_error")) {
+      request.log.error({ err }, "unhandled error");
+    } else {
+      request.log.info({ errorCode: routyErr.code, status: routyErr.status }, "request failed");
+    }
+    if (reply.sent || reply.raw.headersSent) return;
+    void reply.status(routyErr.status).send(toErrorEnvelope(routyErr, request.id));
+  });
+
+  app.setNotFoundHandler((request, reply) => {
+    const err = notFoundRoute(request.method, request.url);
+    void reply.status(404).send(toErrorEnvelope(err, request.id));
+  });
+}

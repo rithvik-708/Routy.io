@@ -1,0 +1,181 @@
+import type { FinishReason, TokenUsage } from "../core/inference/inference.types.js";
+import type { ModelPricing } from "../core/models/model.types.js";
+import type { DatabaseHandle } from "../database/client.js";
+import { inferenceRequests } from "../database/schema.js";
+import type { CostStatus } from "../pricing/cost-calculator.js";
+import type { Logger } from "./logger.js";
+
+export interface RequestTelemetry {
+  requestId: string;
+
+  requestedModel: string;
+  resolvedModel: string | null;
+  providerId: string | null;
+  providerModelId: string | null;
+
+  streaming: boolean;
+  status: "success" | "error";
+  httpStatus: number;
+  upstreamStatus: number | null;
+  errorCode: string | null;
+  errorType: string | null;
+  finishReason: FinishReason | null;
+  toolCallCount: number;
+  clientDisconnected: boolean;
+  retries: number;
+
+  usage: TokenUsage;
+
+  /** Request start to completion (last byte for streams). */
+  latencyMs: number;
+  /** Streaming only: request start to first content/tool-call delta sent. */
+  timeToFirstTokenMs: number | null;
+  /** Upstream call start to last upstream byte. */
+  generationMs: number | null;
+
+  estimatedCostUsd: number | null;
+  costStatus: CostStatus;
+  pricingSnapshot: ModelPricing | null;
+
+  metadata: Record<string, unknown>;
+
+  startedAt: Date;
+  timestamp: Date;
+}
+
+export interface TelemetrySink {
+  readonly name: string;
+  record(t: RequestTelemetry): Promise<void>;
+  /** Wait for in-flight writes (graceful shutdown, tests). */
+  flush(): Promise<void>;
+  /** true/false for sinks with a backing store, null when not applicable. */
+  healthy(): Promise<boolean | null>;
+}
+
+/** Keeps records in memory. Used by tests. */
+export class InMemoryTelemetrySink implements TelemetrySink {
+  readonly name = "memory";
+  readonly records: RequestTelemetry[] = [];
+  async record(t: RequestTelemetry) {
+    this.records.push(t);
+  }
+  async flush() {}
+  async healthy() {
+    return null;
+  }
+}
+
+/** Writes telemetry only to the structured log (TELEMETRY_SINK=log). */
+export class LogTelemetrySink implements TelemetrySink {
+  readonly name = "log";
+  constructor(private readonly logger: Logger) {}
+  async record(t: RequestTelemetry) {
+    this.logger.info({ telemetry: t }, "inference telemetry");
+  }
+  async flush() {}
+  async healthy() {
+    return null;
+  }
+}
+
+export class PostgresTelemetrySink implements TelemetrySink {
+  readonly name = "postgres";
+  constructor(private readonly handle: DatabaseHandle) {}
+
+  async record(t: RequestTelemetry) {
+    await this.handle.db.insert(inferenceRequests).values({
+      requestId: t.requestId,
+      requestedModel: t.requestedModel,
+      resolvedModel: t.resolvedModel,
+      providerId: t.providerId,
+      providerModelId: t.providerModelId,
+      streaming: t.streaming,
+      status: t.status,
+      httpStatus: t.httpStatus,
+      upstreamStatus: t.upstreamStatus,
+      errorCode: t.errorCode,
+      errorType: t.errorType,
+      finishReason: t.finishReason,
+      toolCallCount: t.toolCallCount,
+      clientDisconnected: t.clientDisconnected,
+      retries: t.retries,
+      inputTokens: t.usage.inputTokens,
+      outputTokens: t.usage.outputTokens,
+      totalTokens: t.usage.totalTokens,
+      usageSource: t.usage.source,
+      latencyMs: t.latencyMs,
+      timeToFirstTokenMs: t.timeToFirstTokenMs,
+      generationMs: t.generationMs,
+      estimatedCostUsd: t.estimatedCostUsd,
+      costStatus: t.costStatus,
+      pricingVersion: t.pricingSnapshot?.version ?? null,
+      pricingSnapshot: t.pricingSnapshot,
+      metadata: t.metadata,
+      startedAt: t.startedAt,
+      createdAt: t.timestamp,
+    });
+  }
+
+  async flush() {}
+
+  async healthy() {
+    return this.handle.ping();
+  }
+}
+
+/**
+ * Records telemetry off the response path. Failures are logged (never thrown to
+ * the client, never silently dropped).
+ */
+export class TelemetryService {
+  private readonly pending = new Set<Promise<void>>();
+
+  constructor(
+    private readonly sink: TelemetrySink,
+    private readonly logger: Logger,
+  ) {}
+
+  get sinkName() {
+    return this.sink.name;
+  }
+
+  record(t: RequestTelemetry): void {
+    this.logger.info(
+      {
+        requestId: t.requestId,
+        requestedModel: t.requestedModel,
+        resolvedModel: t.resolvedModel,
+        providerId: t.providerId,
+        streaming: t.streaming,
+        status: t.status,
+        httpStatus: t.httpStatus,
+        errorCode: t.errorCode,
+        latencyMs: t.latencyMs,
+        ttftMs: t.timeToFirstTokenMs,
+        inputTokens: t.usage.inputTokens,
+        outputTokens: t.usage.outputTokens,
+        usageSource: t.usage.source,
+        estimatedCostUsd: t.estimatedCostUsd,
+        retries: t.retries,
+        clientDisconnected: t.clientDisconnected,
+      },
+      "inference completed",
+    );
+    const p = this.sink
+      .record(t)
+      .catch((err: unknown) => {
+        this.logger.error({ err, requestId: t.requestId, sink: this.sink.name }, "failed to persist telemetry");
+      })
+      .finally(() => this.pending.delete(p));
+    this.pending.add(p);
+  }
+
+  async flush(): Promise<void> {
+    await Promise.allSettled([...this.pending]);
+    await this.sink.flush();
+  }
+
+  healthy(): Promise<boolean | null> {
+    return this.sink.healthy();
+  }
+}

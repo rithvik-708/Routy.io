@@ -1,0 +1,92 @@
+import type { ModelConfig } from "../models/model.types.js";
+import { estimateCost } from "../../pricing/cost-calculator.js";
+import type { TelemetryService } from "../../observability/telemetry.service.js";
+import { ProviderError, type RoutyError } from "../../utils/errors.js";
+import { UNAVAILABLE_USAGE, type FinishReason, type TokenUsage } from "./inference.types.js";
+
+/**
+ * Collects the lifecycle of one inference request and emits exactly one telemetry
+ * record when it finishes. Timing uses a monotonic clock.
+ */
+export class InferenceTracker {
+  readonly startedAt = new Date();
+  private readonly t0 = performance.now();
+  private upstreamStart: number | null = null;
+  private upstreamEnd: number | null = null;
+  private firstToken: number | null = null;
+  private finished = false;
+
+  requestedModel = "";
+  model: ModelConfig | null = null;
+  streaming = false;
+  retries = 0;
+  upstreamStatus: number | null = null;
+  usage: TokenUsage = { ...UNAVAILABLE_USAGE };
+  finishReason: FinishReason | null = null;
+  toolCallCount = 0;
+  metadata: Record<string, unknown> = {};
+
+  constructor(
+    readonly requestId: string,
+    private readonly telemetry: TelemetryService,
+  ) {}
+
+  markUpstreamStart() {
+    this.upstreamStart ??= performance.now();
+  }
+  markUpstreamEnd() {
+    this.upstreamEnd = performance.now();
+  }
+  markFirstToken() {
+    this.firstToken ??= performance.now();
+  }
+
+  get isFinished() {
+    return this.finished;
+  }
+
+  succeed(httpStatus = 200): void {
+    this.finish("success", httpStatus, null, false);
+  }
+
+  fail(err: RoutyError, opts: { clientDisconnected?: boolean } = {}): void {
+    if (err instanceof ProviderError && err.upstreamStatus !== null) this.upstreamStatus ??= err.upstreamStatus;
+    this.finish("error", err.status, err, opts.clientDisconnected ?? false);
+  }
+
+  private finish(status: "success" | "error", httpStatus: number, err: RoutyError | null, clientDisconnected: boolean) {
+    if (this.finished) return;
+    this.finished = true;
+    const now = performance.now();
+    if (this.upstreamStart !== null && this.upstreamEnd === null) this.upstreamEnd = now;
+    const cost = this.model ? estimateCost(this.usage, this.model.pricing) : estimateCost(this.usage, null);
+    this.telemetry.record({
+      requestId: this.requestId,
+      requestedModel: this.requestedModel,
+      resolvedModel: this.model?.id ?? null,
+      providerId: this.model?.providerId ?? null,
+      providerModelId: this.model?.providerModelId ?? null,
+      streaming: this.streaming,
+      status,
+      httpStatus,
+      upstreamStatus: this.upstreamStatus,
+      errorCode: err?.code ?? null,
+      errorType: err?.type ?? null,
+      finishReason: this.finishReason,
+      toolCallCount: this.toolCallCount,
+      clientDisconnected,
+      retries: this.retries,
+      usage: this.usage,
+      latencyMs: Math.round(now - this.t0),
+      timeToFirstTokenMs: this.streaming && this.firstToken !== null ? Math.round(this.firstToken - this.t0) : null,
+      generationMs:
+        this.upstreamStart !== null && this.upstreamEnd !== null ? Math.round(this.upstreamEnd - this.upstreamStart) : null,
+      estimatedCostUsd: cost.estimatedCostUsd,
+      costStatus: cost.status,
+      pricingSnapshot: cost.pricingSnapshot,
+      metadata: this.metadata,
+      startedAt: this.startedAt,
+      timestamp: new Date(),
+    });
+  }
+}

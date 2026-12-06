@@ -1,0 +1,94 @@
+import type { AddressInfo } from "node:net";
+import { pino } from "pino";
+import { buildApp, type RoutyApp } from "../../src/app.js";
+import type { ModelConfigInput } from "../../src/core/models/model.types.js";
+import { NvidiaNimProvider } from "../../src/core/providers/nvidia-nim.provider.js";
+import { OpenAICompatibleProvider } from "../../src/core/providers/openai-compatible.provider.js";
+import { ProviderRegistry } from "../../src/core/providers/provider-registry.js";
+import type { Logger } from "../../src/observability/logger.js";
+import { InMemoryTelemetrySink, type TelemetrySink } from "../../src/observability/telemetry.service.js";
+
+export const TEST_KEY = "routy-integration-test-key-000";
+
+const caps = { streaming: true, toolCalling: true, jsonMode: true };
+
+export const TEST_MODELS: ModelConfigInput[] = [
+  {
+    id: "nim-test",
+    aliases: ["nim-alias"],
+    providerId: "nvidia-nim",
+    providerModelId: "meta/test-model",
+    capabilities: caps,
+    pricing: { inputPerMillionTokens: 1, outputPerMillionTokens: 2, currency: "USD", version: "test-v1", source: "test fixture" },
+  },
+  { id: "oai-test", providerId: "openai", providerModelId: "gpt-test", capabilities: caps },
+  {
+    id: "no-tools",
+    providerId: "nvidia-nim",
+    providerModelId: "meta/basic",
+    capabilities: { streaming: false, toolCalling: false, jsonMode: false },
+  },
+  { id: "disabled-model", providerId: "nvidia-nim", providerModelId: "x", capabilities: caps, enabled: false },
+  { id: "unconfigured-provider", providerId: "anthropic", providerModelId: "y", capabilities: caps },
+];
+
+export interface TestApp extends RoutyApp {
+  baseUrl: string;
+  sink: TelemetrySink;
+  memory: InMemoryTelemetrySink | null;
+  close(): Promise<void>;
+}
+
+export async function startTestApp(opts: {
+  upstreamUrl: string;
+  sink?: TelemetrySink;
+  maxRetries?: number;
+  timeoutMs?: number;
+  logger?: Logger;
+}): Promise<TestApp> {
+  const timeoutMs = opts.timeoutMs ?? 2_000;
+  const providers = new ProviderRegistry()
+    .register(new NvidiaNimProvider({ baseUrl: opts.upstreamUrl, apiKey: "nim-upstream-key-xyz", timeoutMs }))
+    .register(
+      new OpenAICompatibleProvider({ id: "openai", baseUrl: opts.upstreamUrl, apiKey: "oai-upstream-key-xyz", timeoutMs }),
+    );
+  const memory = opts.sink ? null : new InMemoryTelemetrySink();
+  const sink = opts.sink ?? memory!;
+  const routy = await buildApp({
+    logger: opts.logger ?? pino({ level: "silent" }),
+    routyApiKey: TEST_KEY,
+    providers,
+    models: TEST_MODELS,
+    telemetrySink: sink,
+    maxRetries: opts.maxRetries ?? 0,
+    retryBaseDelayMs: 10,
+  });
+  await routy.app.listen({ host: "127.0.0.1", port: 0 });
+  const { port } = routy.app.server.address() as AddressInfo;
+  return {
+    ...routy,
+    baseUrl: `http://127.0.0.1:${port}`,
+    sink,
+    memory,
+    close: () => routy.app.close(),
+  };
+}
+
+export function post(app: TestApp, body: unknown, key: string | null = TEST_KEY, signal?: AbortSignal) {
+  return fetch(`${app.baseUrl}/v1/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  });
+}
+
+/** Wait until telemetry has been recorded for in-flight requests. */
+export async function settled(app: TestApp, count = 1, timeoutMs = 2_000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    await app.telemetry.flush();
+    if (!app.memory || app.memory.records.length >= count) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}

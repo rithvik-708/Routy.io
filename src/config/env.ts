@@ -1,0 +1,84 @@
+import { z } from "zod";
+
+const emptyToUndefined = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefined : v);
+
+const optionalString = z.preprocess(emptyToUndefined, z.string().optional());
+const optionalUrl = (fallback: string) =>
+  z.preprocess(emptyToUndefined, z.url().default(fallback)).transform((u) => u.replace(/\/+$/, ""));
+
+const booleanFlag = (fallback: boolean) =>
+  z.preprocess((v) => {
+    if (v === undefined || v === "") return fallback;
+    if (typeof v === "boolean") return v;
+    const s = String(v).trim().toLowerCase();
+    if (["1", "true", "yes", "on"].includes(s)) return true;
+    if (["0", "false", "no", "off"].includes(s)) return false;
+    return v;
+  }, z.boolean());
+
+const intWithDefault = (fallback: number, min: number, max: number) =>
+  z.preprocess(emptyToUndefined, z.coerce.number().int().min(min).max(max).default(fallback));
+
+export const envSchema = z
+  .object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    HOST: z.preprocess(emptyToUndefined, z.string().default("127.0.0.1")),
+    PORT: intWithDefault(4000, 1, 65535),
+
+    ROUTY_API_KEY: z.preprocess(
+      emptyToUndefined,
+      z
+        .string({ error: "ROUTY_API_KEY is required (the key clients send as 'Authorization: Bearer <key>')" })
+        .min(16, "ROUTY_API_KEY must be at least 16 characters"),
+    ),
+
+    TELEMETRY_SINK: z.enum(["postgres", "log"]).default("postgres"),
+    DATABASE_URL: optionalString,
+
+    NVIDIA_NIM_API_KEY: optionalString,
+    NVIDIA_NIM_BASE_URL: optionalUrl("https://integrate.api.nvidia.com/v1"),
+
+    OPENAI_API_KEY: optionalString,
+    OPENAI_BASE_URL: optionalUrl("https://api.openai.com/v1"),
+    // api.openai.com accepts max_completion_tokens (required by reasoning models);
+    // many other OpenAI-compatible servers only understand max_tokens.
+    OPENAI_MAX_TOKENS_FIELD: z.enum(["max_tokens", "max_completion_tokens"]).default("max_completion_tokens"),
+
+    MODELS_CONFIG_PATH: z.preprocess(emptyToUndefined, z.string().default("config/models.json")),
+
+    REQUEST_TIMEOUT_MS: intWithDefault(60_000, 1_000, 900_000),
+    MAX_RETRIES: intWithDefault(0, 0, 3),
+    RETRY_BASE_DELAY_MS: intWithDefault(250, 0, 10_000),
+
+    LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
+    LOG_PRETTY: booleanFlag(false),
+    LOG_REQUEST_CONTENT: booleanFlag(false),
+  })
+  .superRefine((env, ctx) => {
+    if (env.TELEMETRY_SINK === "postgres" && !env.DATABASE_URL) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["DATABASE_URL"],
+        message: "DATABASE_URL is required when TELEMETRY_SINK=postgres (set TELEMETRY_SINK=log to run without a database)",
+      });
+    }
+  });
+
+export type Env = z.infer<typeof envSchema>;
+
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConfigError";
+  }
+}
+
+/** Parse and validate configuration. Throws ConfigError with a readable, secret-free message. */
+export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
+  const result = envSchema.safeParse(source);
+  if (!result.success) {
+    const lines = result.error.issues.map((i) => `  - ${i.path.join(".") || "(root)"}: ${i.message}`);
+    throw new ConfigError(`Invalid Routy configuration:\n${lines.join("\n")}\nSee .env.example for all options.`);
+  }
+  return result.data;
+}

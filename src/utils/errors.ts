@@ -1,0 +1,239 @@
+/**
+ * Unified error model. Every error that reaches a client is a RoutyError (or is
+ * converted into a generic internal error) and serialized into the OpenAI-style
+ * envelope: { error: { message, type, code, param, request_id } }.
+ */
+
+export type RoutyErrorType =
+  | "invalid_request_error"
+  | "authentication_error"
+  | "rate_limit_error"
+  | "upstream_error"
+  | "service_unavailable_error"
+  | "timeout_error"
+  | "internal_error";
+
+export interface RoutyErrorOptions {
+  status: number;
+  type: RoutyErrorType;
+  code: string;
+  message: string;
+  param?: string | null;
+  cause?: unknown;
+}
+
+export class RoutyError extends Error {
+  readonly status: number;
+  readonly type: RoutyErrorType;
+  readonly code: string;
+  readonly param: string | null;
+
+  constructor(opts: RoutyErrorOptions) {
+    super(opts.message, opts.cause === undefined ? undefined : { cause: opts.cause });
+    this.name = "RoutyError";
+    this.status = opts.status;
+    this.type = opts.type;
+    this.code = opts.code;
+    this.param = opts.param ?? null;
+  }
+}
+
+// ---- Client / gateway errors ------------------------------------------------
+
+export const invalidApiKey = () =>
+  new RoutyError({
+    status: 401,
+    type: "authentication_error",
+    code: "invalid_api_key",
+    message: "Invalid or missing API key. Send 'Authorization: Bearer <ROUTY_API_KEY>'.",
+  });
+
+export const invalidRequest = (message: string, param?: string | null, code = "invalid_request") =>
+  new RoutyError({ status: 400, type: "invalid_request_error", code, message, param: param ?? null });
+
+export const unsupportedParameter = (param: string, detail?: string) =>
+  new RoutyError({
+    status: 400,
+    type: "invalid_request_error",
+    code: "unsupported_parameter",
+    param,
+    message: `Parameter '${param}' is not supported by Routy${detail ? `: ${detail}` : "."}`,
+  });
+
+export const modelNotFound = (model: string) =>
+  new RoutyError({
+    status: 404,
+    type: "invalid_request_error",
+    code: "model_not_found",
+    param: "model",
+    message: `The model '${model}' does not exist or is not available through Routy. See GET /v1/models.`,
+  });
+
+export const modelDisabled = (model: string) =>
+  new RoutyError({
+    status: 400,
+    type: "invalid_request_error",
+    code: "model_disabled",
+    param: "model",
+    message: `The model '${model}' is currently disabled.`,
+  });
+
+export const modelUnavailable = (model: string) =>
+  new RoutyError({
+    status: 503,
+    type: "service_unavailable_error",
+    code: "model_unavailable",
+    param: "model",
+    message: `The model '${model}' is configured but its provider is not available (missing credentials).`,
+  });
+
+export const capabilityNotSupported = (model: string, capability: string, param: string) =>
+  new RoutyError({
+    status: 400,
+    type: "invalid_request_error",
+    code: "capability_not_supported",
+    param,
+    message: `The model '${model}' does not support ${capability}.`,
+  });
+
+export const notFoundRoute = (method: string, url: string) =>
+  new RoutyError({
+    status: 404,
+    type: "invalid_request_error",
+    code: "not_found",
+    message: `Route ${method} ${url.split("?")[0]} not found.`,
+  });
+
+export const internalError = (cause?: unknown) =>
+  new RoutyError({
+    status: 500,
+    type: "internal_error",
+    code: "internal_error",
+    message: "An internal error occurred. Retry later or contact the Routy operator with the request ID.",
+    cause,
+  });
+
+// ---- Provider errors -------------------------------------------------------------
+
+export type ProviderErrorKind =
+  | "auth"
+  | "rate_limit"
+  | "timeout"
+  | "unavailable"
+  | "bad_response"
+  | "network"
+  | "invalid_request"
+  | "model_not_found"
+  | "cancelled";
+
+const PROVIDER_ERROR_SHAPE: Record<
+  ProviderErrorKind,
+  { status: number; type: RoutyErrorType; code: string; retryable: boolean }
+> = {
+  // The gateway's own upstream credentials were rejected: not the client's fault.
+  auth: { status: 502, type: "upstream_error", code: "provider_authentication_failed", retryable: false },
+  rate_limit: { status: 429, type: "rate_limit_error", code: "provider_rate_limited", retryable: true },
+  timeout: { status: 504, type: "timeout_error", code: "provider_timeout", retryable: false },
+  unavailable: { status: 503, type: "service_unavailable_error", code: "provider_unavailable", retryable: true },
+  bad_response: { status: 502, type: "upstream_error", code: "provider_bad_response", retryable: false },
+  network: { status: 502, type: "upstream_error", code: "provider_network_error", retryable: true },
+  invalid_request: { status: 400, type: "invalid_request_error", code: "provider_rejected_request", retryable: false },
+  // Upstream does not know the configured providerModelId: a Routy configuration problem.
+  model_not_found: { status: 502, type: "upstream_error", code: "provider_model_not_found", retryable: false },
+  // Client went away; status 499 is only used for telemetry, nothing is sent.
+  cancelled: { status: 499, type: "invalid_request_error", code: "client_disconnected", retryable: false },
+};
+
+const DEFAULT_PROVIDER_MESSAGES: Record<ProviderErrorKind, string> = {
+  auth: "The upstream provider rejected Routy's credentials.",
+  rate_limit: "The upstream provider is rate limiting requests. Retry later.",
+  timeout: "The upstream provider did not respond in time.",
+  unavailable: "The upstream provider is currently unavailable.",
+  bad_response: "The upstream provider returned a malformed response.",
+  network: "Routy could not reach the upstream provider.",
+  invalid_request: "The upstream provider rejected the request.",
+  model_not_found: "The upstream provider does not recognize the configured model.",
+  cancelled: "The client disconnected before the request completed.",
+};
+
+export class ProviderError extends RoutyError {
+  readonly kind: ProviderErrorKind;
+  readonly providerId: string;
+  /** HTTP status returned by the upstream provider, if a response was received. */
+  readonly upstreamStatus: number | null;
+  readonly retryable: boolean;
+  /** Seconds the provider asked us to wait (Retry-After), if provided. */
+  readonly retryAfterSeconds: number | null;
+
+  constructor(opts: {
+    kind: ProviderErrorKind;
+    providerId: string;
+    upstreamStatus?: number | null;
+    /** Client-safe message. Must never contain secrets or raw upstream bodies. */
+    message?: string;
+    retryAfterSeconds?: number | null;
+    cause?: unknown;
+  }) {
+    const shape = PROVIDER_ERROR_SHAPE[opts.kind];
+    super({
+      status: shape.status,
+      type: shape.type,
+      code: shape.code,
+      message: opts.message ?? DEFAULT_PROVIDER_MESSAGES[opts.kind],
+      cause: opts.cause,
+    });
+    this.name = "ProviderError";
+    this.kind = opts.kind;
+    this.providerId = opts.providerId;
+    this.upstreamStatus = opts.upstreamStatus ?? null;
+    this.retryable = shape.retryable;
+    this.retryAfterSeconds = opts.retryAfterSeconds ?? null;
+  }
+}
+
+// ---- Serialization ---------------------------------------------------------------
+
+export interface ErrorEnvelope {
+  error: {
+    message: string;
+    type: RoutyErrorType;
+    code: string;
+    param: string | null;
+    request_id: string;
+  };
+}
+
+export function toRoutyError(err: unknown): RoutyError {
+  return err instanceof RoutyError ? err : internalError(err);
+}
+
+export function toErrorEnvelope(err: RoutyError, requestId: string): ErrorEnvelope {
+  return {
+    error: {
+      message: err.message,
+      type: err.type,
+      code: err.code,
+      param: err.param,
+      request_id: requestId,
+    },
+  };
+}
+
+const SECRET_PATTERNS: RegExp[] = [
+  /nvapi-[A-Za-z0-9_\-]{8,}/g,
+  /sk-[A-Za-z0-9_\-]{8,}/g,
+  /Bearer\s+[A-Za-z0-9._\-]{8,}/gi,
+  /(api[_-]?key["'=:\s]+)[A-Za-z0-9._\-]{8,}/gi,
+];
+
+/** Redact credential-looking substrings and bound the length of untrusted text. */
+export function sanitizeUpstreamText(text: string, maxLength = 300): string {
+  let out = text;
+  for (const pattern of SECRET_PATTERNS) {
+    out = out.replace(pattern, (match, prefix?: string) =>
+      typeof prefix === "string" && match.startsWith(prefix) ? `${prefix}[REDACTED]` : "[REDACTED]",
+    );
+  }
+  out = out.replace(/\s+/g, " ").trim();
+  return out.length > maxLength ? `${out.slice(0, maxLength)}…` : out;
+}
