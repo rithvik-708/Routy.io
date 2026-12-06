@@ -1,0 +1,134 @@
+# Routing architecture (Phase 2)
+
+Routy Phase 2 adds an **Intelligent Inference Routing Engine** in front of the Phase 1
+gateway. The engine decides *which* model should serve a request, then hands
+execution back to the unchanged Phase 1 `InferenceService`. The engine itself never
+calls a provider.
+
+```
+client ──► POST /v1/chat/completions
+             │  parse + validate (Phase 1 schema + optional `routing` block)
+             ▼
+        RoutingService.resolve()  ── mode: fixed | intelligent | shadow
+             │
+   ┌─────────┼──────────────────────────────┐
+ fixed     intelligent                    shadow
+   │         │ RoutingEngine.decide()       │ execute requested model (Phase 1 path)
+   │         │   → ranked plan              │ setImmediate → decide() (no 2nd call)
+   │         ▼                              │ record "what routing would have done"
+   │   executeWithFallback(plan)            │
+   ▼         ▼                              ▼
+ InferenceService.prepareForModel → provider adapter → SSE / JSON response
+             │
+             └─ tracker.onFinish → routing_decisions row (+ inference_requests row)
+```
+
+## Modes
+
+| Mode | Triggered by | Behaviour |
+|---|---|---|
+| **fixed** | any explicit model id or alias (default) | The Phase 1 path. No routing work runs. |
+| **intelligent** | `model: "auto"` or `"routy/auto"` (`autoModelIds`) | The engine picks a model. The response's `model` field and the `x-routy-model` header name the model that actually served it. |
+| **shadow** | `routing.mode: "shadow"` on an explicit model (if policy allows), or `explicitModelMode: "shadow"` in config with deterministic sampling (`shadowSampleRate`) | The requested model serves the request unchanged. A decision is computed after dispatch and stored with the deltas (selected minus executed) from pre-inference estimates. A shadow failure never affects the response. |
+
+An explicit model is **never rerouted**. Sending `routing.mode: "intelligent"` with
+an explicit model is a 400 error.
+
+## Pipeline (`src/core/routing/`)
+
+All of the steps below are deterministic, in memory, and have no network calls.
+The optional research predictor is the only async step.
+
+1. **Feature extraction** (`features/`) produces counts and booleans only:
+   - characters per role
+   - heuristic token estimate (`method: heuristic_chars_per_token`; Routy's models don't share a tokenizer)
+   - turns, history, tool outputs, prior tool calls, tool count and schema size, images
+   - code, math, structured data, structured output requested, reasoning instructions
+   - subtasks, file references, debugging, generation, review, long context
+
+   Scans are capped per message (head and tail, 8,000 chars) and in total (64,000 chars).
+   Character totals still count everything. All regexes are linear-time. Raw text
+   never leaves the extractor.
+2. **Task classification** (`classification/task-classifier.ts`): weighted rules per
+   category. It reports the primary and secondary categories, the fired signals,
+   and a confidence that is the margin between the top two scores. That confidence
+   is labelled `confidenceKind: "heuristic"` because it is **not calibrated**.
+3. **Complexity** (`complexity/complexity-estimator.ts`): a transparent weighted sum
+   giving `low | medium | high | very_high`. Every contribution is a reason.
+   Weights and thresholds live in `config/routing.json`.
+4. **Candidates** (`candidates/`): every configured model is evaluated and **rejections
+   are explicit**. The possible reasons are:
+   - `model_disabled`, `provider_not_configured`, `model_down`
+   - `missing_capability:<streaming|tool_calling|json_mode|vision>`, using the same capability rules as the gateway
+   - `context_window_exceeded`, `provider_excluded`, `model_excluded`
+   - `cost_unknown_under_cost_constraint`, `cost_exceeds_limit`, `latency_exceeds_limit`, `quality_below_minimum`
+5. **Estimates** for each eligible candidate:
+   - **Output length:** a category × complexity table (`heuristic`), or the per-model × category history once there are enough samples (`historical`). It is capped by `max_tokens` and carries lower and upper bounds.
+   - **Cost:** `input/1e6 × price_in + output/1e6 × price_out`, with a range. If a model has no pricing, its cost is **unknown**. It is never 0.
+   - **Latency:** `TTFT p50 + tokens / decode throughput` from precomputed history, or the historical p50, or the configured fallback, and the source is recorded. Degraded and down health apply multiplicative penalties.
+   - **Quality:** the benchmark **dev-split** pass rate for the (model, category) pair, then the model's overall dev pass rate, then the configured tier prior, then unknown. Measured rates are smoothed toward the tier prior. Unknown quality is never given a maximum.
+6. **Strategy** (`strategies/`) ranks the eligible candidates. See [ROUTING_POLICIES.md](ROUTING_POLICIES.md).
+7. **Decision** (`decision/decision-builder.ts`) builds a `RoutingDecision` with:
+   - the selected model and provider, task category and complexity
+   - the estimates, confidence, ranking and every candidate's evaluation (capped at 64)
+   - reasons (clipped), features, and `decisionLatencyMs`
+
+## Execution and reliability
+
+- **Pre-response fallback** (`reliability/routing-fallback.ts`): if the selected model
+  fails **before any response bytes** are sent, the next-ranked eligible candidate is
+  tried, up to `fallback.maxAttempts`.
+  - Retried error kinds: unavailable, timeout, rate_limit, network, model_not_found, bad_response, and auth when the next model is on another provider.
+  - Fallback never happens after the first SSE byte, and never for invalid requests or cancellations.
+  - The chain is recorded, and the request id stays the same.
+- **Per-model health**: a second health tracker keyed by model id.
+  - A model is excluded while it is `down` and inside `health.cooldownMs`, then becomes half-open.
+  - Provider-level health is only a penalty, so one slow model can't take every NIM model out of `auto`.
+  - If excluding would leave nothing, the down models stay in with a penalty.
+- **Routing failure vs inference failure**:
+  - If the engine throws or times out (`routingTimeoutMs`), the request goes to `safeDefaultModel` and `routing_error` is recorded.
+  - If no model satisfies a hard requirement, the response is `400 no_eligible_model`. When only health or availability excluded models, it is `503 no_available_model`. Both use type `routing_error` and summarise the rejection reasons.
+
+## Telemetry and analytics
+
+- `routing_decisions` (migration `0002`) holds one row per routed or shadow decision:
+  - identity: decision id and request id (joins to `inference_requests`)
+  - the decision: mode, strategy, requested, selected and executed model, category, complexity
+  - estimates (tokens, cost, latency, quality and its source), predictor fields, features (jsonb), candidates (jsonb), reasons
+  - routing outcome: decision latency, fallback chain, routing error, shadow deltas
+  - actual outcome: tokens, cost, inference status
+- **No prompt or response text is stored.**
+- Rows are written asynchronously when the request finishes. Telemetry failures are logged and never fail a request.
+- `PostgresRoutingStats` refreshes per-model aggregates on a timer (one SQL pass every `stats.refreshMs`), so routing never queries the database per request.
+  - Throughput is decode throughput: `output_tokens / (latency − TTFT)`.
+  - Failures recovered by fallback still count against the model that failed.
+- Analytics (`GET /v1/analytics/routing/{summary,models,decisions}`) need the admin key. They report:
+  - mode, model, category and complexity distributions
+  - fallback rate, unknown-pricing rate, decision-latency percentiles
+  - shadow agreement and deltas
+  - paginated decision history
+
+## Performance
+
+`pnpm bench:routing-overhead` measures `decide()` in process with the shipped
+config. The inputs are the benchmark tasks plus synthetic agent-sized requests: up to
+40 tool turns, about 150K characters and 30 tool schemas. See
+`benchmarks/results/*-overhead/report.md` for the measured p50/p95. The target is a
+p95 under 50 ms; it is a measurement, not a guarantee.
+
+## Extension points
+
+- **New strategy:** implement `RoutingStrategy` and register it in `RoutingEngine`.
+- **Learned predictor:** implement `RoutingPredictor`, or serve the `routy.predictor.v1` HTTP contract. See [RESEARCH_MODEL_INTEGRATION.md](RESEARCH_MODEL_INTEGRATION.md).
+- **Quality data:** regenerate `config/quality-scores.json` from the benchmark dev split. See [BENCHMARKING.md](BENCHMARKING.md).
+
+## Known limitations
+
+- Every NVIDIA NIM model has `pricing: null` (free tier), so cost-based routing
+  can't actually rank by money in this deployment. `cheapest` uses its documented
+  fallback order, and the balanced cost term is dropped.
+- The classifier and complexity estimator are heuristics. Their confidence is not calibrated.
+- Routing is per request. In an agent session each turn is routed independently,
+  so the model can change between turns. Session stickiness is a Phase 3 candidate.
+- Only one live provider (NIM) has been validated. The second-provider paths
+  (cross-provider fallback, mixed pricing) are tested with mocks only.

@@ -383,7 +383,7 @@ function buildNotes(
       : "This is the HOLDOUT split. Routing weights, tiers and quality scores were committed before this run (see git sha); nothing was tuned on these tasks.",
   ];
   const unpriced = [...pricing.entries()].filter(([, p]) => !p).map(([m]) => m);
-  if (unpriced.length) notes.push(`${unpriced.length}/${servableCount} servable models have no pricing (NVIDIA NIM free tier: \`pricing: null\`). Monetary cost and cost per successful task are therefore UNKNOWN, not zero; a token-count proxy is shown instead. The \`cheapest\` strategy cannot rank by price and uses its documented fallback order.`);
+  if (unpriced.length) notes.push(`${unpriced.length}/${servableCount} servable models have no pricing (NVIDIA NIM free tier: \`pricing: null\`). Monetary cost and cost per successful task are therefore UNKNOWN, not zero; a token-count proxy is shown instead. The \`cheapest\` strategy cannot rank by price: it uses its safe fallback order (safeDefaultModel first), so \`auto:cheapest\` effectively runs the safe default model.`);
   if (skipped.some((s) => s.strategy === "auto:research")) notes.push("Research-model routing was not run: no predictor is deployed (docs/RESEARCH_MODEL_INTEGRATION.md). No numbers are reported for it.");
   if (!loadedDataset) notes.push("The gateway had no benchmark quality scores loaded: routed strategies used provisional tier heuristics.");
   const mismatched = tasks.filter((t) => cls.get(t.id) && !sameFamily(t.category, cls.get(t.id)!.category));

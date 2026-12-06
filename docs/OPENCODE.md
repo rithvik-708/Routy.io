@@ -38,6 +38,7 @@ for all projects). The same file is in the repo as
         "streamUsage": true
       },
       "models": {
+        "auto": { "name": "Routy automatic routing", "capabilities": { "tools": true, "temperature": true } },
         "nim-laguna-xs": { "name": "Laguna XS 2.1 via Routy", "capabilities": { "tools": true, "temperature": true } },
         "nim-minimax-m3.1-flash": { "name": "MiniMax M3.1 Flash via Routy", "capabilities": { "tools": true, "temperature": true } },
         "nim-nemotron-lightning": { "name": "Nemotron 3.5 Lightning via Routy", "capabilities": { "tools": true, "temperature": true } },
@@ -70,6 +71,24 @@ opencode models | grep routy        # routy/nim-laguna-xs, ...
 opencode run -m routy/nim-laguna-xs "Say hi"
 opencode                            # interactive; pick a routy/* model with /models
 ```
+
+### Automatic routing: `routy/auto`
+
+The `auto` entry above lets Routy choose the model for each request:
+
+```bash
+opencode run -m routy/auto "Write a function that reverses a linked list"
+```
+
+- **Routing is per request.** In an agent session every turn, including the turns that only send tool results back, is routed on its own, so consecutive turns can use different models. Session stickiness isn't implemented yet (a Phase 3 candidate).
+- **Model name in OpenCode:** OpenCode shows `auto` as the model. The model that actually served each turn is in the `x-routy-model` response header, in `inference_requests.resolved_model`, and in `routing_decisions.executed_model`:
+
+  ```sql
+  select created_at, selected_model, executed_model, task_category, complexity,
+         fallback_occurred, decision_latency_ms
+  from routing_decisions order by id desc limit 20;
+  ```
+- **Tool use:** agent turns carry tool definitions, so only tool-calling models are eligible.
 
 In Routy's logs every OpenCode turn appears as an `inference completed` entry. It also
 appears as a row in `inference_requests`:

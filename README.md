@@ -15,8 +15,26 @@ Phase 1 is the gateway foundation for Routy's later intelligent routing. It ship
 - request telemetry persisted to PostgreSQL, cost estimation, passive provider health
 - timeouts, client-disconnect cancellation, conservative retries (non-streaming only)
 
-See [docs/API.md](docs/API.md) for the HTTP API and [docs/OPENCODE.md](docs/OPENCODE.md)
-for the OpenCode integration.
+Phase 2 adds an **intelligent routing engine** on top. It does not change explicit-model behaviour:
+
+- `model: "auto"` (or `routy/auto`): Routy picks the model per request. The pipeline is
+  deterministic feature extraction, then task classification and complexity estimation,
+  then candidate filtering with explicit rejection reasons, then cost, latency and
+  quality estimates, then a strategy (`balanced`, `cheapest` or `quality_first`).
+- shadow mode: compute what routing *would* choose for explicit-model traffic,
+  without changing execution
+- pre-response fallback to the next-ranked model, and per-model health with a cooldown
+- a `routing_decisions` table, admin analytics endpoints, and a dry-run `POST /v1/routing/explain`
+- a reproducible benchmark (24 tasks, dev/holdout split, sandboxed code evaluation)
+- an interface for a learned predictor. It is not deployed; see the research doc.
+
+Docs:
+- [docs/API.md](docs/API.md): the HTTP API
+- [docs/OPENCODE.md](docs/OPENCODE.md): OpenCode integration
+- [docs/ROUTING_ARCHITECTURE.md](docs/ROUTING_ARCHITECTURE.md): how routing works
+- [docs/ROUTING_POLICIES.md](docs/ROUTING_POLICIES.md): strategies, constraints and config
+- [docs/BENCHMARKING.md](docs/BENCHMARKING.md): the benchmark and its results
+- [docs/RESEARCH_MODEL_INTEGRATION.md](docs/RESEARCH_MODEL_INTEGRATION.md): the research model's status
 
 ## Requirements
 
@@ -88,6 +106,11 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `MAX_RETRIES` | `0` | Retries (0–3) for non-streaming requests on 429/5xx/network errors |
 | `LOG_LEVEL`, `LOG_PRETTY` | `info`, `false` | Structured logging (pino) |
 | `LOG_REQUEST_CONTENT` | `false` | Debug only: log prompts at debug level. Never stored in the database |
+| `ROUTING_CONFIG_PATH` | `config/routing.json` | Routing engine config (strategies, policy, weights, tiers) |
+| `QUALITY_SCORES_PATH` | `config/quality-scores.json` | Benchmark dev-split quality scores (optional) |
+| `ROUTY_ADMIN_API_KEY` | falls back to `ROUTY_API_KEY` | Bearer key for `/v1/routing/explain` and `/v1/analytics/*` |
+| `RESEARCH_PREDICTOR_URL` | – | Optional learned predictor (`routy.predictor.v1`); unset = disabled |
+| `RESEARCH_PREDICTOR_TIMEOUT_MS` / `RESEARCH_PREDICTOR_SEND_TEXT` | `200` / `false` | Predictor timeout; whether to send prompt text to it |
 
 ### Models
 
@@ -149,12 +172,20 @@ select resolved_model, count(*), avg(latency_ms), avg(ttft_ms), sum(output_token
 from inference_requests where status = 'success' group by 1;
 ```
 
+Routed and shadow requests also get one `routing_decisions` row each. It holds the
+decision, the estimates, the candidate evaluations, the fallback chain and the actual
+outcome, but no prompt text. It joins to `inference_requests` on `request_id`. See
+[docs/ROUTING_ARCHITECTURE.md](docs/ROUTING_ARCHITECTURE.md).
+
 ## Development
 
 ```bash
 pnpm typecheck
 pnpm test            # unit + provider contract + integration; no external API calls
 pnpm smoke           # REAL provider calls through a running gateway (pnpm dev first)
+pnpm smoke -- --model auto           # automatic routing smoke test
+pnpm bench ...       # REAL benchmark through a running gateway (docs/BENCHMARKING.md)
+pnpm bench:routing-overhead          # in-process routing decision latency
 pnpm db:generate     # after editing src/database/schema.ts
 pnpm db:migrate
 ```
@@ -171,11 +202,15 @@ src/
   core/inference/ orchestration (InferenceService), normalized types, per-request tracker
   core/models/    model registry
   core/providers/ provider interface, OpenAI-compatible + NIM adapters, registry, health tracker
+  core/routing/   routing engine: features, classifier, complexity, candidates, estimators,
+                  strategies, decision builder, predictor interface, fallback, RoutingService
+  analytics/      routing analytics queries
   core/streaming/ upstream SSE parser, downstream SSE writer
   observability/  logger, telemetry sinks
   pricing/        cost estimator
   database/       Drizzle schema, client, migrations runner
-config/models.json, drizzle/ (SQL migrations), scripts/ (migrate, db setup, smoke test), tests/
+config/ (models.json, routing.json, quality-scores.json), drizzle/ (SQL migrations),
+scripts/ (migrate, db setup, smoke test), benchmarks/ (dataset, runner, results), tests/
 ```
 
 The normalized types in `core/inference/inference.types.ts` are independent of any

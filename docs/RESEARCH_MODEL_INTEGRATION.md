@@ -116,7 +116,7 @@ How Routy handles the response:
 
 1. **A deployed service.** The FastAPI backend from the paper has to be wrapped to
    speak `routy.predictor.v1`, or a thin shim has to translate between the two.
-   - The embedding step (MiniLM on CPU) adds tens of milliseconds.
+   - The embedding step (MiniLM on CPU) adds latency that has not been measured here.
    - The default 200 ms timeout covers this, and Routy's `routingTimeoutMs` (250 ms) bounds the whole decision.
    - The service has to be colocated with Routy to stay inside those limits.
 2. **Model-set mismatch.** The paper's pool and Routy's servable pool only partly overlap:

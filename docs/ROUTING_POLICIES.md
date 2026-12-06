@@ -1,0 +1,166 @@
+# Routing strategies and policies
+
+Configuration lives in `config/routing.json`, or the file named by `ROUTING_CONFIG_PATH`.
+It is validated with Zod at startup, and every field has a default. See
+`src/core/routing/routing.config.ts` for the full schema.
+
+## Client controls
+
+A request may include an optional `routing` object. It is never forwarded to providers.
+
+```json
+{
+  "model": "auto",
+  "messages": [{ "role": "user", "content": "..." }],
+  "routing": {
+    "strategy": "quality_first",
+    "max_cost_usd": 0.01,
+    "max_latency_ms": 20000,
+    "min_quality_score": 0.6,
+    "preferred_providers": ["nvidia-nim"],
+    "excluded_providers": [],
+    "excluded_models": ["nim-laguna-xs"]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `mode` | `"shadow"` on an explicit model. `"fixed"` opts out of config-driven shadow sampling. `"intelligent"` is implied by `model: "auto"` and is rejected with an explicit model. |
+| `strategy` | `balanced`, `cheapest`, `quality_first` (and `research` if a predictor is configured and allowed) |
+| `max_cost_usd`, `max_latency_ms`, `min_quality_score` | Hard constraints on the **pre-inference estimates** |
+| `preferred_providers` | A small utility bonus (balanced) or tie-break preference |
+| `excluded_providers`, `excluded_models` | Hard exclusions |
+
+Strategy and constraints are only valid with `model: "auto"` or in shadow mode. With
+an explicit model they return 400, because an explicit model is used as requested.
+
+## Administrator policy (`policy`)
+
+```json
+"policy": {
+  "allowClientStrategy": true,
+  "allowedStrategies": ["balanced", "cheapest", "quality_first"],
+  "allowClientConstraints": true,
+  "allowClientShadow": true,
+  "hardLimits": {
+    "maxEstimatedCostUsd": 0.05,
+    "maxLatencyMs": 60000,
+    "minQualityScore": 0.5,
+    "excludedProviderIds": [],
+    "excludedModelIds": []
+  }
+}
+```
+
+Client constraints are **intersected** with the hard limits, so a client can tighten them but never loosen them:
+- cost and latency use the minimum of the two values
+- quality uses the maximum
+- exclusions are combined
+
+A disallowed strategy, or constraints when `allowClientConstraints` is false, gives
+`400 invalid_routing_control`.
+
+No admin cost ceiling ships by default. If you add one while models have no pricing,
+the default unknown-cost rule (exclude when cost-constrained) rejects every unpriced
+model. Traffic then fails with `400 no_eligible_model`, whose reasons say "pricing unknown".
+
+## Strategies
+
+All strategies rank only the **eligible** candidates, after the rejections described
+in [ROUTING_ARCHITECTURE.md](ROUTING_ARCHITECTURE.md), and they are deterministic.
+Ties are broken by known cost first, then estimated latency, then model id.
+
+### `balanced` (default)
+
+For each candidate:
+
+```
+utility =  wq · mult[complexity] · quality
+         − wc · normCost              (dropped if no candidate has known pricing)
+         − unknownCostPenalty         (only if some candidates have known cost and this one doesn't)
+         − wl · normLatency
+         − wr · (1 − successRate)
+         + preferredProviderBonus
+```
+
+- `norm*` is min–max normalised over the eligible candidates.
+- Missing quality is imputed as the **minimum** known value, never a maximum.
+- If no candidate has any quality data, the strategy falls back to a safe order: `safeDefaultModel` if eligible, then lowest latency.
+
+Defaults:
+
+| Weight | Default | |
+|---|---|---|
+| `qualityWeight` (wq) | 1.0 | |
+| `costWeight` (wc) | 0.3 | |
+| `latencyWeight` (wl) | 0.2 | |
+| `reliabilityWeight` (wr) | 0.2 | |
+| `complexityQualityMultiplier` | low 0.25, medium 1, high 2.5, very_high 4 | Simple tasks favour speed and cost; hard tasks favour quality. |
+| `unknownCost.penalty` | 0.05 | |
+| `preferredProviderBonus` | 0.05 | |
+
+Every component is recorded per candidate in `ranking` and `candidates`, so each
+choice can be explained after the fact.
+
+These defaults were set **before** the holdout benchmark run and were not tuned on it.
+See [BENCHMARKING.md](BENCHMARKING.md).
+
+### `cheapest`
+
+Lowest **known** estimated cost first, and candidates with unknown cost last. When no
+candidate has pricing (the current NIM-only deployment), cheapest is undefined. The
+strategy says so in its reasons and uses the safe fallback order (`safeDefaultModel`,
+then latency, then id). In this deployment it therefore picks `safeDefaultModel`
+(`nim-laguna-xs`) whenever that model is eligible. `auto:cheapest` behaves like
+fixed `nim-laguna-xs`, not like a price-based choice.
+
+### `quality_first`
+
+Highest quality estimate first, then known cost, latency and id. Unknown quality ranks last.
+
+### `fixed`
+
+Used internally for explicit models. It only "selects" the requested model.
+
+### `research`
+
+Ranks by the predictor's `predicted_correctness`, minus a cost term when prices are
+known. If the predictor fails or returns nothing usable, it falls back to `balanced`
+and records why. It is registered only when `RESEARCH_PREDICTOR_URL` is set, and must
+also be listed in `allowedStrategies`. See [RESEARCH_MODEL_INTEGRATION.md](RESEARCH_MODEL_INTEGRATION.md).
+
+## Other knobs
+
+| Key | Default | Purpose |
+|---|---|---|
+| `enabled` | true | `false` disables auto routing and shadow mode; fixed mode is unaffected |
+| `autoModelIds` | `["auto", "routy/auto"]` | Model ids that mean "let Routy choose" |
+| `defaultStrategy` | `balanced` | Strategy when the client sends none |
+| `explicitModelMode` | `fixed` | `shadow` samples explicit-model traffic for shadow decisions |
+| `shadowSampleRate` | 0.1 | Deterministic fraction, by request-id hash |
+| `safeDefaultModel` | `nim-laguna-xs` (shipped) | Used when routing itself fails, and by the safe fallback order |
+| `routingTimeoutMs` | 250 | Bounds async routing work |
+| `fallback.enabled` / `maxAttempts` | true / 1 | Pre-response fallback to the next-ranked candidate |
+| `health.cooldownMs` | 30000 | How long a `down` model is excluded before half-open |
+| `quality.tierScores` | small .55 / medium .65 / large .75 | **Provisional heuristic priors**, not measured correctness |
+| `quality.minSamples` / `priorStrength` | 3 / 2 | Backoff threshold and smoothing for benchmark scores |
+| `stats.windowHours` / `refreshMs` / `minSamples` | 168 / 60000 / 5 | Historical aggregates used for latency and output length |
+| `models.<id>.tier` / `fallbackLatencyMs` | per model | Tier prior and the latency used before history exists |
+| `complexity.weights` / `thresholds` | see schema | Transparent complexity score |
+
+## Quality scores (`config/quality-scores.json`)
+
+The benchmark generates this file from the **dev split only**:
+
+```
+pnpm bench --split dev --strategies fixed --write-quality-scores
+```
+
+- **Contents:** per-model pass counts overall and per category. Categories are Routy's own classifier output for each task.
+- **What counts:** first run only, and runs that ended in infrastructure errors are excluded.
+- **When it takes effect:** restart Routy to load it. `GET /v1/routing/models` shows each model's quality source.
+
+With 12 dev tasks spread over about 9 categories, most (model, category) cells have
+fewer than `minSamples`. Routing therefore mostly uses each model's **overall** dev
+pass rate, smoothed toward its tier prior.

@@ -15,6 +15,7 @@
         "streamUsage": true
       },
       "models": {
+        "auto": { "name": "Routy automatic routing", "capabilities": { "tools": true, "temperature": true } },
         "nim-laguna-xs": { "name": "Laguna XS 2.1 via Routy", "capabilities": { "tools": true, "temperature": true } },
         "nim-minimax-m3.1-flash": { "name": "MiniMax M3.1 Flash via Routy", "capabilities": { "tools": true, "temperature": true } },
         "nim-nemotron-lightning": { "name": "Nemotron 3.5 Lightning via Routy", "capabilities": { "tools": true, "temperature": true } },

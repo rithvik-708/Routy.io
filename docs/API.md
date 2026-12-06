@@ -1,4 +1,4 @@
-# Routy HTTP API (Phase 1)
+# Routy HTTP API (Phases 1–2)
 
 Base URL: `http://<host>:<port>` (default `http://127.0.0.1:4000`).
 
@@ -7,7 +7,9 @@ Authentication: every `/v1/*` route requires `Authorization: Bearer <ROUTY_API_K
 
 Every response carries an `x-request-id` header. Send a well-formed `x-request-id`
 (8–128 chars of `[A-Za-z0-9._-]`) to propagate your own trace id. Chat responses also
-include `x-routy-model` (resolved public model id) and `x-routy-provider`.
+include `x-routy-model` (the public id of the model that served the request) and
+`x-routy-provider`. Routed and shadow requests also carry `x-routy-routing-mode`
+(`intelligent` or `shadow`) and `x-routy-decision-id`.
 
 ## POST /v1/chat/completions
 
@@ -17,7 +19,8 @@ OpenAI Chat Completions compatible.
 
 | Parameter | Support |
 |---|---|
-| `model` | required; a public Routy model id or alias (`GET /v1/models`) |
+| `model` | required; a public Routy model id or alias (`GET /v1/models`), or `auto` / `routy/auto` for automatic routing |
+| `routing` | optional Routy extension (never forwarded): `mode`, `strategy`, `max_cost_usd`, `max_latency_ms`, `min_quality_score`, `preferred_providers`, `excluded_providers`, `excluded_models`. See [ROUTING_POLICIES.md](ROUTING_POLICIES.md) |
 | `messages` | required; roles `system`, `developer` (treated as system), `user`, `assistant`, `tool`. Content may be a string or parts (`text`, `image_url` for vision models) |
 | `temperature`, `top_p` | forwarded |
 | `max_tokens` / `max_completion_tokens` | either one (same value if both); mapped to the provider's field |
@@ -90,6 +93,15 @@ data: [DONE]
 - If the client disconnects, Routy aborts the upstream request.
 - Streaming requests are never retried.
 
+### Automatic routing (`model: "auto"`)
+
+Routy chooses a model per request (see [ROUTING_ARCHITECTURE.md](ROUTING_ARCHITECTURE.md)).
+
+- The response `model` field and `x-routy-model` name the model that actually served the request.
+- A model that fails **before** any response bytes are sent is replaced by the next-ranked candidate. Fallback never happens mid-stream.
+- If no model satisfies the request's hard requirements (capabilities, context window, constraints), the response is `400 no_eligible_model`. It is `503 no_available_model` when only health or configuration excluded models. Both have type `routing_error`, and the message summarises the rejection reasons.
+- Telemetry keeps `requested_model = "auto"`.
+
 ## GET /v1/models
 
 Enabled models whose provider is configured, in OpenAI list format. Routy-specific
@@ -105,6 +117,24 @@ metadata is under `routy`:
 ```
 
 `GET /v1/models/{id}` returns one model (ids may contain `/`), or 404.
+
+The list also contains the routing pseudo-model `auto` with `routy.routing: true`,
+its aliases (`routy/auto`), the union of servable capabilities, and `candidates`.
+
+## Routing endpoints
+
+| Route | Auth | Purpose |
+|---|---|---|
+| `GET /v1/routing/strategies` | client key | Strategies, the default, and the client-selectable list. The research predictor's status shows here. |
+| `GET /v1/routing/models` | client key | The routing view of each model: servable, capabilities, tier, quality estimate and its source, pricing status, latency estimate and its source, historical p50/p95, health. It has no provider ids or secrets. |
+| `POST /v1/routing/explain` | admin key | Dry run: the same body as chat completions. Returns the full `RoutingDecision` (classification, complexity, every candidate with rejection reasons and score components) **without** calling a provider. |
+| `GET /v1/analytics/routing/summary` | admin key | Totals, mode, model, category and complexity distributions, fallback rate, unknown-pricing rate, decision-latency percentiles, shadow agreement and deltas |
+| `GET /v1/analytics/routing/models` | admin key | Per-model selection and outcome statistics |
+| `GET /v1/analytics/routing/decisions` | admin key | Decision history, newest first; `limit` 1–100 (default 20) and `cursor` (from `next_cursor`) |
+
+Analytics accept `since` and `until` (ISO 8601 with offset) and `mode` (`intelligent` or `shadow`).
+The admin key is `ROUTY_ADMIN_API_KEY`, or `ROUTY_API_KEY` when that is unset.
+Analytics return `503 analytics_unavailable` when telemetry is not in PostgreSQL.
 
 ## GET /health
 
@@ -141,6 +171,10 @@ All errors use one envelope:
 | 400 | `unsupported_parameter` | Parameter Routy does not support (see above) |
 | 400 | `capability_not_supported` | e.g. tools sent to a model without tool calling |
 | 400 | `model_disabled` | Model exists but is disabled |
+| 400 | `invalid_routing_control` | `routing` block not allowed by policy, or invalid for this model (e.g. a strategy with an explicit model) |
+| 400 | `no_eligible_model` | Automatic routing: no model satisfies the hard requirements (type `routing_error`) |
+| 503 | `no_available_model` | Automatic routing: every candidate was excluded by health or configuration (type `routing_error`) |
+| 503 | `analytics_unavailable` | Analytics need the PostgreSQL telemetry sink |
 | 400 | `provider_rejected_request` | Provider rejected the request (sanitized reason, e.g. context length) |
 | 401 | `invalid_api_key` | Missing or invalid Routy key |
 | 404 | `model_not_found`, `not_found` | Unknown model or route |
