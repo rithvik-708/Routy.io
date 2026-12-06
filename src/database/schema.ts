@@ -42,6 +42,8 @@ export const inferenceRequests = pgTable(
     inputTokens: integer("input_tokens"),
     outputTokens: integer("output_tokens"),
     totalTokens: integer("total_tokens"),
+    reasoningTokens: integer("reasoning_tokens"),
+    cachedInputTokens: integer("cached_input_tokens"),
     /** "provider" = reported by upstream; "unavailable" = not reported (token columns null). */
     usageSource: text("usage_source", { enum: ["provider", "unavailable"] }).notNull(),
 

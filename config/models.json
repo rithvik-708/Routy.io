@@ -1,15 +1,62 @@
 {
   "models": [
     {
-      "id": "nim-llama-3.3-70b",
-      "aliases": ["llama-3.3-70b"],
-      "displayName": "Llama 3.3 70B Instruct (NVIDIA NIM)",
+      "id": "nim-laguna-xs",
+      "aliases": ["laguna-xs"],
+      "displayName": "Poolside Laguna XS 2.1 (NVIDIA NIM)",
       "providerId": "nvidia-nim",
-      "providerModelId": "meta/llama-3.3-70b-instruct",
-      "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": true },
-      "contextWindow": 128000,
+      "providerModelId": "poolside/laguna-xs-2.1",
+      "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": false },
       "pricing": null,
       "enabled": true
+    },
+    {
+      "id": "nim-nemotron-lightning",
+      "aliases": ["nemotron-lightning"],
+      "displayName": "Nemotron 3.5 Lightning 30B A3B (NVIDIA NIM)",
+      "providerId": "nvidia-nim",
+      "providerModelId": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": false },
+      "pricing": null,
+      "enabled": true
+    },
+    {
+      "id": "nim-minimax-m3.1-flash",
+      "aliases": ["minimax-flash"],
+      "displayName": "MiniMax M3.1 Flash (NVIDIA NIM)",
+      "providerId": "nvidia-nim",
+      "providerModelId": "minimaxai/minimax-m3.1-flash",
+      "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": false },
+      "pricing": null,
+      "enabled": true
+    },
+    {
+      "id": "nim-nemotron-ultra",
+      "aliases": ["nemotron-ultra"],
+      "displayName": "Nemotron 3 Ultra 550B A55B (NVIDIA NIM)",
+      "providerId": "nvidia-nim",
+      "providerModelId": "nvidia/nemotron-3-ultra-550b-a55b",
+      "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": false },
+      "pricing": null,
+      "enabled": true
+    },
+    {
+      "id": "nim-kimi-k3.1-pro",
+      "displayName": "Kimi K3.1 Pro (NVIDIA NIM) - disabled: overloaded during verification",
+      "providerId": "nvidia-nim",
+      "providerModelId": "moonshotai/kimi-k3.1-pro",
+      "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": false },
+      "pricing": null,
+      "enabled": false
+    },
+    {
+      "id": "nim-glm-5.3-flash",
+      "displayName": "GLM 5.3 Flash (NVIDIA NIM) - disabled: timed out during verification",
+      "providerId": "nvidia-nim",
+      "providerModelId": "z-ai/glm-5.3-flash",
+      "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": false },
+      "pricing": null,
+      "enabled": false
     },
     {
       "id": "gpt-4o-mini",
@@ -17,7 +64,6 @@
       "providerId": "openai",
       "providerModelId": "gpt-4o-mini",
       "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": true, "vision": true },
-      "contextWindow": 128000,
       "pricing": null,
       "enabled": true
     }

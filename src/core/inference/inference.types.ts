@@ -98,6 +98,10 @@ export interface TokenUsage {
   inputTokens: number | null;
   outputTokens: number | null;
   totalTokens: number | null;
+  /** Subset of outputTokens spent on reasoning, when the provider reports it. */
+  reasoningTokens?: number | null;
+  /** Subset of inputTokens served from the provider's prompt cache, when reported. */
+  cachedInputTokens?: number | null;
   /**
    * "provider": counts were reported by the upstream provider.
    * "unavailable": the provider reported nothing; counts are null (never fabricated).

@@ -47,6 +47,8 @@ const wireUsage = z
     prompt_tokens: z.number().int().nonnegative().nullish(),
     completion_tokens: z.number().int().nonnegative().nullish(),
     total_tokens: z.number().int().nonnegative().nullish(),
+    prompt_tokens_details: z.object({ cached_tokens: z.number().int().nonnegative().nullish() }).nullish(),
+    completion_tokens_details: z.object({ reasoning_tokens: z.number().int().nonnegative().nullish() }).nullish(),
   })
   .nullish();
 
@@ -132,7 +134,12 @@ export function normalizeUsage(raw: z.infer<typeof wireUsage>): TokenUsage {
   const output = raw.completion_tokens ?? null;
   if (input === null && output === null && (raw.total_tokens ?? null) === null) return { ...UNAVAILABLE_USAGE };
   const total = raw.total_tokens ?? (input !== null && output !== null ? input + output : null);
-  return { inputTokens: input, outputTokens: output, totalTokens: total, source: "provider" };
+  const usage: TokenUsage = { inputTokens: input, outputTokens: output, totalTokens: total, source: "provider" };
+  const reasoning = raw.completion_tokens_details?.reasoning_tokens;
+  const cached = raw.prompt_tokens_details?.cached_tokens;
+  if (typeof reasoning === "number") usage.reasoningTokens = reasoning;
+  if (typeof cached === "number") usage.cachedInputTokens = cached;
+  return usage;
 }
 
 function contentToWire(content: MessageContent | null): unknown {

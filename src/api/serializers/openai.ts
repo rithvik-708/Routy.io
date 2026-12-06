@@ -27,6 +27,10 @@ export function wireUsage(u: TokenUsage) {
     prompt_tokens: u.inputTokens ?? 0,
     completion_tokens: u.outputTokens ?? 0,
     total_tokens: u.totalTokens ?? (u.inputTokens ?? 0) + (u.outputTokens ?? 0),
+    ...(typeof u.cachedInputTokens === "number" ? { prompt_tokens_details: { cached_tokens: u.cachedInputTokens } } : {}),
+    ...(typeof u.reasoningTokens === "number"
+      ? { completion_tokens_details: { reasoning_tokens: u.reasoningTokens } }
+      : {}),
   };
 }
 

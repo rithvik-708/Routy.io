@@ -51,6 +51,18 @@ describe("normalizeUsage", () => {
     });
   });
 
+  it("captures reasoning and cached token details when reported", () => {
+    expect(
+      normalizeUsage({
+        prompt_tokens: 24,
+        completion_tokens: 20,
+        total_tokens: 44,
+        prompt_tokens_details: { cached_tokens: 8 },
+        completion_tokens_details: { reasoning_tokens: 20 },
+      }),
+    ).toEqual({ inputTokens: 24, outputTokens: 20, totalTokens: 44, reasoningTokens: 20, cachedInputTokens: 8, source: "provider" });
+  });
+
   it("derives total only from reported parts", () => {
     expect(normalizeUsage({ prompt_tokens: 3, completion_tokens: 4 }).totalTokens).toBe(7);
     expect(normalizeUsage({ prompt_tokens: 3 }).totalTokens).toBeNull();
