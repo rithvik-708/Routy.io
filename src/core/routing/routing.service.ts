@@ -13,6 +13,10 @@ import type { FallbackStep } from "./reliability/routing-fallback.js";
 import { NoEligibleModelError, type RoutingEngine } from "./routing.engine.js";
 import type { CandidateEvaluation, ClientRoutingControls, RoutingConstraints, RoutingDecision, RoutingMode, RoutingRequest, TaskCategory } from "./routing.types.js";
 import { PROVIDER_FAILURE_CODES, type RoutingStatsSource } from "./stats/routing-stats.js";
+import type { SessionLease, SessionManager, SessionUnavailableReason } from "../sessions/session-manager.js";
+import type { SessionAction, SessionRef } from "../sessions/session.types.js";
+import type { SessionAffinityMode, TaskPhase } from "./routing.config.js";
+import { buildSessionContext, summarizeContext, type SessionRoutingContext } from "./session/session-context.js";
 
 /** Protocol-independent input for routing, built by the API layer from a validated request. */
 export interface RoutingInput {
@@ -33,6 +37,24 @@ export interface ResolvedRouting {
   constraints: RoutingConstraints;
   /** Assigned up front so the inference row can reference it; null in fixed mode. */
   decisionId: string | null;
+  /** Session affinity that applies if the request belongs to a session (auto mode only; else disabled). */
+  affinity: SessionAffinityMode;
+}
+
+/**
+ * Per-request session state threaded through routing and telemetry. `lease` is
+ * null when the request has a session id but the session subsystem could not be
+ * used (request-level routing, recorded as `unavailable`).
+ */
+export interface RequestSession {
+  ref: SessionRef;
+  lease: SessionLease | null;
+  unavailableReason: SessionUnavailableReason | null;
+  /** Filled in by routing; read when the request finishes. */
+  action: SessionAction | null;
+  reason: string | null;
+  context: SessionRoutingContext | null;
+  phase: TaskPhase | null;
 }
 
 export interface IntelligentPlan {
@@ -49,6 +71,8 @@ export interface RoutingServiceDeps {
   telemetry: RoutingTelemetryService;
   stats: RoutingStatsSource;
   logger: Logger;
+  /** Phase 3: session manager (optional; without it every request is routed per request). */
+  sessions?: SessionManager;
 }
 
 /** Deterministic sampling in [0,1) from the request id (FNV-1a). */
@@ -79,6 +103,73 @@ export class RoutingService {
 
   get engine() {
     return this.deps.engine;
+  }
+
+  get sessions(): SessionManager | undefined {
+    return this.deps.sessions;
+  }
+
+  /**
+   * Start session tracking for a request that carries a session id. Never throws:
+   * when the session subsystem is unavailable the request is routed per request.
+   * Registers the finish listener that records the turn, so every started
+   * request is accounted for (including ones that fail before inference).
+   */
+  async beginSession(tracker: InferenceTracker, ref: SessionRef, resolved: ResolvedRouting, input: RoutingInput, metadata?: Record<string, string>): Promise<RequestSession> {
+    tracker.sessionId = ref.id;
+    const rs: RequestSession = { ref, lease: null, unavailableReason: null, action: null, reason: null, context: null, phase: null };
+    const mgr = this.deps.sessions;
+    if (!mgr) {
+      rs.unavailableReason = "disabled";
+      rs.action = "unavailable";
+      rs.reason = "session subsystem not configured";
+      return rs;
+    }
+    const auto = resolved.mode === "intelligent";
+    const c = input.controls;
+    const constraintNames = c
+      ? (["maxCostUsd", "maxLatencyMs", "minQualityScore", "preferredProviders", "excludedProviders", "excludedModels"] as const).filter((k) => c[k] !== undefined)
+      : [];
+    const res = await mgr.begin(ref, {
+      strategy: auto ? resolved.strategy : null,
+      affinity: auto ? resolved.affinity : null,
+      constraintNames: [...constraintNames],
+      metadata,
+    });
+    if (!res.ok) {
+      rs.unavailableReason = res.reason;
+      rs.action = "unavailable";
+      rs.reason = `session subsystem unavailable (${res.reason}): request-level routing`;
+      this.deps.logger.warn({ requestId: input.requestId, sessionId: ref.id, reason: res.reason }, "session unavailable; routing per request");
+    } else {
+      rs.lease = res.lease;
+      if (!auto) {
+        rs.action = "no_affinity";
+        rs.reason = `explicit model '${input.model}': session tracked, model used as requested`;
+      }
+    }
+    tracker.metadata["session"] = { id: ref.id, source: ref.source };
+    tracker.onFinish((t) => {
+      if (!rs.lease) return;
+      const steps = (tracker.metadata["routing"] as { fallbacks?: number } | undefined)?.fallbacks ?? 0;
+      mgr.recordTurn(rs.lease, {
+        mode: resolved.mode,
+        model: t.resolvedModel,
+        provider: t.providerId,
+        ok: t.status === "success",
+        errorCode: t.errorCode,
+        disconnected: t.clientDisconnected,
+        latencyMs: t.latencyMs,
+        inputTokens: t.usage.inputTokens,
+        outputTokens: t.usage.outputTokens,
+        reasoningTokens: t.usage.reasoningTokens ?? null,
+        toolCalls: t.toolCallCount,
+        fallbacks: steps,
+        phase: rs.phase ?? null,
+        action: rs.action,
+      });
+    });
+    return rs;
   }
 
   isAutoModel(model: string): boolean {
@@ -140,7 +231,17 @@ export class RoutingService {
     if (hasConstraints && !cfg.policy.allowClientConstraints) {
       throw invalidRoutingControl("Clients may not set routing constraints on this gateway.");
     }
-    return { mode, strategy, constraints: this.effectiveConstraints(c), decisionId: mode === "fixed" ? null : newDecisionId() };
+    let affinity: SessionAffinityMode = "disabled";
+    if (c?.sessionAffinity !== undefined) {
+      if (!auto) {
+        throw invalidRoutingControl(`routing.session_affinity applies only to model '${cfg.autoModelIds[0]}'; '${input.model}' is used as requested.`, "routing.session_affinity");
+      }
+      if (!cfg.policy.allowClientAffinity) throw invalidRoutingControl("Clients may not set session affinity on this gateway.", "routing.session_affinity");
+      affinity = c.sessionAffinity;
+    } else if (auto) {
+      affinity = cfg.session.defaultAffinity;
+    }
+    return { mode, strategy, constraints: this.effectiveConstraints(c), decisionId: mode === "fixed" ? null : newDecisionId(), affinity };
   }
 
   /** Client constraints intersected with administrator limits: clients can tighten, never loosen. */
@@ -163,8 +264,9 @@ export class RoutingService {
     return out;
   }
 
-  toRoutingRequest(input: RoutingInput, resolved: ResolvedRouting): RoutingRequest {
+  toRoutingRequest(input: RoutingInput, resolved: ResolvedRouting, session?: SessionRoutingContext | null): RoutingRequest {
     return {
+      ...(session ? { session } : {}),
       requestId: input.requestId,
       messages: input.messages,
       requestedModel: input.model,
@@ -181,11 +283,35 @@ export class RoutingService {
    * Intelligent mode. Routing failures (engine error, timeout) fall back to the safe
    * default model and are recorded; "no eligible model" is a client-visible error.
    */
-  async planIntelligent(input: RoutingInput, resolved: ResolvedRouting): Promise<IntelligentPlan> {
+  async planIntelligent(input: RoutingInput, resolved: ResolvedRouting, session?: RequestSession | null): Promise<IntelligentPlan> {
+    const lease = session?.lease;
+    const mgr = this.deps.sessions;
+    if (!lease || !mgr) return this.planIntelligentInner(input, resolved, session ?? null);
+    // Serialize the session-dependent part per session: context -> decide -> commit.
+    return mgr.withLock(lease.ref.id, () => this.planIntelligentInner(input, resolved, session!));
+  }
+
+  private async planIntelligentInner(input: RoutingInput, resolved: ResolvedRouting, session: RequestSession | null): Promise<IntelligentPlan> {
     const decisionId = resolved.decisionId!;
     const maxModels = 1 + (this.config.fallback.enabled ? this.config.fallback.maxAttempts : 0);
+    const lease = session?.lease ?? null;
+    const ctx = lease ? buildSessionContext(lease, resolved.affinity) : null;
+    if (session) session.context = ctx;
     try {
-      const decision = await this.deps.engine.decide(this.toRoutingRequest(input, resolved), { mode: "intelligent", strategy: resolved.strategy, decisionId });
+      const decision = await this.deps.engine.decide(this.toRoutingRequest(input, resolved, ctx), { mode: "intelligent", strategy: resolved.strategy, decisionId });
+      if (session && decision.taskPhase) session.phase = decision.taskPhase.phase;
+      if (session && decision.session) {
+        session.action = decision.session.action;
+        session.reason = `${decision.session.reasonCode}: ${decision.session.explanation}`.slice(0, 300);
+        if (lease && decision.session.commit && this.deps.sessions) {
+          this.deps.sessions.commit(lease, {
+            action: decision.session.action,
+            model: decision.selectedModel,
+            provider: decision.selectedProvider,
+            complexity: decision.complexity,
+          });
+        }
+      }
       const models = decision.ranking.flatMap((id) => {
         const m = this.deps.models.find(id);
         return m ? [m] : [];
@@ -194,11 +320,15 @@ export class RoutingService {
     } catch (err) {
       if (err instanceof NoEligibleModelError) {
         const routyErr = this.noEligibleError(err.evaluations);
-        this.recordNotExecuted(input, resolved, err, routyErr);
+        this.recordNotExecuted(input, resolved, err, routyErr, session);
         throw routyErr;
       }
       const safe = this.safeFallbackModels(input, resolved.constraints);
       this.deps.logger.warn({ err, requestId: input.requestId, decisionId }, "routing engine failed; using safe default model");
+      if (session) {
+        session.action = "no_affinity";
+        session.reason = "routing engine failed: safe default model, session affinity not applied";
+      }
       if (safe.length === 0) {
         const routyErr = noEligibleModel("the routing engine failed and no safe default model can serve this request.", true);
         throw routyErr;
@@ -208,10 +338,26 @@ export class RoutingService {
   }
 
   /** Record the routing row when the request finishes (actual usage, cost, fallback). */
-  attachIntelligent(tracker: InferenceTracker, input: RoutingInput, resolved: ResolvedRouting, plan: IntelligentPlan, chain: () => FallbackStep[]): void {
+  attachIntelligent(
+    tracker: InferenceTracker,
+    input: RoutingInput,
+    resolved: ResolvedRouting,
+    plan: IntelligentPlan,
+    chain: () => FallbackStep[],
+    session?: RequestSession | null,
+  ): void {
     tracker.onFinish((t) => {
       this.observe(t, plan.decision?.taskCategory);
       const steps = chain();
+      // Fallback served the request with another model: it becomes the session's preferred model.
+      if (session?.lease && this.deps.sessions && steps.length > 0 && t.resolvedModel && resolved.affinity !== "disabled" && plan.decision?.session?.action !== "no_anchor") {
+        const before = session.lease.state.currentModel;
+        this.deps.sessions.adoptExecutedModel(session.lease, t.resolvedModel, t.providerId);
+        if (before !== session.lease.state.currentModel) {
+          session.action = "forced_switch";
+          session.reason = `fallback:${steps[steps.length - 1]!.errorCode}: preferred model failed before responding; ${t.resolvedModel} served the request and is now preferred`;
+        }
+      }
       // Failed attempts recovered by fallback have no telemetry row of their own.
       for (const s of steps) {
         this.deps.stats.observe({
@@ -235,6 +381,7 @@ export class RoutingService {
             routingError: plan.routingError,
             fallbackChain: steps,
             outcome: t,
+            session: session ?? null,
           }),
         ),
       );
@@ -245,7 +392,7 @@ export class RoutingService {
    * Shadow mode: evaluate routing off the request path (after dispatch), never
    * executing anything. Failures are recorded and never affect the request.
    */
-  attachShadow(tracker: InferenceTracker, input: RoutingInput, resolved: ResolvedRouting, actualModelId: string): void {
+  attachShadow(tracker: InferenceTracker, input: RoutingInput, resolved: ResolvedRouting, actualModelId: string, session?: RequestSession | null): void {
     const decisionP = new Promise<RoutingDecision | Error>((resolve) => {
       setImmediate(() => {
         try {
@@ -271,6 +418,7 @@ export class RoutingService {
             fallbackChain: [],
             outcome: t,
             noEligible: d instanceof NoEligibleModelError ? d : undefined,
+            session: session ?? null,
           });
         }),
       );
@@ -326,7 +474,7 @@ export class RoutingService {
     return noEligibleModel(`${detail}.`, onlyHealth);
   }
 
-  private recordNotExecuted(input: RoutingInput, resolved: ResolvedRouting, err: NoEligibleModelError, routyErr: RoutyError): void {
+  private recordNotExecuted(input: RoutingInput, resolved: ResolvedRouting, err: NoEligibleModelError, routyErr: RoutyError, session: RequestSession | null): void {
     this.deps.telemetry.track(
       Promise.resolve(
         this.buildRecord({
@@ -339,6 +487,7 @@ export class RoutingService {
           outcome: null,
           noEligible: err,
           notExecuted: { httpStatus: routyErr.status, errorCode: routyErr.code },
+          session,
         }),
       ),
     );
@@ -354,6 +503,7 @@ export class RoutingService {
     outcome: RequestTelemetry | null;
     noEligible?: NoEligibleModelError | undefined;
     notExecuted?: { httpStatus: number; errorCode: string };
+    session?: RequestSession | null;
   }): RoutingTelemetryRecord {
     const d = o.decision;
     const analysis = o.noEligible?.analyzed.analysis;
@@ -420,6 +570,12 @@ export class RoutingService {
       actualCostUsd: t?.estimatedCostUsd ?? null,
       costStatus: t?.costStatus ?? null,
       latencyMs: t?.latencyMs ?? null,
+      sessionId: o.session?.ref.id ?? null,
+      sessionAction: o.resolved.mode === "shadow" ? (o.session ? "no_affinity" : null) : (o.session?.action ?? null),
+      sessionReason: o.resolved.mode === "shadow" ? null : (o.session?.reason ?? null),
+      taskPhase: d?.taskPhase?.phase ?? analysis?.phase?.phase ?? null,
+      taskPhaseConfidence: d?.taskPhase?.confidence ?? analysis?.phase?.confidence ?? null,
+      sessionContext: o.session?.context ? summarizeContext(o.session.context) : null,
       createdAt: new Date(),
     };
   }

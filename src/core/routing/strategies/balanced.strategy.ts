@@ -48,7 +48,9 @@ export class BalancedStrategy implements RoutingStrategy {
     }
     const minQ = Math.min(...knownQ);
     const level = request.analysis.complexity.level;
-    const qMult = this.cfg.complexityQualityMultiplier[level];
+    // Phase 3 hook: per-task-phase quality multiplier (ships neutral at 1.0).
+    const phaseMult = request.analysis.phase?.qualityMultiplier ?? 1;
+    const qMult = this.cfg.complexityQualityMultiplier[level] * phaseMult;
 
     const known = candidates.filter((c) => c.cost.known).map((c) => c.cost.expectedUsd!);
     const costMin = known.length ? Math.min(...known) : 0;
@@ -61,7 +63,8 @@ export class BalancedStrategy implements RoutingStrategy {
 
     if (known.length === 0) reasons.push("no eligible candidate has verified pricing: cost term dropped for all candidates");
     else if (known.length < candidates.length) reasons.push(`unknown-cost candidates get a neutral cost term plus a ${this.unknownCostPenalty} penalty`);
-    reasons.push(`complexity '${level}' scales the quality weight by ${qMult}`);
+    reasons.push(`complexity '${level}' scales the quality weight by ${this.cfg.complexityQualityMultiplier[level]}`);
+    if (phaseMult !== 1) reasons.push(`task phase '${request.analysis.phase?.phase}' scales the quality weight by ${phaseMult}`);
 
     const scored = candidates.map((c) => {
       const quality = c.quality?.score ?? minQ;

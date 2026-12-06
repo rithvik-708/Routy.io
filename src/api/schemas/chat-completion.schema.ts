@@ -90,6 +90,15 @@ export const routingControlsSchema = z
     preferred_providers: idList(16).optional(),
     excluded_providers: idList(16).optional(),
     excluded_models: idList(64).optional(),
+    // Phase 3: session-aware routing.
+    /** Explicit Routy session id (takes precedence over the X-Routy-Session-ID header). Validated by the session layer. */
+    session_id: z.string().max(256).optional(),
+    session_affinity: z.enum(["strict", "adaptive", "disabled"]).optional(),
+    /** Non-sensitive labels for the session (max 8 keys, values <= 64 chars). */
+    session_metadata: z
+      .record(z.string().regex(/^[A-Za-z0-9_.-]{1,32}$/), z.string().max(64))
+      .refine((r) => Object.keys(r).length <= 8, { message: "at most 8 keys" })
+      .optional(),
   })
   .strict();
 

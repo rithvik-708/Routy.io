@@ -26,6 +26,8 @@ export class InferenceTracker {
   finishReason: FinishReason | null = null;
   toolCallCount = 0;
   metadata: Record<string, unknown> = {};
+  /** Phase 3: agent session id (set by the routing layer). */
+  sessionId: string | null = null;
 
   constructor(
     readonly requestId: string,
@@ -91,6 +93,7 @@ export class InferenceTracker {
       costStatus: cost.status,
       pricingSnapshot: cost.pricingSnapshot,
       metadata: this.metadata,
+      sessionId: this.sessionId,
       startedAt: this.startedAt,
       timestamp: new Date(),
     };

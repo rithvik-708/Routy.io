@@ -1,0 +1,255 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { InMemorySessionStore } from "../../../src/core/sessions/session-store.js";
+import type { SessionState } from "../../../src/core/sessions/session.types.js";
+import { completion, readSse, sendJson, sendSse, sleep, startMockUpstream, textStream, toolCallStream, type MockUpstream } from "../../helpers/mock-upstream.js";
+import { post, routingSettled, startTestApp, TEST_KEY, type TestApp } from "../../helpers/test-app.js";
+
+const ROUTING = {
+  safeDefaultModel: "nim-test",
+  models: { "nim-test": { tier: "small", fallbackLatencyMs: 1_000 }, "oai-test": { tier: "large", fallbackLatencyMs: 9_000 } },
+};
+const TOOLS = [
+  { type: "function", function: { name: "read_file", parameters: { type: "object", properties: { path: { type: "string" } } } } },
+  { type: "function", function: { name: "run_tests", parameters: { type: "object", properties: {} } } },
+];
+const agentTurn = (extra: Record<string, unknown> = {}) => ({
+  model: "auto",
+  messages: [{ role: "user", content: "Fix the failing test in src/a.mjs" }],
+  tools: TOOLS,
+  ...extra,
+});
+const sess = (id: string) => ({ "x-routy-session-id": id });
+
+class FlakyStore extends InMemorySessionStore {
+  override readonly name = "flaky";
+  fail = false;
+  override async load(id: string): Promise<SessionState | null> {
+    if (this.fail) throw new Error("db down");
+    return super.load(id);
+  }
+}
+
+describe("session-aware routing through the gateway", () => {
+  let upstream: MockUpstream;
+  let app: TestApp;
+  const store = new FlakyStore();
+
+  beforeAll(async () => {
+    upstream = await startMockUpstream();
+    app = await startTestApp({ upstreamUrl: upstream.url, routing: ROUTING, sessionStore: store });
+  });
+  afterAll(async () => {
+    await app?.close();
+    await upstream?.close();
+  });
+  afterEach(async () => {
+    await routingSettled(app, 0);
+    app.memory!.records.length = 0;
+    app.routingMemory!.records.length = 0;
+    upstream.requests.length = 0;
+    store.fail = false;
+    for (const id of ["nim-test", "oai-test"]) app.modelHealth.recordSuccess(id);
+  });
+
+  it("requests without session metadata behave exactly as before (request-level)", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+    const res = await post(app, agentTurn());
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-routy-session-id")).toBeNull();
+    expect(res.headers.get("x-routy-session-action")).toBeNull();
+    await routingSettled(app);
+    expect(app.routingMemory!.records[0]).toMatchObject({ sessionId: null, sessionAction: null });
+    expect(app.memory!.records[0]!.sessionId).toBeNull();
+  });
+
+  it("keeps the model across consecutive auto turns of one session", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+    const models: string[] = [];
+    const actions: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const res = await post(app, agentTurn(), TEST_KEY, undefined, sess("consecutive-1"));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("x-routy-session-id")).toBe("consecutive-1");
+      models.push(res.headers.get("x-routy-model")!);
+      actions.push(res.headers.get("x-routy-session-action")!);
+    }
+    expect(new Set(models).size).toBe(1);
+    expect(actions).toEqual(["initial", "retain", "retain"]);
+    await routingSettled(app, 3);
+    const rows = app.routingMemory!.records;
+    expect(rows.map((r) => r.sessionId)).toEqual(["consecutive-1", "consecutive-1", "consecutive-1"]);
+    expect(rows[1]!.sessionReason).toMatch(/^(strategy_agrees|retain_hysteresis)/);
+    expect(rows[2]!.sessionContext).toMatchObject({ currentModel: models[0], requestNumber: 3 });
+    expect(app.memory!.records.every((r) => r.sessionId === "consecutive-1")).toBe(true);
+    const s = store.rows.get("consecutive-1")!;
+    expect(s).toMatchObject({ requestCount: 3, completedCount: 3, autoRequestCount: 3, currentModel: models[0], modelSwitches: 0 });
+  });
+
+  it("accepts routing.session_id and rejects malformed or misplaced session controls", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+    const ok = await post(app, agentTurn({ routing: { session_id: "body-session" } }));
+    expect(ok.headers.get("x-routy-session-id")).toBe("body-session");
+
+    const bad = await post(app, agentTurn({ routing: { session_id: "has spaces" } }));
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as any).error).toMatchObject({ code: "invalid_session", param: "routing.session_id" });
+
+    const badHeader = await post(app, agentTurn(), TEST_KEY, undefined, { "x-routy-session-id": "x".repeat(200) });
+    expect(badHeader.status).toBe(400);
+
+    const affinityExplicit = await post(app, { model: "nim-test", messages: [{ role: "user", content: "hi" }], routing: { session_affinity: "strict" } });
+    expect(affinityExplicit.status).toBe(400);
+    expect(((await affinityExplicit.json()) as any).error).toMatchObject({ code: "invalid_routing_control", param: "routing.session_affinity" });
+
+    const badEnum = await post(app, agentTurn({ routing: { session_affinity: "sticky" } }));
+    expect(badEnum.status).toBe(400);
+
+    // A malformed client header is ignored: the request is served at request level.
+    const quirky = await post(app, agentTurn(), TEST_KEY, undefined, { "x-opencode-session-id": "bad value!" });
+    expect(quirky.status).toBe(200);
+    expect(quirky.headers.get("x-routy-session-id")).toBeNull();
+  });
+
+  it("uses an allowlisted client header (x-opencode-session-id) as the session id", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+    const res = await post(app, agentTurn(), TEST_KEY, undefined, { "x-opencode-session-id": "ses_abc123" });
+    expect(res.headers.get("x-routy-session-id")).toBe("ses_abc123");
+    await routingSettled(app);
+    expect(store.rows.get("ses_abc123")!.source).toBe("client_header:x-opencode-session-id");
+  });
+
+  it("explicit-model requests keep their behaviour and are tracked in the session", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+    const res = await post(app, { model: "oai-test", messages: [{ role: "user", content: "hi" }] }, TEST_KEY, undefined, sess("explicit-1"));
+    expect(res.headers.get("x-routy-model")).toBe("oai-test");
+    expect(res.headers.get("x-routy-session-action")).toBe("no_affinity");
+    await routingSettled(app);
+    expect(app.routingMemory!.records).toHaveLength(0); // fixed mode writes no decision row
+    expect(app.memory!.records[0]!.sessionId).toBe("explicit-1");
+    expect(store.rows.get("explicit-1")).toMatchObject({ requestCount: 1, autoRequestCount: 0, currentModel: null });
+  });
+
+  it("a tool-less side request does not anchor the session (title-request pattern)", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "Fix failing test" })));
+    const title = await post(app, { model: "auto", messages: [{ role: "user", content: "Generate a title" }] }, TEST_KEY, undefined, sess("anchor-1"));
+    expect(title.headers.get("x-routy-session-action")).toBe("no_anchor");
+    const first = await post(app, agentTurn(), TEST_KEY, undefined, sess("anchor-1"));
+    expect(first.headers.get("x-routy-session-action")).toBe("initial");
+  });
+
+  it("streaming and tool-call round trips continue the same session", async () => {
+    upstream.setHandlers(
+      (_r, res) => sendSse(res, toolCallStream()),
+      (_r, res) => sendSse(res, textStream()),
+    );
+    const r1 = await post(app, agentTurn({ stream: true }), TEST_KEY, undefined, sess("stream-1"));
+    expect(r1.headers.get("x-routy-session-id")).toBe("stream-1");
+    const events = await readSse(r1);
+    const call = events.flatMap((e: any) => e?.choices?.[0]?.delta?.tool_calls ?? [])[0];
+    expect(call?.function?.name).toBe("read_file");
+    const m1 = r1.headers.get("x-routy-model");
+
+    const r2 = await post(
+      app,
+      agentTurn({
+        stream: true,
+        messages: [
+          { role: "user", content: "Fix the failing test in src/a.mjs" },
+          { role: "assistant", content: null, tool_calls: [{ id: call.id ?? "call_0", type: "function", function: { name: "read_file", arguments: '{"path":"src/a.mjs"}' } }] },
+          { role: "tool", tool_call_id: call.id ?? "call_0", content: "export const a = 1" },
+        ],
+      }),
+      TEST_KEY,
+      undefined,
+      sess("stream-1"),
+    );
+    expect(r2.headers.get("x-routy-session-action")).toBe("retain");
+    expect(r2.headers.get("x-routy-model")).toBe(m1);
+    await readSse(r2);
+    await routingSettled(app, 2);
+    expect(app.routingMemory!.records[1]!.taskPhase).toBe("code_analysis");
+    expect(store.rows.get("stream-1")).toMatchObject({ requestCount: 2, completedCount: 2 });
+    expect(store.rows.get("stream-1")!.toolCallCount).toBe(app.memory!.records[0]!.toolCallCount);
+    expect(store.rows.get("stream-1")!.toolCallCount).toBeGreaterThan(0);
+  });
+
+  it("forces a switch when the preferred model becomes unhealthy", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+    const r1 = await post(app, agentTurn(), TEST_KEY, undefined, sess("health-1"));
+    const preferred = r1.headers.get("x-routy-model")!;
+    for (let i = 0; i < 3; i++) app.modelHealth.recordFailure(preferred, "unavailable");
+    const r2 = await post(app, agentTurn(), TEST_KEY, undefined, sess("health-1"));
+    expect(r2.headers.get("x-routy-session-action")).toBe("forced_switch");
+    expect(r2.headers.get("x-routy-model")).not.toBe(preferred);
+    await routingSettled(app, 2);
+    expect(app.routingMemory!.records[1]!.sessionReason).toMatch(/^model_down/);
+    expect(store.rows.get("health-1")).toMatchObject({ modelSwitches: 1, forcedSwitches: 1 });
+  });
+
+  it("adopts the executed model after a pre-response fallback", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+    const r1 = await post(app, agentTurn(), TEST_KEY, undefined, sess("fallback-1"));
+    const preferred = r1.headers.get("x-routy-model")!;
+    upstream.setHandlers(
+      (_r, res) => sendJson(res, 503, { error: { message: "overloaded" } }),
+      (_r, res) => sendJson(res, 200, completion({ content: "from fallback" })),
+    );
+    const r2 = await post(app, agentTurn(), TEST_KEY, undefined, sess("fallback-1"));
+    expect(r2.status).toBe(200);
+    const executed = r2.headers.get("x-routy-model")!;
+    expect(executed).not.toBe(preferred);
+    await routingSettled(app, 2);
+    const s = store.rows.get("fallback-1")!;
+    expect(s).toMatchObject({ currentModel: executed, forcedSwitches: 1, fallbackCount: 1 });
+    expect(app.routingMemory!.records[1]).toMatchObject({ sessionAction: "forced_switch", fallbackOccurred: true });
+  });
+
+  it("serializes concurrent requests of one session: one initial pick, the rest retain", async () => {
+    upstream.setHandlers(async (_r, res) => {
+      await sleep(20);
+      sendJson(res, 200, completion({ content: "ok" }));
+    });
+    const results = await Promise.all(Array.from({ length: 20 }, () => post(app, agentTurn(), TEST_KEY, undefined, sess("concurrent-1"))));
+    expect(results.every((r) => r.status === 200)).toBe(true);
+    const actions = results.map((r) => r.headers.get("x-routy-session-action"));
+    expect(actions.filter((a) => a === "initial")).toHaveLength(1);
+    expect(actions.filter((a) => a === "retain")).toHaveLength(19);
+    expect(new Set(results.map((r) => r.headers.get("x-routy-model"))).size).toBe(1);
+    await routingSettled(app, 20);
+    expect(store.rows.get("concurrent-1")).toMatchObject({ requestCount: 20, completedCount: 20, modelSwitches: 0 });
+  });
+
+  it("falls back to request-level routing when the session store is unavailable", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+    store.fail = true;
+    const res = await post(app, agentTurn(), TEST_KEY, undefined, sess("never-seen-before"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-routy-session-action")).toBe("unavailable");
+    await routingSettled(app);
+    expect(app.routingMemory!.records[0]).toMatchObject({ sessionId: "never-seen-before", sessionAction: "unavailable", inferenceStatus: "success" });
+  });
+
+  it("never forwards routing or session fields to the provider and never stores prompt text", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+    await post(app, agentTurn({ routing: { session_id: "private-1", session_affinity: "strict", session_metadata: { team: "core" } }, messages: [{ role: "user", content: "TOP SECRET PROMPT" }] }));
+    expect(upstream.requests[0]!.body.routing).toBeUndefined();
+    expect(JSON.stringify(upstream.requests[0]!.headers)).not.toMatch(/routy-session/);
+    await routingSettled(app);
+    expect(JSON.stringify(store.rows.get("private-1"))).not.toMatch(/TOP SECRET/);
+    expect(JSON.stringify(app.routingMemory!.records[0])).not.toMatch(/TOP SECRET/);
+    expect(store.rows.get("private-1")).toMatchObject({ affinityMode: "strict", taskMetadata: { team: "core" } });
+  });
+
+  it("terminates a session via DELETE /v1/routing/sessions/:id", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+    await post(app, agentTurn(), TEST_KEY, undefined, sess("terminate-1"));
+    await routingSettled(app);
+    const del = await fetch(`${app.baseUrl}/v1/routing/sessions/terminate-1`, { method: "DELETE", headers: { authorization: `Bearer ${TEST_KEY}` } });
+    expect(del.status).toBe(200);
+    expect(await del.json()).toMatchObject({ id: "terminate-1", status: "terminated", end_reason: "client_terminated" });
+    const missing = await fetch(`${app.baseUrl}/v1/routing/sessions/nope`, { method: "DELETE", headers: { authorization: `Bearer ${TEST_KEY}` } });
+    expect(missing.status).toBe(404);
+    const unauth = await fetch(`${app.baseUrl}/v1/routing/sessions/terminate-1`, { method: "DELETE" });
+    expect(unauth.status).toBe(401);
+  });
+});

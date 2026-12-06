@@ -38,6 +38,8 @@ export interface RequestTelemetry {
   pricingSnapshot: ModelPricing | null;
 
   metadata: Record<string, unknown>;
+  /** Phase 3: agent session id, when the request carried one. */
+  sessionId?: string | null;
 
   startedAt: Date;
   timestamp: Date;
@@ -113,6 +115,7 @@ export class PostgresTelemetrySink implements TelemetrySink {
       pricingVersion: t.pricingSnapshot?.version ?? null,
       pricingSnapshot: t.pricingSnapshot,
       metadata: t.metadata,
+      sessionId: t.sessionId ?? null,
       startedAt: t.startedAt,
       createdAt: t.timestamp,
     });
@@ -160,6 +163,7 @@ export class TelemetryService {
         estimatedCostUsd: t.estimatedCostUsd,
         retries: t.retries,
         clientDisconnected: t.clientDisconnected,
+        ...(t.sessionId ? { sessionId: t.sessionId } : {}),
       },
       "inference completed",
     );

@@ -4,7 +4,8 @@ import type { InferenceRequest, InferenceService, PreparedInference } from "../.
 import type { NormalizedStreamEvent } from "../../core/inference/inference.types.js";
 import type { ModelConfig } from "../../core/models/model.types.js";
 import { executeWithFallback, type FallbackStep } from "../../core/routing/reliability/routing-fallback.js";
-import type { IntelligentPlan, ResolvedRouting, RoutingInput, RoutingService } from "../../core/routing/routing.service.js";
+import type { IntelligentPlan, RequestSession, ResolvedRouting, RoutingInput, RoutingService } from "../../core/routing/routing.service.js";
+import { resolveSessionRef } from "../../core/sessions/session-id.js";
 import type { ClientRoutingControls } from "../../core/routing/routing.types.js";
 import { SseWriter } from "../../core/streaming/sse.js";
 import type { TelemetryService } from "../../observability/telemetry.service.js";
@@ -39,13 +40,15 @@ function clientDisconnectSignal(reply: FastifyReply): AbortController {
   return ac;
 }
 
-function routyHeaders(requestId: string, p: PreparedInference, routing: ResolvedRouting | null): Record<string, string> {
+function routyHeaders(requestId: string, p: PreparedInference, routing: ResolvedRouting | null, session: RequestSession | null): Record<string, string> {
   return {
     [REQUEST_ID_HEADER]: requestId,
     "x-routy-model": p.model.id,
     "x-routy-provider": p.model.providerId,
     ...(routing ? { "x-routy-routing-mode": routing.mode } : {}),
     ...(routing?.decisionId ? { "x-routy-decision-id": routing.decisionId } : {}),
+    ...(session ? { "x-routy-session-id": session.ref.id } : {}),
+    ...(session?.action ? { "x-routy-session-action": session.action } : {}),
   };
 }
 
@@ -60,6 +63,7 @@ export function toClientRoutingControls(r: RoutingControls | undefined): ClientR
   if (r.preferred_providers !== undefined) out.preferredProviders = r.preferred_providers;
   if (r.excluded_providers !== undefined) out.excludedProviders = r.excluded_providers;
   if (r.excluded_models !== undefined) out.excludedModels = r.excluded_models;
+  if (r.session_affinity !== undefined) out.sessionAffinity = r.session_affinity;
   return out;
 }
 
@@ -89,6 +93,7 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
     let routing: ResolvedRouting | null = null;
     let routingInput: RoutingInput | null = null;
     let fixedPrepared: PreparedInference | null = null;
+    let session: RequestSession | null = null;
     let attemptModels: ModelConfig[];
     const chain: FallbackStep[] = [];
     try {
@@ -110,16 +115,26 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
       if (deps.routing) {
         routingInput = toRoutingInput(request.id, body, inferenceReq);
         routing = deps.routing.resolve(routingInput);
+        const sessionCfg = deps.routing.config.session;
+        const ref = sessionCfg.enabled
+          ? resolveSessionRef({
+              bodySessionId: body.routing?.session_id,
+              headers: request.headers,
+              clientHeaders: sessionCfg.clientHeaders,
+              onIgnored: (h) => request.log.debug({ header: h }, "ignored malformed client session header"),
+            })
+          : null;
+        if (ref) session = await deps.routing.beginSession(tracker, ref, routing, routingInput, body.routing?.session_metadata);
       } else if (body.routing !== undefined) {
         // Never silently ignore controls the gateway cannot honour.
         throw unsupportedParameter("routing", "routing is not enabled on this gateway");
       }
 
       if (routing?.mode === "intelligent") {
-        const plan: IntelligentPlan = await deps.routing!.planIntelligent(routingInput!, routing);
+        const plan: IntelligentPlan = await deps.routing!.planIntelligent(routingInput!, routing, session);
         attemptModels = plan.models;
         tracker.metadata["routing"] = { decisionId: routing.decisionId, mode: routing.mode, strategy: routing.strategy };
-        deps.routing!.attachIntelligent(tracker, routingInput!, routing, plan, () => chain);
+        deps.routing!.attachIntelligent(tracker, routingInput!, routing, plan, () => chain, session);
         // Validate capabilities against the first choice up front (cannot fail for filtered candidates).
         fixedPrepared = deps.inference.prepareForModel(attemptModels[0]!, inferenceReq, tracker);
       } else {
@@ -128,7 +143,7 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
         attemptModels = [fixedPrepared.model];
         if (routing?.mode === "shadow") {
           tracker.metadata["routing"] = { decisionId: routing.decisionId, mode: routing.mode, strategy: routing.strategy };
-          deps.routing!.attachShadow(tracker, routingInput!, routing, fixedPrepared.model.id);
+          deps.routing!.attachShadow(tracker, routingInput!, routing, fixedPrepared.model.id, session);
         } else {
           deps.routing?.attachFixed(tracker);
         }
@@ -161,7 +176,7 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
           { signal: client.signal, enabled: fallbackEnabled, onFallback: (s) => (chain.push(s), onFallback(s)) },
         );
         tracker.succeed(200);
-        void reply.headers(routyHeaders(request.id, result.p, routing));
+        void reply.headers(routyHeaders(request.id, result.p, routing, session));
         return toChatCompletion(result.res, { id, created, model: result.p.model.id });
       } catch (err) {
         const e = toRoutyError(err);
@@ -205,7 +220,7 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
       model: prepared.model.id,
       includeUsage: body.stream_options?.include_usage === true,
     });
-    sse.open(routyHeaders(request.id, prepared, routing));
+    sse.open(routyHeaders(request.id, prepared, routing, session));
     try {
       if (!first.done) {
         for (const chunk of serializer.serialize(first.value)) {

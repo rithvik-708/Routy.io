@@ -11,6 +11,8 @@ import type { RoutingAnalyticsService } from "../../src/analytics/routing-analyt
 import type { RoutingPredictor } from "../../src/core/routing/prediction/prediction.types.js";
 import type { QualityScoresFile } from "../../src/core/routing/quality/quality-store.js";
 import type { RoutingConfigInput } from "../../src/core/routing/routing.config.js";
+import type { SessionStore } from "../../src/core/sessions/session-store.js";
+import type { SessionAnalyticsService } from "../../src/analytics/session-analytics.service.js";
 import {
   InMemoryRoutingTelemetrySink,
   type RoutingTelemetrySink,
@@ -61,6 +63,8 @@ export async function startTestApp(opts: {
   adminApiKey?: string;
   analytics?: RoutingAnalyticsService | null;
   models?: ModelConfigInput[];
+  sessionStore?: SessionStore;
+  sessionAnalytics?: SessionAnalyticsService | null;
 }): Promise<TestApp> {
   const timeoutMs = opts.timeoutMs ?? 2_000;
   const providers = new ProviderRegistry()
@@ -85,6 +89,8 @@ export async function startTestApp(opts: {
     ...(opts.predictor ? { predictor: opts.predictor } : {}),
     ...(opts.adminApiKey ? { adminApiKey: opts.adminApiKey } : {}),
     ...(opts.analytics !== undefined ? { analytics: opts.analytics } : {}),
+    ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
+    ...(opts.sessionAnalytics !== undefined ? { sessionAnalytics: opts.sessionAnalytics } : {}),
   });
   await routy.app.listen({ host: "127.0.0.1", port: 0 });
   const { port } = routy.app.server.address() as AddressInfo;
@@ -98,10 +104,10 @@ export async function startTestApp(opts: {
   };
 }
 
-export function post(app: TestApp, body: unknown, key: string | null = TEST_KEY, signal?: AbortSignal) {
+export function post(app: TestApp, body: unknown, key: string | null = TEST_KEY, signal?: AbortSignal, headers: Record<string, string> = {}) {
   return fetch(`${app.baseUrl}/v1/chat/completions`, {
     method: "POST",
-    headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
+    headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}), ...headers },
     body: typeof body === "string" ? body : JSON.stringify(body),
     ...(signal ? { signal } : {}),
   });
@@ -123,6 +129,7 @@ export async function routingSettled(app: TestApp, count = 1, timeoutMs = 2_000)
   while (Date.now() - start < timeoutMs) {
     await app.telemetry.flush();
     await app.routingTelemetry.flush();
+    await app.sessions.flush();
     if (!app.routingMemory || app.routingMemory.records.length >= count) return;
     await new Promise((r) => setTimeout(r, 10));
   }

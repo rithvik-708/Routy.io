@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   bigserial,
   boolean,
   doublePrecision,
@@ -59,12 +60,15 @@ export const inferenceRequests = pgTable(
     pricingSnapshot: jsonb("pricing_snapshot"),
 
     metadata: jsonb("metadata").notNull().default(sql`'{}'::jsonb`),
+    /** Phase 3: agent session id, when the request carried one. */
+    sessionId: text("session_id"),
 
     startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("inference_requests_request_id_uq").on(t.requestId),
+    index("inference_requests_session_idx").on(t.sessionId, t.id),
     index("inference_requests_created_at_idx").on(t.createdAt),
     index("inference_requests_model_created_idx").on(t.resolvedModel, t.createdAt),
     index("inference_requests_provider_created_idx").on(t.providerId, t.createdAt),
@@ -137,10 +141,19 @@ export const routingDecisions = pgTable(
     costStatus: text("cost_status"),
     latencyMs: integer("latency_ms"),
 
+    // Phase 3: session-aware routing (all nullable; null for request-level routing).
+    sessionId: text("session_id"),
+    sessionAction: text("session_action"),
+    sessionReason: text("session_reason"),
+    taskPhase: text("task_phase"),
+    taskPhaseConfidence: doublePrecision("task_phase_confidence"),
+    sessionContext: jsonb("session_context"),
+
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("routing_decisions_decision_id_uq").on(t.decisionId),
+    index("routing_decisions_session_idx").on(t.sessionId, t.id),
     index("routing_decisions_request_id_idx").on(t.requestId),
     index("routing_decisions_created_at_idx").on(t.createdAt),
     index("routing_decisions_mode_created_idx").on(t.mode, t.createdAt),
@@ -150,3 +163,61 @@ export const routingDecisions = pgTable(
 );
 
 export type RoutingDecisionRow = typeof routingDecisions.$inferSelect;
+
+/**
+ * Phase 3: one row per agent session (identified by a client-supplied session id).
+ * Aggregates and current routing state only. Per-request detail lives in
+ * inference_requests / routing_decisions (joined on session_id); no prompt or
+ * completion text is stored anywhere.
+ */
+export const routingSessions = pgTable(
+  "routing_sessions",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    sessionId: text("session_id").notNull(),
+    source: text("source").notNull(),
+    status: text("status", { enum: ["active", "expired", "terminated"] }).notNull(),
+    generation: integer("generation").notNull().default(1),
+
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+    lastActivityAt: timestamp("last_activity_at", { withTimezone: true, mode: "date" }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
+    endedAt: timestamp("ended_at", { withTimezone: true, mode: "date" }),
+    endReason: text("end_reason"),
+
+    initialRouting: jsonb("initial_routing"),
+    currentStrategy: text("current_strategy"),
+    affinityMode: text("affinity_mode"),
+    currentModel: text("current_model"),
+    currentProvider: text("current_provider"),
+    currentModelSince: integer("current_model_since"),
+    currentPhase: text("current_phase"),
+    affinityState: jsonb("affinity_state").notNull().default(sql`'{}'::jsonb`),
+
+    requestCount: integer("request_count").notNull().default(0),
+    completedCount: integer("completed_count").notNull().default(0),
+    autoRequestCount: integer("auto_request_count").notNull().default(0),
+    modelSwitches: integer("model_switches").notNull().default(0),
+    forcedSwitches: integer("forced_switches").notNull().default(0),
+    errorCount: integer("error_count").notNull().default(0),
+    fallbackCount: integer("fallback_count").notNull().default(0),
+    toolCallCount: integer("tool_call_count").notNull().default(0),
+    totalInputTokens: bigint("total_input_tokens", { mode: "number" }).notNull().default(0),
+    totalOutputTokens: bigint("total_output_tokens", { mode: "number" }).notNull().default(0),
+    totalReasoningTokens: bigint("total_reasoning_tokens", { mode: "number" }).notNull().default(0),
+    totalLatencyMs: bigint("total_latency_ms", { mode: "number" }).notNull().default(0),
+
+    modelHistory: jsonb("model_history").notNull().default(sql`'[]'::jsonb`),
+    recent: jsonb("recent").notNull().default(sql`'[]'::jsonb`),
+    taskMetadata: jsonb("task_metadata"),
+    version: integer("version").notNull().default(0),
+  },
+  (t) => [
+    uniqueIndex("routing_sessions_session_id_uq").on(t.sessionId),
+    index("routing_sessions_status_activity_idx").on(t.status, t.lastActivityAt),
+    index("routing_sessions_created_at_idx").on(t.createdAt),
+    index("routing_sessions_current_model_idx").on(t.currentModel),
+  ],
+);
+
+export type RoutingSessionRow = typeof routingSessions.$inferSelect;

@@ -62,6 +62,14 @@ export interface RoutingTelemetryRecord {
   costStatus: string | null;
   latencyMs: number | null;
 
+  // Phase 3: session-aware routing (null for request-level routing).
+  sessionId?: string | null;
+  sessionAction?: string | null;
+  sessionReason?: string | null;
+  taskPhase?: string | null;
+  taskPhaseConfidence?: number | null;
+  sessionContext?: Record<string, unknown> | null;
+
   createdAt: Date;
 }
 
@@ -137,6 +145,12 @@ export class PostgresRoutingTelemetrySink implements RoutingTelemetrySink {
       actualCostUsd: r.actualCostUsd,
       costStatus: r.costStatus,
       latencyMs: r.latencyMs,
+      sessionId: r.sessionId ?? null,
+      sessionAction: r.sessionAction ?? null,
+      sessionReason: r.sessionReason ?? null,
+      taskPhase: r.taskPhase ?? null,
+      taskPhaseConfidence: r.taskPhaseConfidence ?? null,
+      sessionContext: r.sessionContext ?? null,
       createdAt: r.createdAt,
     });
   }
@@ -179,6 +193,7 @@ export class RoutingTelemetryService {
         decisionLatencyMs: r.decisionLatencyMs,
         fallbackOccurred: r.fallbackOccurred,
         routingError: r.routingError,
+        ...(r.sessionId ? { sessionId: r.sessionId, sessionAction: r.sessionAction, taskPhase: r.taskPhase } : {}),
       },
       "routing decision",
     );

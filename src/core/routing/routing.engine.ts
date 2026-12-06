@@ -6,6 +6,8 @@ import { classifyTask } from "./classification/task-classifier.js";
 import { estimateComplexity } from "./complexity/complexity-estimator.js";
 import { buildDecision } from "./decision/decision-builder.js";
 import { extractFeatures } from "./features/feature-extractor.js";
+import { classifyTaskPhase } from "./lifecycle/task-phase-classifier.js";
+import { applySessionAffinity } from "./session/session-affinity.js";
 import type { RoutingPredictor } from "./prediction/prediction.types.js";
 import type { QualityStore } from "./quality/quality-store.js";
 import type { RoutingConfig } from "./routing.config.js";
@@ -100,7 +102,15 @@ export class RoutingEngine {
       messages: request.messages,
       params: request.responseFormat ? { responseFormat: { type: request.responseFormat } as never } : {},
     });
-    return { ...request, analysis: { features, classification, complexity, requirements } };
+    const lc = this.deps.config.lifecycle;
+    if (!lc.enabled) return { ...request, analysis: { features, classification, complexity, requirements } };
+    const phase = classifyTaskPhase(request.messages, {
+      cfg: lc,
+      hasTools: (request.tools?.length ?? 0) > 0,
+      previousPhase: request.session?.previousPhase ?? null,
+    });
+    const qualityMultiplier = lc.phaseQualityMultiplier[phase.phase] ?? 1;
+    return { ...request, analysis: { features, classification, complexity, requirements, phase: { ...phase, qualityMultiplier } } };
   }
 
   async decide(request: RoutingRequest, opts: { mode: RoutingMode; strategy: string; decisionId: string }): Promise<RoutingDecision> {
@@ -128,6 +138,24 @@ export class RoutingEngine {
       throw err;
     }
     if (selection.ranking.length === 0) throw new NoEligibleModelError(analyzed, gen.evaluations, elapsed(t0));
+
+    // Phase 3: session affinity re-orders the ELIGIBLE ranking only (hard constraints already applied).
+    let sessionOutcome;
+    if (request.session) {
+      const phase = analyzed.analysis.phase;
+      const applied = applySessionAffinity({
+        selection,
+        candidates: gen.candidates,
+        evaluations: gen.evaluations,
+        request: analyzed,
+        ctx: request.session,
+        cfg: this.deps.config.session,
+        strategy: strategy.name,
+        phase: phase ? { phase: phase.phase, confidence: phase.confidence } : undefined,
+      });
+      sessionOutcome = applied.outcome;
+      selection = { ...selection, ranking: applied.ranking, reasons: [...selection.reasons, `session: ${applied.outcome.explanation}`] };
+    }
     return buildDecision({
       decisionId: opts.decisionId,
       request: analyzed,
@@ -139,8 +167,15 @@ export class RoutingEngine {
       notes: gen.notes,
       predictions: (selection as { predictions?: never }).predictions,
       decisionLatencyMs: elapsed(t0),
+      ...(analyzed.analysis.phase ? { taskPhase: stripMultiplier(analyzed.analysis.phase) } : {}),
+      ...(sessionOutcome ? { session: sessionOutcome } : {}),
     });
   }
+}
+
+function stripMultiplier<T extends { qualityMultiplier: number }>(p: T): Omit<T, "qualityMultiplier"> {
+  const { qualityMultiplier: _q, ...rest } = p;
+  return rest;
 }
 
 const elapsed = (t0: number) => Math.round((performance.now() - t0) * 1000) / 1000;

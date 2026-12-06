@@ -1,0 +1,196 @@
+import { describe, expect, it } from "vitest";
+import { parseRoutingConfig } from "../../../src/core/routing/routing.config.js";
+import type { SessionRoutingContext } from "../../../src/core/routing/session/session-context.js";
+import { applySessionAffinity, strategyAdvantage, type AffinityInput } from "../../../src/core/routing/session/session-affinity.js";
+import type { AnalyzedRoutingRequest, CandidateEvaluation, ModelCandidate, RankedCandidate } from "../../../src/core/routing/routing.types.js";
+import { makeEngine, req, TOOLS } from "./helpers.js";
+
+const cfg = parseRoutingConfig({}).session;
+
+function ctx(over: Partial<SessionRoutingContext> = {}): SessionRoutingContext {
+  return {
+    sessionId: "s",
+    affinity: "adaptive",
+    requestNumber: 5,
+    completedRequests: 4,
+    currentModel: "a",
+    turnsOnCurrentModel: 4,
+    turnsSinceSwitch: null,
+    consecutiveFailuresCurrent: 0,
+    recentLatenciesCurrentMs: [],
+    recentLatencyP50Ms: null,
+    avgOutputTokens: null,
+    toolCallRate: 1,
+    modelSwitches: 0,
+    previousPhase: "implementation",
+    anchorComplexity: "high",
+    ...over,
+  };
+}
+
+function cand(id: string, latencyMs = 1_000, quality = 0.8): ModelCandidate {
+  return { modelId: id, providerId: "p", latency: { expectedMs: latencyMs }, quality: { score: quality }, cost: { known: false } } as unknown as ModelCandidate;
+}
+
+function input(ranking: RankedCandidate[], over: Partial<AffinityInput> = {}, opts: { complexity?: string; tools?: boolean; maxLatencyMs?: number } = {}): AffinityInput {
+  const request = {
+    tools: opts.tools === false ? undefined : TOOLS,
+    constraints: opts.maxLatencyMs ? { maxLatencyMs: opts.maxLatencyMs } : {},
+    analysis: { complexity: { level: opts.complexity ?? "high" } },
+  } as unknown as AnalyzedRoutingRequest;
+  return {
+    selection: { ranking, reasons: [], effectiveStrategy: "balanced", confidence: 0.5 },
+    candidates: ranking.map((r) => cand(r.modelId)),
+    evaluations: ranking.map((r) => ({ modelId: r.modelId, eligible: true, rejectionReasons: [] })),
+    request,
+    ctx: ctx(),
+    cfg,
+    strategy: "balanced",
+    ...over,
+  };
+}
+
+const R = (...xs: Array<[string, number]>) => xs.map(([modelId, utility]) => ({ modelId, utility }));
+
+describe("session affinity: modes", () => {
+  it("disabled keeps the strategy ranking (request-level routing)", () => {
+    const { ranking, outcome } = applySessionAffinity(input(R(["b", 2], ["a", 1]), { ctx: ctx({ affinity: "disabled" }) }));
+    expect(ranking[0]!.modelId).toBe("b");
+    expect(outcome).toMatchObject({ action: "no_affinity", commit: false });
+  });
+
+  it("initial: first agent turn anchors the strategy's choice", () => {
+    const { outcome } = applySessionAffinity(input(R(["b", 2], ["a", 1]), { ctx: ctx({ currentModel: null }) }));
+    expect(outcome).toMatchObject({ action: "initial", selectedModel: "b", commit: true });
+  });
+
+  it("a tool-less side request does not anchor the session", () => {
+    const { outcome } = applySessionAffinity(input(R(["b", 2]), { ctx: ctx({ currentModel: null }) }, { tools: false }));
+    expect(outcome).toMatchObject({ action: "no_anchor", selectedModel: "b", commit: false });
+  });
+
+  it("strict keeps an eligible current model even when the strategy prefers another", () => {
+    const { ranking, outcome } = applySessionAffinity(input(R(["b", 5], ["a", 1]), { ctx: ctx({ affinity: "strict" }) }));
+    expect(ranking.map((r) => r.modelId)).toEqual(["a", "b"]);
+    expect(outcome).toMatchObject({ action: "retain", selectedModel: "a", reasonCode: "strict_affinity" });
+  });
+
+  it("strict switches (forced) when the current model is no longer eligible", () => {
+    const i = input(R(["b", 2]), { ctx: ctx({ affinity: "strict" }) });
+    i.evaluations = [...i.evaluations, { modelId: "a", eligible: false, rejectionReasons: ["model_down"] } as CandidateEvaluation];
+    const { outcome } = applySessionAffinity(i);
+    expect(outcome).toMatchObject({ action: "forced_switch", selectedModel: "b", reasonCode: "model_down", commit: true });
+  });
+});
+
+describe("session affinity: hard constraints always win", () => {
+  for (const reasons of [["missing_capability:tool_calling"], ["model_excluded"], ["cost_unknown_under_cost_constraint"], ["latency_exceeds_limit"]]) {
+    it(`forced switch when the current model is rejected for ${reasons[0]}`, () => {
+      for (const affinity of ["strict", "adaptive"] as const) {
+        const i = input(R(["b", 0.1]), { ctx: ctx({ affinity }) });
+        i.evaluations.push({ modelId: "a", eligible: false, rejectionReasons: reasons } as CandidateEvaluation);
+        const { ranking, outcome } = applySessionAffinity(i);
+        expect(ranking.map((r) => r.modelId)).not.toContain("a");
+        expect(outcome.action).toBe("forced_switch");
+        expect(outcome.reasonCode).toBe(`hard_constraint:${reasons[0]}`);
+      }
+    });
+  }
+
+  it("engine never returns an ineligible preferred model (end to end)", async () => {
+    const { engine } = makeEngine();
+    const d = await engine.decide(req("Fix the bug in src/a.ts and run tests", { tools: TOOLS, constraints: { excludedModelIds: ["large"] }, session: ctx({ currentModel: "large", affinity: "strict" }) }), {
+      mode: "intelligent",
+      strategy: "balanced",
+      decisionId: "rd_x",
+    });
+    expect(d.selectedModel).not.toBe("large");
+    expect(d.ranking).not.toContain("large");
+    expect(d.session).toMatchObject({ action: "forced_switch", reasonCode: "hard_constraint:model_excluded" });
+  });
+});
+
+describe("session affinity: adaptive switching and hysteresis", () => {
+  it("retains when the advantage is within the margin", () => {
+    const { outcome } = applySessionAffinity(input(R(["b", 1.1], ["a", 1.0])));
+    expect(outcome).toMatchObject({ action: "retain", selectedModel: "a", reasonCode: "retain_hysteresis", advantage: 0.1, threshold: 0.15 });
+  });
+
+  it("switches when the advantage exceeds the margin after the dwell period", () => {
+    const { ranking, outcome } = applySessionAffinity(input(R(["b", 1.5], ["a", 1.0])));
+    expect(ranking[0]!.modelId).toBe("b");
+    expect(outcome).toMatchObject({ action: "switch", reasonCode: "quality_advantage", commit: true, advantage: 0.5 });
+    expect(outcome.explanation).toMatch(/advantage 0\.5 > margin 0\.15/);
+  });
+
+  it("minimum dwell blocks an early switch", () => {
+    const { outcome } = applySessionAffinity(input(R(["b", 1.5], ["a", 1.0]), { ctx: ctx({ turnsOnCurrentModel: 1 }) }));
+    expect(outcome.action).toBe("retain");
+    expect(outcome.explanation).toMatch(/dwell 1 < 2/);
+  });
+
+  it("cooldown after a switch prevents oscillation", () => {
+    const { outcome } = applySessionAffinity(input(R(["b", 1.5], ["a", 1.0]), { ctx: ctx({ turnsSinceSwitch: 1, turnsOnCurrentModel: 4 }) }));
+    expect(outcome.action).toBe("retain");
+    expect(outcome.explanation).toMatch(/cooldown/);
+  });
+
+  it("a phase change halves the margin", () => {
+    const base = input(R(["b", 1.1], ["a", 1.0]));
+    expect(applySessionAffinity(base).outcome.action).toBe("retain");
+    const { outcome } = applySessionAffinity({ ...base, phase: { phase: "debugging", confidence: 0.7 } });
+    expect(outcome).toMatchObject({ action: "switch", threshold: 0.075 });
+    expect(outcome.explanation).toMatch(/phase implementation -> debugging/);
+  });
+
+  it("a low-confidence phase change does not lower the margin", () => {
+    const { outcome } = applySessionAffinity({ ...input(R(["b", 1.1], ["a", 1.0])), phase: { phase: "debugging", confidence: 0.3 } });
+    expect(outcome).toMatchObject({ action: "retain", threshold: 0.15 });
+  });
+
+  it("a complexity jump of two levels lowers the margin", () => {
+    const { outcome } = applySessionAffinity(input(R(["b", 1.1], ["a", 1.0]), { ctx: ctx({ anchorComplexity: "low" }) }, { complexity: "high" }));
+    expect(outcome).toMatchObject({ action: "switch", threshold: 0.075 });
+  });
+
+  it("repeated failures of the current model trigger a switch regardless of dwell", () => {
+    const { outcome } = applySessionAffinity(input(R(["a", 2], ["b", 1]), { ctx: ctx({ consecutiveFailuresCurrent: 2, turnsOnCurrentModel: 0 }) }));
+    expect(outcome).toMatchObject({ action: "switch", selectedModel: "b", reasonCode: "repeated_failures" });
+  });
+
+  it("one failure is not enough to switch", () => {
+    const { outcome } = applySessionAffinity(input(R(["a", 2], ["b", 1]), { ctx: ctx({ consecutiveFailuresCurrent: 1 }) }));
+    expect(outcome).toMatchObject({ action: "retain", reasonCode: "strategy_agrees" });
+  });
+
+  it("switches to a faster model when the current one repeatedly exceeds the latency limit", () => {
+    const i = input(R(["a", 2], ["b", 1]), { ctx: ctx({ recentLatenciesCurrentMs: [9_000, 12_000, 11_000] }) }, { maxLatencyMs: 8_000 });
+    i.candidates = [cand("a", 10_000), cand("b", 3_000)];
+    const { outcome } = applySessionAffinity(i);
+    expect(outcome).toMatchObject({ action: "switch", selectedModel: "b", reasonCode: "latency_exceeded" });
+  });
+
+  it("no latency switch when only one recent turn breached the limit", () => {
+    const i = input(R(["a", 2], ["b", 1]), { ctx: ctx({ recentLatenciesCurrentMs: [1_000, 12_000] }) }, { maxLatencyMs: 8_000 });
+    i.candidates = [cand("a", 10_000), cand("b", 3_000)];
+    expect(applySessionAffinity(i).outcome.action).toBe("retain");
+  });
+
+  it("does not switch on non-comparable advantages (safe-order rankings without utilities)", () => {
+    const { outcome } = applySessionAffinity(input([{ modelId: "b" }, { modelId: "a" }]));
+    expect(outcome).toMatchObject({ action: "retain", advantage: null });
+  });
+});
+
+describe("strategy advantage", () => {
+  const cands = new Map<string, ModelCandidate>([
+    ["a", { ...cand("a", 1_000, 0.7), cost: { known: true, expectedUsd: 0.01 } } as unknown as ModelCandidate],
+    ["b", { ...cand("b", 1_000, 0.9), cost: { known: true, expectedUsd: 0.005 } } as unknown as ModelCandidate],
+    ["u", cand("u")],
+  ]);
+  it("uses quality for quality_first, relative known-cost saving for cheapest", () => {
+    expect(strategyAdvantage("quality_first", { modelId: "b" }, { modelId: "a" }, cands)).toBe(0.2);
+    expect(strategyAdvantage("cheapest", { modelId: "b" }, { modelId: "a" }, cands)).toBe(0.5);
+    expect(strategyAdvantage("cheapest", { modelId: "u" }, { modelId: "a" }, cands)).toBeNull();
+  });
+});
