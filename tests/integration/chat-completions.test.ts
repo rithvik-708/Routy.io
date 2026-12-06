@@ -391,8 +391,10 @@ describe("GET /v1/models", () => {
   it("lists only servable models in OpenAI list format", async () => {
     const body = await (await fetch(`${app.baseUrl}/v1/models`, auth)).json() as any;
     expect(body.object).toBe("list");
-    const ids = body.data.map((m: { id: string }) => m.id).sort();
+    // Phase 2 adds the automatic-routing pseudo-model ("auto", routy.routing = true).
+    const ids = body.data.filter((m: any) => !m.routy.routing).map((m: { id: string }) => m.id).sort();
     expect(ids).toEqual(["nim-test", "no-tools", "oai-test"]);
+    expect(body.data.filter((m: any) => m.routy.routing).map((m: { id: string }) => m.id)).toEqual(["auto"]);
     expect(body.data.find((m: { id: string }) => m.id === "oai-test").routy.pricing).toBeNull();
   });
 

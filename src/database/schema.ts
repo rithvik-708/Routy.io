@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   bigserial,
   boolean,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -73,3 +74,79 @@ export const inferenceRequests = pgTable(
 
 export type InferenceRequestRow = typeof inferenceRequests.$inferSelect;
 export type NewInferenceRequestRow = typeof inferenceRequests.$inferInsert;
+
+/**
+ * One row per routing decision (intelligent and shadow modes). Joins to
+ * inference_requests on request_id. Derived metadata only: features are counts
+ * and booleans, candidates are per-model estimates and rejection reasons.
+ */
+export const routingDecisions = pgTable(
+  "routing_decisions",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    decisionId: text("decision_id").notNull(),
+    requestId: text("request_id").notNull(),
+    mode: text("mode", { enum: ["fixed", "intelligent", "shadow"] }).notNull(),
+    strategy: text("strategy").notNull(),
+
+    requestedModel: text("requested_model"),
+    selectedModel: text("selected_model"),
+    selectedProvider: text("selected_provider"),
+    executedModel: text("executed_model"),
+
+    taskCategory: text("task_category"),
+    secondaryCategories: text("secondary_categories").array().notNull().default(sql`'{}'::text[]`),
+    classificationConfidence: doublePrecision("classification_confidence"),
+    complexity: text("complexity"),
+    complexityScore: doublePrecision("complexity_score"),
+    confidence: doublePrecision("confidence"),
+
+    estimatedInputTokens: integer("est_input_tokens"),
+    estimatedOutputTokens: integer("est_output_tokens"),
+    /** Pre-inference estimate; NULL when pricing is unknown (cost_known = false). */
+    estimatedCostUsd: numeric("est_cost_usd", { precision: 20, scale: 10, mode: "number" }),
+    costKnown: boolean("cost_known"),
+    estimatedLatencyMs: integer("est_latency_ms"),
+    qualityScore: doublePrecision("quality_score"),
+    qualitySource: text("quality_source"),
+
+    predictedCorrectness: doublePrecision("predicted_correctness"),
+    predictedOutputTokens: integer("predicted_output_tokens"),
+    predictorVersion: text("predictor_version"),
+
+    features: jsonb("features"),
+    candidates: jsonb("candidates").notNull().default(sql`'[]'::jsonb`),
+    reasons: jsonb("reasons").notNull().default(sql`'[]'::jsonb`),
+
+    decisionLatencyMs: doublePrecision("decision_latency_ms"),
+    fallbackOccurred: boolean("fallback_occurred").notNull().default(false),
+    fallbackChain: jsonb("fallback_chain").notNull().default(sql`'[]'::jsonb`),
+    routingError: text("routing_error"),
+
+    shadowAgreement: boolean("shadow_agreement"),
+    shadowCostDeltaUsd: numeric("shadow_cost_delta_usd", { precision: 20, scale: 10, mode: "number" }),
+    shadowLatencyDeltaMs: integer("shadow_latency_delta_ms"),
+    shadowQualityDelta: doublePrecision("shadow_quality_delta"),
+
+    inferenceStatus: text("inference_status", { enum: ["success", "error", "not_executed"] }).notNull(),
+    httpStatus: integer("http_status"),
+    errorCode: text("error_code"),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    actualCostUsd: numeric("actual_cost_usd", { precision: 20, scale: 10, mode: "number" }),
+    costStatus: text("cost_status"),
+    latencyMs: integer("latency_ms"),
+
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("routing_decisions_decision_id_uq").on(t.decisionId),
+    index("routing_decisions_request_id_idx").on(t.requestId),
+    index("routing_decisions_created_at_idx").on(t.createdAt),
+    index("routing_decisions_mode_created_idx").on(t.mode, t.createdAt),
+    index("routing_decisions_selected_created_idx").on(t.selectedModel, t.createdAt),
+    index("routing_decisions_category_created_idx").on(t.taskCategory, t.createdAt),
+  ],
+);
+
+export type RoutingDecisionRow = typeof routingDecisions.$inferSelect;

@@ -5,6 +5,17 @@ import { genRequestId, REQUEST_ID_HEADER } from "./api/middleware/request-id.js"
 import { registerChatCompletionsRoute } from "./api/routes/chat-completions.js";
 import { registerHealthRoutes } from "./api/routes/health.js";
 import { registerModelsRoutes } from "./api/routes/models.js";
+import { registerRoutingAnalyticsRoutes } from "./api/routes/routing-analytics.js";
+import { registerRoutingExplainRoute, registerRoutingInfoRoutes } from "./api/routes/routing.js";
+import type { RoutingAnalyticsService } from "./analytics/routing-analytics.service.js";
+import { DisabledResearchPredictor } from "./core/routing/prediction/research-model.adapter.js";
+import type { RoutingPredictor } from "./core/routing/prediction/prediction.types.js";
+import { QualityStore, type QualityScoresFile } from "./core/routing/quality/quality-store.js";
+import { parseRoutingConfig, type RoutingConfig, type RoutingConfigInput } from "./core/routing/routing.config.js";
+import { RoutingEngine } from "./core/routing/routing.engine.js";
+import { RoutingService } from "./core/routing/routing.service.js";
+import { InMemoryRoutingStats, type RoutingStatsSource } from "./core/routing/stats/routing-stats.js";
+import { LogRoutingTelemetrySink, RoutingTelemetryService, type RoutingTelemetrySink } from "./observability/routing-telemetry.service.js";
 import { InferenceService } from "./core/inference/inference.service.js";
 import { ModelRegistry } from "./core/models/model-registry.js";
 import type { ModelConfigInput } from "./core/models/model.types.js";
@@ -28,6 +39,18 @@ export interface AppOptions {
   logRequestContent?: boolean;
   /** Max request body in bytes; coding agents send large contexts. */
   bodyLimit?: number;
+
+  // ---- Phase 2: routing (all optional; defaults keep Phase 1 behaviour for explicit models) ----
+  /** Routing configuration (config/routing.json). Defaults apply when omitted. */
+  routing?: RoutingConfigInput | RoutingConfig;
+  /** Benchmark-dev quality scores (config/quality-scores.json), if generated. */
+  qualityScores?: QualityScoresFile | null;
+  predictor?: RoutingPredictor;
+  routingTelemetrySink?: RoutingTelemetrySink;
+  routingStats?: RoutingStatsSource;
+  /** Required for /v1/routing/explain and analytics when set; otherwise ROUTY_API_KEY is used. */
+  adminApiKey?: string;
+  analytics?: RoutingAnalyticsService | null;
 }
 
 export interface RoutyApp {
@@ -35,6 +58,26 @@ export interface RoutyApp {
   telemetry: TelemetryService;
   health: ProviderHealthTracker;
   models: ModelRegistry;
+  modelHealth: ProviderHealthTracker;
+  routing: RoutingService;
+  routingTelemetry: RoutingTelemetryService;
+  routingStats: RoutingStatsSource;
+}
+
+/** Startup checks that tie routing config to the model registry. Throws on misconfiguration. */
+function validateRouting(cfg: RoutingConfig, models: ModelRegistry, predictor: RoutingPredictor, logger: Logger): void {
+  for (const id of cfg.autoModelIds) {
+    if (models.find(id)) throw new Error(`Routing auto model id '${id}' collides with a model id or alias in the model configuration`);
+  }
+  if (cfg.safeDefaultModel && !models.find(cfg.safeDefaultModel)) {
+    throw new Error(`routing.safeDefaultModel '${cfg.safeDefaultModel}' is not a configured model`);
+  }
+  if (cfg.defaultStrategy === "research" && !predictor.enabled) {
+    throw new Error("routing.defaultStrategy is 'research' but no research predictor is configured (RESEARCH_PREDICTOR_URL)");
+  }
+  for (const id of Object.keys(cfg.models)) {
+    if (!models.find(id)) logger.warn({ model: id }, "routing config references an unknown model");
+  }
 }
 
 export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
@@ -48,17 +91,39 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
 
   const health = new ProviderHealthTracker();
   for (const id of opts.providers.ids()) health.register(id);
+  const modelHealth = new ProviderHealthTracker();
   const models = new ModelRegistry(opts.models, (providerId) => opts.providers.has(providerId));
   const telemetry = new TelemetryService(opts.telemetrySink, opts.logger);
   const inference = new InferenceService({
     models,
     providers: opts.providers,
     health,
+    modelHealth,
     logger: opts.logger,
     maxRetries: opts.maxRetries ?? 0,
     retryBaseDelayMs: opts.retryBaseDelayMs ?? 250,
   });
   const authenticate = createAuthHook(opts.authenticator ?? new StaticKeyAuthenticator(opts.routyApiKey));
+  const adminAuthenticate = opts.adminApiKey ? createAuthHook(new StaticKeyAuthenticator(opts.adminApiKey)) : authenticate;
+
+  const routingConfig = parseRoutingConfig(opts.routing ?? {});
+  const predictor = opts.predictor ?? new DisabledResearchPredictor();
+  validateRouting(routingConfig, models, predictor, opts.logger);
+  const routingStats = opts.routingStats ?? new InMemoryRoutingStats(routingConfig.stats.inMemoryWindowSize, routingConfig.stats.windowHours);
+  const quality = new QualityStore(opts.qualityScores ?? null, routingConfig.quality, routingConfig.models);
+  const routingTelemetry = new RoutingTelemetryService(opts.routingTelemetrySink ?? new LogRoutingTelemetrySink(opts.logger), opts.logger);
+  const engine = new RoutingEngine({
+    config: routingConfig,
+    models,
+    providerHealth: health,
+    modelHealth,
+    stats: routingStats,
+    quality,
+    predictor,
+    isProviderAvailable: (id) => opts.providers.has(id),
+  });
+  const routing = new RoutingService({ engine, models, telemetry: routingTelemetry, stats: routingStats, logger: opts.logger });
+  routingStats.start();
 
   for (const m of models.listAll()) {
     if (!models.isServable(m)) {
@@ -86,17 +151,28 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
 
   await app.register(async (v1) => {
     v1.addHook("preHandler", authenticate);
-    registerModelsRoutes(v1, { models, startedAt });
+    registerModelsRoutes(v1, { models, startedAt, autoModelIds: routingConfig.enabled ? routingConfig.autoModelIds : [] });
     registerChatCompletionsRoute(v1, {
       inference,
       telemetry,
       logRequestContent: opts.logRequestContent ?? false,
+      routing,
     });
+    registerRoutingInfoRoutes(v1, { routing, models, quality, stats: routingStats, modelHealth });
+  });
+
+  // Internal endpoints: admin key when configured.
+  await app.register(async (admin) => {
+    admin.addHook("preHandler", adminAuthenticate);
+    registerRoutingExplainRoute(admin, { routing, models, quality, stats: routingStats, modelHealth });
+    registerRoutingAnalyticsRoutes(admin, { analytics: opts.analytics ?? null });
   });
 
   app.addHook("onClose", async () => {
+    await routingStats.stop();
     await telemetry.flush();
+    await routingTelemetry.flush();
   });
 
-  return { app, telemetry, health, models };
+  return { app, telemetry, health, models, modelHealth, routing, routingTelemetry, routingStats };
 }

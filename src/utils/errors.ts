@@ -11,6 +11,7 @@ export type RoutyErrorType =
   | "upstream_error"
   | "service_unavailable_error"
   | "timeout_error"
+  | "routing_error"
   | "internal_error";
 
 export interface RoutyErrorOptions {
@@ -94,6 +95,27 @@ export const capabilityNotSupported = (model: string, capability: string, param:
     code: "capability_not_supported",
     param,
     message: `The model '${model}' does not support ${capability}.`,
+  });
+
+/** Routing could not find any model satisfying the request's hard requirements. */
+export const noEligibleModel = (detail: string, unavailable: boolean) =>
+  new RoutyError({
+    status: unavailable ? 503 : 400,
+    type: "routing_error",
+    code: unavailable ? "no_available_model" : "no_eligible_model",
+    param: "model",
+    message: `Automatic routing found no ${unavailable ? "available" : "eligible"} model: ${detail}`,
+  });
+
+export const invalidRoutingControl = (message: string, param = "routing") =>
+  new RoutyError({ status: 400, type: "invalid_request_error", code: "invalid_routing_control", param, message });
+
+export const analyticsUnavailable = () =>
+  new RoutyError({
+    status: 503,
+    type: "service_unavailable_error",
+    code: "analytics_unavailable",
+    message: "Routing analytics require the PostgreSQL telemetry sink (TELEMETRY_SINK=postgres).",
   });
 
 export const notFoundRoute = (method: string, url: string) =>

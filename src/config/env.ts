@@ -46,6 +46,16 @@ export const envSchema = z
 
     MODELS_CONFIG_PATH: z.preprocess(emptyToUndefined, z.string().default("config/models.json")),
 
+    // ---- Phase 2: routing ----
+    ROUTING_CONFIG_PATH: z.preprocess(emptyToUndefined, z.string().default("config/routing.json")),
+    QUALITY_SCORES_PATH: z.preprocess(emptyToUndefined, z.string().default("config/quality-scores.json")),
+    /** Optional separate key for /v1/routing/explain and /v1/analytics/*. Falls back to ROUTY_API_KEY. */
+    ROUTY_ADMIN_API_KEY: z.preprocess(emptyToUndefined, z.string().min(16, "ROUTY_ADMIN_API_KEY must be at least 16 characters").optional()),
+    /** Research predictor service (routy.predictor.v1). Unset = research routing disabled. */
+    RESEARCH_PREDICTOR_URL: z.preprocess(emptyToUndefined, z.url().optional()),
+    RESEARCH_PREDICTOR_TIMEOUT_MS: intWithDefault(200, 10, 10_000),
+    RESEARCH_PREDICTOR_SEND_TEXT: booleanFlag(false),
+
     REQUEST_TIMEOUT_MS: intWithDefault(60_000, 1_000, 900_000),
     MAX_RETRIES: intWithDefault(0, 0, 3),
     RETRY_BASE_DELAY_MS: intWithDefault(250, 0, 10_000),

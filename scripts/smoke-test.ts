@@ -4,7 +4,8 @@
  *
  *   pnpm dev                         # in one terminal
  *   pnpm smoke                       # all servable models
- *   pnpm smoke -- --model nim-llama-3.3-70b
+ *   pnpm smoke -- --model nim-laguna-xs
+ *   pnpm smoke -- --model auto       # automatic routing (skipped unless named)
  *
  * Env: ROUTY_API_KEY (required), ROUTY_BASE_URL (default http://127.0.0.1:$PORT).
  */
@@ -63,8 +64,9 @@ async function main() {
   }
   const modelsRes = await fetch(`${base}/v1/models`, { headers });
   if (!modelsRes.ok) throw new Error(`GET /v1/models failed: HTTP ${modelsRes.status}`);
-  const models = ((await modelsRes.json()) as any).data as Array<{ id: string; routy: { capabilities: any } }>;
-  const targets = models.filter((m) => !onlyModel || m.id === onlyModel);
+  const models = ((await modelsRes.json()) as any).data as Array<{ id: string; routy: { capabilities: any; routing?: boolean } }>;
+  // The routing pseudo-model ("auto") is only smoke-tested when named explicitly.
+  const targets = models.filter((m) => (onlyModel ? m.id === onlyModel : !m.routy.routing));
   if (targets.length === 0) {
     console.error(onlyModel ? `Model '${onlyModel}' is not servable.` : "No servable models (check provider credentials).");
     process.exit(1);
@@ -81,7 +83,8 @@ async function main() {
       const content = json.choices?.[0]?.message?.content ?? "";
       if (!content) throw new Error("empty content");
       const u = json.usage ? `${json.usage.prompt_tokens}/${json.usage.completion_tokens} tokens` : "usage unavailable";
-      return `"${content.trim().slice(0, 40)}", ${u}, request ${res.headers.get("x-request-id")}`;
+      const routed = res.headers.get("x-routy-routing-mode") === "intelligent" ? ` -> ${res.headers.get("x-routy-model")}` : "";
+      return `"${content.trim().slice(0, 40)}"${routed}, ${u}, request ${res.headers.get("x-request-id")}`;
     });
 
     if (m.routy.capabilities.streaming) {

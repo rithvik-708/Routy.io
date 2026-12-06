@@ -1,0 +1,59 @@
+import type { ModelConfig } from "../../models/model.types.js";
+import { ProviderError, type ProviderErrorKind } from "../../../utils/errors.js";
+
+export interface FallbackStep {
+  fromModel: string;
+  toModel: string;
+  errorCode: string;
+  errorKind: ProviderErrorKind;
+}
+
+/**
+ * Provider failures where trying another model is safe: nothing has been sent to
+ * the client yet and the failure says nothing about the request itself.
+ * invalid_request (the provider rejected the request) and cancelled (the client
+ * left) never fall back.
+ */
+const FALLBACK_KINDS: ReadonlySet<ProviderErrorKind> = new Set([
+  "unavailable",
+  "timeout",
+  "rate_limit",
+  "network",
+  "model_not_found",
+  "bad_response",
+  "auth",
+]);
+
+export function isFallbackEligible(err: unknown, from: ModelConfig, to: ModelConfig): err is ProviderError {
+  if (!(err instanceof ProviderError) || !FALLBACK_KINDS.has(err.kind)) return false;
+  // Rejected credentials affect every model of that provider.
+  if (err.kind === "auth" && from.providerId === to.providerId) return false;
+  return true;
+}
+
+/**
+ * Try `models` in order. `attempt` must only resolve once the response is safe to
+ * commit (non-streaming: complete response; streaming: first upstream event
+ * received, before any byte is written to the client). After that point no
+ * fallback is possible, which is what guarantees no mid-stream provider switch
+ * and no retry of a partially delivered stream.
+ */
+export async function executeWithFallback<T>(
+  models: ModelConfig[],
+  attempt: (model: ModelConfig, index: number) => Promise<T>,
+  opts: { signal: AbortSignal; enabled: boolean; onFallback?: (step: FallbackStep) => void },
+): Promise<{ result: T; model: ModelConfig; chain: FallbackStep[] }> {
+  const chain: FallbackStep[] = [];
+  for (let i = 0; ; i++) {
+    const model = models[i]!;
+    try {
+      return { result: await attempt(model, i), model, chain };
+    } catch (err) {
+      const next = models[i + 1];
+      if (!opts.enabled || !next || opts.signal.aborted || !isFallbackEligible(err, model, next)) throw err;
+      const step: FallbackStep = { fromModel: model.id, toModel: next.id, errorCode: err.code, errorKind: err.kind };
+      chain.push(step);
+      opts.onFallback?.(step);
+    }
+  }
+}

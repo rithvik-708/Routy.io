@@ -157,3 +157,28 @@ export function toModelObject(m: ModelConfig, created: number) {
     },
   };
 }
+
+/**
+ * The automatic-routing pseudo-model. Capabilities are the union of what servable
+ * models offer; a request is still rejected (400 no_eligible_model) if no single
+ * model satisfies all of its requirements.
+ */
+export function toAutoModelObject(ids: string[], servable: ModelConfig[], created: number) {
+  const any = (k: keyof ModelConfig["capabilities"]) => servable.some((m) => m.capabilities[k]);
+  return {
+    id: ids[0]!,
+    object: "model" as const,
+    created,
+    owned_by: "routy",
+    routy: {
+      routing: true,
+      aliases: ids.slice(1),
+      provider_id: null,
+      display_name: "Routy automatic routing",
+      context_window: null,
+      capabilities: { streaming: any("streaming"), toolCalling: any("toolCalling"), jsonMode: any("jsonMode"), vision: any("vision") },
+      pricing: null,
+      candidates: servable.map((m) => m.id),
+    },
+  };
+}

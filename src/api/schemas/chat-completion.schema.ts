@@ -76,6 +76,25 @@ const responseFormat = z.discriminatedUnion("type", [
   }),
 ]);
 
+// ---- Routy routing controls (never forwarded to providers) ---------------------------
+
+const idList = (max: number) => z.array(z.string().min(1).max(128)).max(max);
+
+export const routingControlsSchema = z
+  .object({
+    mode: z.enum(["fixed", "intelligent", "shadow"]).optional(),
+    strategy: z.enum(["balanced", "cheapest", "quality_first", "research"]).optional(),
+    max_cost_usd: z.number().positive().optional(),
+    max_latency_ms: z.number().int().positive().optional(),
+    min_quality_score: z.number().min(0).max(1).optional(),
+    preferred_providers: idList(16).optional(),
+    excluded_providers: idList(16).optional(),
+    excluded_models: idList(64).optional(),
+  })
+  .strict();
+
+export type RoutingControls = z.infer<typeof routingControlsSchema>;
+
 // ---- Request ---------------------------------------------------------------------------
 
 export const chatCompletionRequestSchema = z.object({
@@ -97,6 +116,8 @@ export const chatCompletionRequestSchema = z.object({
   seed: z.number().int().nullish(),
   user: z.string().max(256).optional(),
   n: z.number().int().nullish(),
+  /** Routy-specific routing controls. Consumed by the gateway; never sent upstream. */
+  routing: routingControlsSchema.optional(),
 });
 
 export type ChatCompletionRequest = z.infer<typeof chatCompletionRequestSchema>;

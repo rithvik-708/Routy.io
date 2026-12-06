@@ -1,0 +1,32 @@
+{
+  "enabled": true,
+  "autoModelIds": ["auto", "routy/auto"],
+  "defaultStrategy": "balanced",
+  "explicitModelMode": "fixed",
+  "shadowSampleRate": 0.1,
+  "safeDefaultModel": "nim-laguna-xs",
+  "routingTimeoutMs": 250,
+  "fallback": { "enabled": true, "maxAttempts": 1 },
+  "policy": {
+    "allowClientStrategy": true,
+    "allowedStrategies": ["balanced", "cheapest", "quality_first"],
+    "allowClientConstraints": true,
+    "allowClientShadow": true,
+    "hardLimits": { "excludedProviderIds": [], "excludedModelIds": [] }
+  },
+  "quality": {
+    "tierScores": { "small": 0.55, "medium": 0.65, "large": 0.75 },
+    "minSamples": 3,
+    "priorStrength": 2
+  },
+  "stats": { "windowHours": 168, "refreshMs": 60000, "minSamples": 5 },
+  "health": { "cooldownMs": 30000 },
+  "defaultFallbackLatencyMs": 8000,
+  "models": {
+    "nim-laguna-xs": { "tier": "small", "fallbackLatencyMs": 5000 },
+    "nim-nemotron-lightning": { "tier": "small", "fallbackLatencyMs": 5000 },
+    "nim-minimax-m3.1-flash": { "tier": "medium", "fallbackLatencyMs": 6000 },
+    "nim-nemotron-ultra": { "tier": "large", "fallbackLatencyMs": 12000 },
+    "gpt-4o-mini": { "tier": "medium" }
+  }
+}

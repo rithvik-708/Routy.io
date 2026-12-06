@@ -7,6 +7,14 @@ import { OpenAICompatibleProvider } from "../../src/core/providers/openai-compat
 import { ProviderRegistry } from "../../src/core/providers/provider-registry.js";
 import type { Logger } from "../../src/observability/logger.js";
 import { InMemoryTelemetrySink, type TelemetrySink } from "../../src/observability/telemetry.service.js";
+import type { RoutingAnalyticsService } from "../../src/analytics/routing-analytics.service.js";
+import type { RoutingPredictor } from "../../src/core/routing/prediction/prediction.types.js";
+import type { QualityScoresFile } from "../../src/core/routing/quality/quality-store.js";
+import type { RoutingConfigInput } from "../../src/core/routing/routing.config.js";
+import {
+  InMemoryRoutingTelemetrySink,
+  type RoutingTelemetrySink,
+} from "../../src/observability/routing-telemetry.service.js";
 
 export const TEST_KEY = "routy-integration-test-key-000";
 
@@ -36,6 +44,7 @@ export interface TestApp extends RoutyApp {
   baseUrl: string;
   sink: TelemetrySink;
   memory: InMemoryTelemetrySink | null;
+  routingMemory: InMemoryRoutingTelemetrySink | null;
   close(): Promise<void>;
 }
 
@@ -45,6 +54,13 @@ export async function startTestApp(opts: {
   maxRetries?: number;
   timeoutMs?: number;
   logger?: Logger;
+  routing?: RoutingConfigInput;
+  routingSink?: RoutingTelemetrySink;
+  qualityScores?: QualityScoresFile | null;
+  predictor?: RoutingPredictor;
+  adminApiKey?: string;
+  analytics?: RoutingAnalyticsService | null;
+  models?: ModelConfigInput[];
 }): Promise<TestApp> {
   const timeoutMs = opts.timeoutMs ?? 2_000;
   const providers = new ProviderRegistry()
@@ -54,14 +70,21 @@ export async function startTestApp(opts: {
     );
   const memory = opts.sink ? null : new InMemoryTelemetrySink();
   const sink = opts.sink ?? memory!;
+  const routingMemory = opts.routingSink ? null : new InMemoryRoutingTelemetrySink();
   const routy = await buildApp({
     logger: opts.logger ?? pino({ level: "silent" }),
     routyApiKey: TEST_KEY,
     providers,
-    models: TEST_MODELS,
+    models: opts.models ?? TEST_MODELS,
     telemetrySink: sink,
     maxRetries: opts.maxRetries ?? 0,
     retryBaseDelayMs: 10,
+    routing: opts.routing ?? {},
+    routingTelemetrySink: opts.routingSink ?? routingMemory!,
+    ...(opts.qualityScores !== undefined ? { qualityScores: opts.qualityScores } : {}),
+    ...(opts.predictor ? { predictor: opts.predictor } : {}),
+    ...(opts.adminApiKey ? { adminApiKey: opts.adminApiKey } : {}),
+    ...(opts.analytics !== undefined ? { analytics: opts.analytics } : {}),
   });
   await routy.app.listen({ host: "127.0.0.1", port: 0 });
   const { port } = routy.app.server.address() as AddressInfo;
@@ -70,6 +93,7 @@ export async function startTestApp(opts: {
     baseUrl: `http://127.0.0.1:${port}`,
     sink,
     memory,
+    routingMemory,
     close: () => routy.app.close(),
   };
 }
@@ -89,6 +113,17 @@ export async function settled(app: TestApp, count = 1, timeoutMs = 2_000) {
   while (Date.now() - start < timeoutMs) {
     await app.telemetry.flush();
     if (!app.memory || app.memory.records.length >= count) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+/** Wait until routing telemetry has been recorded (decisions are written when the request finishes). */
+export async function routingSettled(app: TestApp, count = 1, timeoutMs = 2_000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    await app.telemetry.flush();
+    await app.routingTelemetry.flush();
+    if (!app.routingMemory || app.routingMemory.records.length >= count) return;
     await new Promise((r) => setTimeout(r, 10));
   }
 }

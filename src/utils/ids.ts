@@ -16,3 +16,6 @@ const REQUEST_ID_PATTERN = /^[A-Za-z0-9._\-]{8,128}$/;
 export function acceptOrCreateRequestId(incoming: unknown): string {
   return typeof incoming === "string" && REQUEST_ID_PATTERN.test(incoming) ? incoming : newRequestId();
 }
+
+/** Routing decision id (persisted in routing_decisions and referenced from inference_requests.metadata). */
+export const newDecisionId = (): string => `rd_${randomUUID().replace(/-/g, "")}`;

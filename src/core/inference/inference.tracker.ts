@@ -1,6 +1,6 @@
 import type { ModelConfig } from "../models/model.types.js";
 import { estimateCost } from "../../pricing/cost-calculator.js";
-import type { TelemetryService } from "../../observability/telemetry.service.js";
+import type { RequestTelemetry, TelemetryService } from "../../observability/telemetry.service.js";
 import { ProviderError, type RoutyError } from "../../utils/errors.js";
 import { UNAVAILABLE_USAGE, type FinishReason, type TokenUsage } from "./inference.types.js";
 
@@ -15,6 +15,7 @@ export class InferenceTracker {
   private upstreamEnd: number | null = null;
   private firstToken: number | null = null;
   private finished = false;
+  private readonly finishListeners: Array<(t: RequestTelemetry) => void> = [];
 
   requestedModel = "";
   model: ModelConfig | null = null;
@@ -41,6 +42,11 @@ export class InferenceTracker {
     this.firstToken ??= performance.now();
   }
 
+  /** Called once with the final telemetry record (routing telemetry, stats). Errors are contained. */
+  onFinish(listener: (t: RequestTelemetry) => void): void {
+    this.finishListeners.push(listener);
+  }
+
   get isFinished() {
     return this.finished;
   }
@@ -60,7 +66,7 @@ export class InferenceTracker {
     const now = performance.now();
     if (this.upstreamStart !== null && this.upstreamEnd === null) this.upstreamEnd = now;
     const cost = this.model ? estimateCost(this.usage, this.model.pricing) : estimateCost(this.usage, null);
-    this.telemetry.record({
+    const record: RequestTelemetry = {
       requestId: this.requestId,
       requestedModel: this.requestedModel,
       resolvedModel: this.model?.id ?? null,
@@ -87,6 +93,14 @@ export class InferenceTracker {
       metadata: this.metadata,
       startedAt: this.startedAt,
       timestamp: new Date(),
-    });
+    };
+    this.telemetry.record(record);
+    for (const listener of this.finishListeners) {
+      try {
+        listener(record);
+      } catch {
+        // Listeners are best-effort observers; they must never affect the request.
+      }
+    }
   }
 }

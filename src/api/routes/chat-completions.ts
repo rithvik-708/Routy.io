@@ -1,9 +1,14 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { InferenceTracker } from "../../core/inference/inference.tracker.js";
-import type { InferenceService, PreparedInference } from "../../core/inference/inference.service.js";
+import type { InferenceRequest, InferenceService, PreparedInference } from "../../core/inference/inference.service.js";
+import type { NormalizedStreamEvent } from "../../core/inference/inference.types.js";
+import type { ModelConfig } from "../../core/models/model.types.js";
+import { executeWithFallback, type FallbackStep } from "../../core/routing/reliability/routing-fallback.js";
+import type { IntelligentPlan, ResolvedRouting, RoutingInput, RoutingService } from "../../core/routing/routing.service.js";
+import type { ClientRoutingControls } from "../../core/routing/routing.types.js";
 import { SseWriter } from "../../core/streaming/sse.js";
 import type { TelemetryService } from "../../observability/telemetry.service.js";
-import { ProviderError, toErrorEnvelope, toRoutyError } from "../../utils/errors.js";
+import { ProviderError, toErrorEnvelope, toRoutyError, unsupportedParameter } from "../../utils/errors.js";
 import { newCompletionId } from "../../utils/ids.js";
 import {
   parseChatCompletionRequest,
@@ -12,6 +17,7 @@ import {
   toToolChoice,
   toToolDefinitions,
   type ChatCompletionRequest,
+  type RoutingControls,
 } from "../schemas/chat-completion.schema.js";
 import { ChunkSerializer, toChatCompletion } from "../serializers/openai.js";
 import { REQUEST_ID_HEADER } from "../middleware/request-id.js";
@@ -20,6 +26,8 @@ export interface ChatCompletionsRouteDeps {
   inference: InferenceService;
   telemetry: TelemetryService;
   logRequestContent: boolean;
+  /** Optional: without it the route behaves exactly like Phase 1 (fixed mode only). */
+  routing?: RoutingService;
 }
 
 /** Abort signal that fires if the client goes away before the response is finished. */
@@ -31,11 +39,41 @@ function clientDisconnectSignal(reply: FastifyReply): AbortController {
   return ac;
 }
 
-function routyHeaders(requestId: string, p: PreparedInference): Record<string, string> {
+function routyHeaders(requestId: string, p: PreparedInference, routing: ResolvedRouting | null): Record<string, string> {
   return {
     [REQUEST_ID_HEADER]: requestId,
     "x-routy-model": p.model.id,
     "x-routy-provider": p.model.providerId,
+    ...(routing ? { "x-routy-routing-mode": routing.mode } : {}),
+    ...(routing?.decisionId ? { "x-routy-decision-id": routing.decisionId } : {}),
+  };
+}
+
+export function toClientRoutingControls(r: RoutingControls | undefined): ClientRoutingControls | undefined {
+  if (!r) return undefined;
+  const out: ClientRoutingControls = {};
+  if (r.mode !== undefined) out.mode = r.mode;
+  if (r.strategy !== undefined) out.strategy = r.strategy;
+  if (r.max_cost_usd !== undefined) out.maxCostUsd = r.max_cost_usd;
+  if (r.max_latency_ms !== undefined) out.maxLatencyMs = r.max_latency_ms;
+  if (r.min_quality_score !== undefined) out.minQualityScore = r.min_quality_score;
+  if (r.preferred_providers !== undefined) out.preferredProviders = r.preferred_providers;
+  if (r.excluded_providers !== undefined) out.excludedProviders = r.excluded_providers;
+  if (r.excluded_models !== undefined) out.excludedModels = r.excluded_models;
+  return out;
+}
+
+export function toRoutingInput(requestId: string, body: ChatCompletionRequest, req: InferenceRequest): RoutingInput {
+  return {
+    requestId,
+    model: body.model,
+    messages: req.messages,
+    tools: req.tools,
+    toolChoice: req.toolChoice,
+    responseFormat: req.params.responseFormat?.type,
+    maxTokens: req.params.maxTokens,
+    stream: req.stream,
+    controls: toClientRoutingControls(body.routing),
   };
 }
 
@@ -46,8 +84,13 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
     const rawModel = (request.body as { model?: unknown } | null)?.model;
     tracker.requestedModel = typeof rawModel === "string" ? rawModel.slice(0, 256) : "";
 
-    let prepared: PreparedInference;
     let body: ChatCompletionRequest;
+    let inferenceReq: InferenceRequest;
+    let routing: ResolvedRouting | null = null;
+    let routingInput: RoutingInput | null = null;
+    let fixedPrepared: PreparedInference | null = null;
+    let attemptModels: ModelConfig[];
+    const chain: FallbackStep[] = [];
     try {
       body = parseChatCompletionRequest(request.body);
       tracker.streaming = body.stream === true;
@@ -55,33 +98,71 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
         // Debug-only content logging; disabled by default (LOG_REQUEST_CONTENT).
         request.log.debug({ messages: body.messages, tools: body.tools?.map((t) => t.function.name) }, "request content");
       }
-      prepared = deps.inference.prepare(
-        {
-          model: body.model,
-          messages: toNormalizedMessages(body),
-          params: toModelParameters(body),
-          ...(body.tools ? { tools: toToolDefinitions(body) } : {}),
-          ...(body.tool_choice !== undefined ? { toolChoice: toToolChoice(body) } : {}),
-          ...(body.user !== undefined ? { user: body.user } : {}),
-          stream: body.stream === true,
-        },
-        tracker,
-      );
+      inferenceReq = {
+        model: body.model,
+        messages: toNormalizedMessages(body),
+        params: toModelParameters(body),
+        ...(body.tools ? { tools: toToolDefinitions(body) } : {}),
+        ...(body.tool_choice !== undefined ? { toolChoice: toToolChoice(body) } : {}),
+        ...(body.user !== undefined ? { user: body.user } : {}),
+        stream: body.stream === true,
+      };
+      if (deps.routing) {
+        routingInput = toRoutingInput(request.id, body, inferenceReq);
+        routing = deps.routing.resolve(routingInput);
+      } else if (body.routing !== undefined) {
+        // Never silently ignore controls the gateway cannot honour.
+        throw unsupportedParameter("routing", "routing is not enabled on this gateway");
+      }
+
+      if (routing?.mode === "intelligent") {
+        const plan: IntelligentPlan = await deps.routing!.planIntelligent(routingInput!, routing);
+        attemptModels = plan.models;
+        tracker.metadata["routing"] = { decisionId: routing.decisionId, mode: routing.mode, strategy: routing.strategy };
+        deps.routing!.attachIntelligent(tracker, routingInput!, routing, plan, () => chain);
+        // Validate capabilities against the first choice up front (cannot fail for filtered candidates).
+        fixedPrepared = deps.inference.prepareForModel(attemptModels[0]!, inferenceReq, tracker);
+      } else {
+        // Phase 1 path: the requested model, as is.
+        fixedPrepared = deps.inference.prepare(inferenceReq, tracker);
+        attemptModels = [fixedPrepared.model];
+        if (routing?.mode === "shadow") {
+          tracker.metadata["routing"] = { decisionId: routing.decisionId, mode: routing.mode, strategy: routing.strategy };
+          deps.routing!.attachShadow(tracker, routingInput!, routing, fixedPrepared.model.id);
+        } else {
+          deps.routing?.attachFixed(tracker);
+        }
+      }
     } catch (err) {
       const e = toRoutyError(err);
       tracker.fail(e);
       throw e;
     }
 
+    const fallbackEnabled = routing?.mode === "intelligent" && deps.routing!.config.fallback.enabled;
+    const prepareAttempt = (model: ModelConfig, index: number): PreparedInference =>
+      index === 0 && fixedPrepared ? fixedPrepared : deps.inference.prepareForModel(model, inferenceReq, tracker);
+    const onFallback = (step: FallbackStep) => {
+      tracker.metadata["routing"] = { ...(tracker.metadata["routing"] as object), fallbacks: chain.length };
+      request.log.warn({ fromModel: step.fromModel, toModel: step.toModel, errorCode: step.errorCode }, "routing fallback before response start");
+    };
+
     const id = newCompletionId();
     const created = Math.floor(Date.now() / 1000);
 
     if (!tracker.streaming) {
       try {
-        const res = await deps.inference.complete(prepared, tracker, client.signal);
+        const { result } = await executeWithFallback(
+          attemptModels,
+          async (model, i) => {
+            const p = prepareAttempt(model, i);
+            return { p, res: await deps.inference.complete(p, tracker, client.signal) };
+          },
+          { signal: client.signal, enabled: fallbackEnabled, onFallback: (s) => (chain.push(s), onFallback(s)) },
+        );
         tracker.succeed(200);
-        void reply.headers(routyHeaders(request.id, prepared));
-        return toChatCompletion(res, { id, created, model: prepared.model.id });
+        void reply.headers(routyHeaders(request.id, result.p, routing));
+        return toChatCompletion(result.res, { id, created, model: result.p.model.id });
       } catch (err) {
         const e = toRoutyError(err);
         tracker.fail(e, { clientDisconnected: client.signal.aborted });
@@ -90,18 +171,32 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
     }
 
     // ---- Streaming -------------------------------------------------------------------
-    const events = deps.inference.stream(prepared, tracker, client.signal);
-    let first: IteratorResult<unknown>;
+    let prepared: PreparedInference;
+    let events: AsyncGenerator<NormalizedStreamEvent>;
+    let first: IteratorResult<NormalizedStreamEvent>;
     try {
       // Wait for the upstream to accept the request before committing to a 200 SSE
-      // response, so pre-stream failures still get a proper HTTP status.
-      first = await events.next();
+      // response, so pre-stream failures still get a proper HTTP status (and, in
+      // intelligent mode, can fall back to another model: nothing was sent yet).
+      const { result } = await executeWithFallback(
+        attemptModels,
+        async (model, i) => {
+          const p = prepareAttempt(model, i);
+          const ev = deps.inference.stream(p, tracker, client.signal);
+          return { p, ev, first: await ev.next() };
+        },
+        { signal: client.signal, enabled: fallbackEnabled, onFallback: (s) => (chain.push(s), onFallback(s)) },
+      );
+      prepared = result.p;
+      events = result.ev;
+      first = result.first;
     } catch (err) {
       const e = toRoutyError(err);
       tracker.fail(e, { clientDisconnected: client.signal.aborted });
       throw e;
     }
 
+    // From here on bytes go to the client: no fallback, no retry, no provider switch.
     reply.hijack();
     const sse = new SseWriter(reply.raw);
     const serializer = new ChunkSerializer({
@@ -110,10 +205,10 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
       model: prepared.model.id,
       includeUsage: body.stream_options?.include_usage === true,
     });
-    sse.open(routyHeaders(request.id, prepared));
+    sse.open(routyHeaders(request.id, prepared, routing));
     try {
       if (!first.done) {
-        for (const chunk of serializer.serialize(first.value as Parameters<ChunkSerializer["serialize"]>[0])) {
+        for (const chunk of serializer.serialize(first.value)) {
           await sse.send(chunk);
         }
         for await (const ev of events) {

@@ -5,13 +5,28 @@ import { createProviderRegistryFromEnv } from "./core/providers/provider-registr
 import { createDatabase, type DatabaseHandle } from "./database/client.js";
 import { createLogger } from "./observability/logger.js";
 import { LogTelemetrySink, PostgresTelemetrySink, type TelemetrySink } from "./observability/telemetry.service.js";
+import { RoutingAnalyticsService } from "./analytics/routing-analytics.service.js";
+import { DisabledResearchPredictor, HttpResearchPredictor } from "./core/routing/prediction/research-model.adapter.js";
+import { loadQualityScoresFile } from "./core/routing/quality/quality-store.js";
+import { loadRoutingConfigFile } from "./core/routing/routing.config.js";
+import type { RoutingStatsSource } from "./core/routing/stats/routing-stats.js";
+import {
+  LogRoutingTelemetrySink,
+  PostgresRoutingTelemetrySink,
+  type RoutingTelemetrySink,
+} from "./observability/routing-telemetry.service.js";
+import { PostgresRoutingStats } from "./observability/routing-stats.postgres.js";
 
 async function main() {
   let env;
   let models;
+  let routing;
+  let qualityScores;
   try {
     env = loadEnv();
     models = loadModelsFile(env.MODELS_CONFIG_PATH);
+    routing = loadRoutingConfigFile(env.ROUTING_CONFIG_PATH);
+    qualityScores = loadQualityScoresFile(env.QUALITY_SCORES_PATH);
   } catch (err) {
     if (err instanceof ConfigError) {
       console.error(`\n${err.message}\n`);
@@ -28,6 +43,9 @@ async function main() {
 
   let db: DatabaseHandle | null = null;
   let sink: TelemetrySink;
+  let routingSink: RoutingTelemetrySink;
+  let routingStats: RoutingStatsSource | undefined;
+  let analytics: RoutingAnalyticsService | null = null;
   if (env.TELEMETRY_SINK === "postgres") {
     db = createDatabase(env.DATABASE_URL!);
     if (!(await db.ping())) {
@@ -36,10 +54,29 @@ async function main() {
       process.exit(1);
     }
     sink = new PostgresTelemetrySink(db);
+    routingSink = new PostgresRoutingTelemetrySink(db);
+    routingStats = new PostgresRoutingStats(db, logger, { windowHours: routing.stats.windowHours, refreshMs: routing.stats.refreshMs });
+    analytics = new RoutingAnalyticsService(db);
   } else {
     logger.warn("TELEMETRY_SINK=log: telemetry is written to logs only, not persisted");
     sink = new LogTelemetrySink(logger);
+    routingSink = new LogRoutingTelemetrySink(logger);
   }
+
+  const predictor = env.RESEARCH_PREDICTOR_URL
+    ? new HttpResearchPredictor({ url: env.RESEARCH_PREDICTOR_URL, timeoutMs: env.RESEARCH_PREDICTOR_TIMEOUT_MS, sendText: env.RESEARCH_PREDICTOR_SEND_TEXT })
+    : new DisabledResearchPredictor();
+  logger.info(
+    {
+      routing: routing.enabled,
+      autoModelIds: routing.autoModelIds,
+      defaultStrategy: routing.defaultStrategy,
+      explicitModelMode: routing.explicitModelMode,
+      qualityScores: qualityScores ? `${qualityScores.datasetVersion}/${qualityScores.split}` : "none (tier heuristics only)",
+      predictor: predictor.status(),
+    },
+    "routing configuration",
+  );
 
   const { app } = await buildApp({
     logger,
@@ -50,6 +87,13 @@ async function main() {
     maxRetries: env.MAX_RETRIES,
     retryBaseDelayMs: env.RETRY_BASE_DELAY_MS,
     logRequestContent: env.LOG_REQUEST_CONTENT,
+    routing,
+    qualityScores,
+    predictor,
+    routingTelemetrySink: routingSink,
+    ...(routingStats ? { routingStats } : {}),
+    ...(env.ROUTY_ADMIN_API_KEY ? { adminApiKey: env.ROUTY_ADMIN_API_KEY } : {}),
+    analytics,
   });
 
   const shutdown = async (signal: string) => {

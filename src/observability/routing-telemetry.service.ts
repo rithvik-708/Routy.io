@@ -1,0 +1,196 @@
+import type { CandidateEvaluation, RoutingMode } from "../core/routing/routing.types.js";
+import type { RequestFeatures } from "../core/routing/features/feature.types.js";
+import type { FallbackStep } from "../core/routing/reliability/routing-fallback.js";
+import type { DatabaseHandle } from "../database/client.js";
+import { routingDecisions } from "../database/schema.js";
+import type { Logger } from "./logger.js";
+
+/**
+ * One routing decision plus the outcome of the request it was made for.
+ * Derived metadata only: never prompts, code or responses.
+ */
+export interface RoutingTelemetryRecord {
+  decisionId: string;
+  requestId: string;
+  mode: RoutingMode;
+  strategy: string;
+  requestedModel: string | null;
+  selectedModel: string | null;
+  selectedProvider: string | null;
+  /** Model that actually served the request (differs on fallback, or in shadow mode). */
+  executedModel: string | null;
+
+  taskCategory: string | null;
+  secondaryCategories: string[];
+  classificationConfidence: number | null;
+  complexity: string | null;
+  complexityScore: number | null;
+  confidence: number | null;
+
+  estimatedInputTokens: number | null;
+  estimatedOutputTokens: number | null;
+  estimatedCostUsd: number | null;
+  costKnown: boolean | null;
+  estimatedLatencyMs: number | null;
+  qualityScore: number | null;
+  qualitySource: string | null;
+
+  predictedCorrectness: number | null;
+  predictedOutputTokens: number | null;
+  predictorVersion: string | null;
+
+  features: RequestFeatures | null;
+  candidates: CandidateEvaluation[];
+  reasons: string[];
+
+  decisionLatencyMs: number | null;
+  fallbackOccurred: boolean;
+  fallbackChain: FallbackStep[];
+  routingError: string | null;
+
+  shadowAgreement: boolean | null;
+  shadowCostDeltaUsd: number | null;
+  shadowLatencyDeltaMs: number | null;
+  shadowQualityDelta: number | null;
+
+  inferenceStatus: "success" | "error" | "not_executed";
+  httpStatus: number | null;
+  errorCode: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  actualCostUsd: number | null;
+  costStatus: string | null;
+  latencyMs: number | null;
+
+  createdAt: Date;
+}
+
+export interface RoutingTelemetrySink {
+  readonly name: string;
+  record(r: RoutingTelemetryRecord): Promise<void>;
+  flush(): Promise<void>;
+}
+
+export class InMemoryRoutingTelemetrySink implements RoutingTelemetrySink {
+  readonly name = "memory";
+  readonly records: RoutingTelemetryRecord[] = [];
+  async record(r: RoutingTelemetryRecord) {
+    this.records.push(r);
+  }
+  async flush() {}
+}
+
+export class LogRoutingTelemetrySink implements RoutingTelemetrySink {
+  readonly name = "log";
+  constructor(private readonly logger: Logger) {}
+  async record(r: RoutingTelemetryRecord) {
+    this.logger.info({ routing: { ...r, candidates: r.candidates.length, features: undefined } }, "routing telemetry");
+  }
+  async flush() {}
+}
+
+export class PostgresRoutingTelemetrySink implements RoutingTelemetrySink {
+  readonly name = "postgres";
+  constructor(private readonly handle: DatabaseHandle) {}
+  async record(r: RoutingTelemetryRecord) {
+    await this.handle.db.insert(routingDecisions).values({
+      decisionId: r.decisionId,
+      requestId: r.requestId,
+      mode: r.mode,
+      strategy: r.strategy,
+      requestedModel: r.requestedModel,
+      selectedModel: r.selectedModel,
+      selectedProvider: r.selectedProvider,
+      executedModel: r.executedModel,
+      taskCategory: r.taskCategory,
+      secondaryCategories: r.secondaryCategories,
+      classificationConfidence: r.classificationConfidence,
+      complexity: r.complexity,
+      complexityScore: r.complexityScore,
+      confidence: r.confidence,
+      estimatedInputTokens: r.estimatedInputTokens,
+      estimatedOutputTokens: r.estimatedOutputTokens,
+      estimatedCostUsd: r.estimatedCostUsd,
+      costKnown: r.costKnown,
+      estimatedLatencyMs: r.estimatedLatencyMs,
+      qualityScore: r.qualityScore,
+      qualitySource: r.qualitySource,
+      predictedCorrectness: r.predictedCorrectness,
+      predictedOutputTokens: r.predictedOutputTokens,
+      predictorVersion: r.predictorVersion,
+      features: r.features,
+      candidates: r.candidates,
+      reasons: r.reasons,
+      decisionLatencyMs: r.decisionLatencyMs,
+      fallbackOccurred: r.fallbackOccurred,
+      fallbackChain: r.fallbackChain,
+      routingError: r.routingError,
+      shadowAgreement: r.shadowAgreement,
+      shadowCostDeltaUsd: r.shadowCostDeltaUsd,
+      shadowLatencyDeltaMs: r.shadowLatencyDeltaMs,
+      shadowQualityDelta: r.shadowQualityDelta,
+      inferenceStatus: r.inferenceStatus,
+      httpStatus: r.httpStatus,
+      errorCode: r.errorCode,
+      inputTokens: r.inputTokens,
+      outputTokens: r.outputTokens,
+      actualCostUsd: r.actualCostUsd,
+      costStatus: r.costStatus,
+      latencyMs: r.latencyMs,
+      createdAt: r.createdAt,
+    });
+  }
+  async flush() {}
+}
+
+/** Non-blocking writer: failures are logged, never thrown to the request path. */
+export class RoutingTelemetryService {
+  private readonly pending = new Set<Promise<void>>();
+
+  constructor(
+    private readonly sink: RoutingTelemetrySink,
+    private readonly logger: Logger,
+  ) {}
+
+  get sinkName() {
+    return this.sink.name;
+  }
+
+  /** Track an async write (e.g. waiting for a shadow decision) so flush() covers it. */
+  track(work: Promise<RoutingTelemetryRecord | null>): void {
+    const p = work
+      .then((r) => (r ? this.write(r) : undefined))
+      .catch((err: unknown) => this.logger.error({ err }, "failed to build routing telemetry"))
+      .finally(() => this.pending.delete(p));
+    this.pending.add(p);
+  }
+
+  private async write(r: RoutingTelemetryRecord): Promise<void> {
+    this.logger.info(
+      {
+        requestId: r.requestId,
+        decisionId: r.decisionId,
+        mode: r.mode,
+        strategy: r.strategy,
+        selectedModel: r.selectedModel,
+        executedModel: r.executedModel,
+        taskCategory: r.taskCategory,
+        complexity: r.complexity,
+        decisionLatencyMs: r.decisionLatencyMs,
+        fallbackOccurred: r.fallbackOccurred,
+        routingError: r.routingError,
+      },
+      "routing decision",
+    );
+    try {
+      await this.sink.record(r);
+    } catch (err) {
+      this.logger.error({ err, requestId: r.requestId, sink: this.sink.name }, "failed to persist routing decision");
+    }
+  }
+
+  async flush(): Promise<void> {
+    while (this.pending.size > 0) await Promise.allSettled([...this.pending]);
+    await this.sink.flush();
+  }
+}
