@@ -108,13 +108,28 @@ Routy telemetry for steps 2–3 (`inference_requests`):
 | Tool-call turns | 10 (`finish_reason = tool_calls`), 10 tool calls passed through |
 | Provider-reported usage | 13/13 requests; 228,796 input / 2,525 output tokens |
 | Avg time to first token / latency | 2.2 s / 4.4 s |
-| Errors | 0 (no `unsupported_parameter` rejections: OpenCode's request shape passes Routy's strict validation) |
+| Errors | 0. No `unsupported_parameter` rejections across the runs on all four models (step 4), so OpenCode v2.2.6's request shape passes Routy's strict validation |
+
+4. The other three configured models each ran a short tool-using task in the same project:
+   `opencode run -m routy/<model> "Read src/utils.ts and tell me ... the exported functions"`.
+   All three called OpenCode's file tools (`read`, plus `glob` for Ultra) through Routy and
+   answered correctly:
+
+   | Model | Requests | Success | Tool calls | Reasoning tokens reported |
+   |---|---|---|---|---|
+   | `nim-minimax-m3.1-flash` | 3 | 3 | 1 | 33 |
+   | `nim-nemotron-lightning` | 3 | 2 + 1 `client_disconnected` | 1 | 71 |
+   | `nim-nemotron-ultra` | 4 | 4 | 2 | 139 |
+
+   The one `client_disconnected` row is OpenCode's background session-title request. It
+   was still streaming when the run finished and OpenCode exited. Routy cancelled the
+   upstream call and recorded the disconnect, which is the intended behaviour.
 
 What this shows: requests reach Routy, model resolution works (OpenCode only knows
 `nim-laguna-xs`), streaming works, tool calls and tool results survive the round trip in
 both directions, and the agent completes a real task.
 
-Known caveat: the first headless run in a fresh environment hung without sending any
-request to Routy, apparently during OpenCode's own first-run initialisation. It could not
-be reproduced afterwards. If `opencode run` hangs, check Routy's log: if no
+Known caveat: the first headless run hung for about 10 minutes without sending a single
+request to Routy, and was killed by a timeout. The cause is **unexplained**. Every later
+run (6 of them) worked on the first try. If `opencode run` hangs, check Routy's log: if no
 `/v1/chat/completions` request arrived, the problem is on the OpenCode side.
