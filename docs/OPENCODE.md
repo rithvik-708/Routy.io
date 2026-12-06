@@ -165,7 +165,7 @@ opencode run --standalone -m routy/auto "Create src/math.mjs exporting gcd(a, b)
 
 - The agent wrote both files and ran `npm test`. Re-running the tests independently gave **4/4 passing**.
 - `routing_decisions` recorded 6 intelligent decisions:
-  - Five agent turns were classified `code_generation`, complexity `very_high` (4) or `high`, and all were routed to `nim-minimax-m3.1-flash`.
-  - The sixth was OpenCode's background title request. It was also routed, then cancelled when OpenCode exited (`client_disconnected`).
+  - Five agent turns were classified `code_generation`, complexity `very_high`, and all were routed to `nim-minimax-m3.1-flash`.
+  - The sixth was OpenCode's background title request (`code_generation` / `high`, same model). It was cancelled when OpenCode exited (`client_disconnected`).
   - There were no fallbacks. Routing decision latency was 0.5–1.4 ms per turn.
 - Every turn landed on the same model here, because the long agent context (about 18K input tokens with tool schemas) looks like hard code generation on each turn. In the benchmark's agent tasks, consecutive turns did switch models (`nim-nemotron-lightning` → `nim-minimax-m3.1-flash` on h10). Per-turn switching is expected behaviour: routing has no session stickiness yet.
