@@ -1,0 +1,139 @@
+{
+  "version": "1",
+  "generatedAt": "2026-12-06T14:12:38.596Z",
+  "source": "benchmark_dev",
+  "datasetVersion": "v1",
+  "split": "dev",
+  "gitSha": "1af6387ac9f2e69b771cb4af52a04d2e2625d567",
+  "note": "Pass counts from the DEV split only (fixed-model runs, first run, infrastructure errors excluded). Categories are Routy's classifier output for each task. Regenerate with `pnpm bench --split dev --strategies fixed --write-quality-scores`.",
+  "models": {
+    "nim-laguna-xs": {
+      "overall": {
+        "passed": 10,
+        "total": 12
+      },
+      "categories": {
+        "simple_qa": {
+          "passed": 1,
+          "total": 1
+        },
+        "unknown": {
+          "passed": 1,
+          "total": 1
+        },
+        "mathematics": {
+          "passed": 1,
+          "total": 2
+        },
+        "code_generation": {
+          "passed": 3,
+          "total": 3
+        },
+        "code_debugging": {
+          "passed": 3,
+          "total": 4
+        },
+        "data_extraction": {
+          "passed": 1,
+          "total": 1
+        }
+      }
+    },
+    "nim-nemotron-lightning": {
+      "overall": {
+        "passed": 11,
+        "total": 12
+      },
+      "categories": {
+        "simple_qa": {
+          "passed": 1,
+          "total": 1
+        },
+        "unknown": {
+          "passed": 1,
+          "total": 1
+        },
+        "mathematics": {
+          "passed": 2,
+          "total": 2
+        },
+        "code_generation": {
+          "passed": 3,
+          "total": 3
+        },
+        "code_debugging": {
+          "passed": 3,
+          "total": 4
+        },
+        "data_extraction": {
+          "passed": 1,
+          "total": 1
+        }
+      }
+    },
+    "nim-minimax-m3.1-flash": {
+      "overall": {
+        "passed": 11,
+        "total": 11
+      },
+      "categories": {
+        "simple_qa": {
+          "passed": 1,
+          "total": 1
+        },
+        "unknown": {
+          "passed": 1,
+          "total": 1
+        },
+        "mathematics": {
+          "passed": 2,
+          "total": 2
+        },
+        "code_generation": {
+          "passed": 2,
+          "total": 2
+        },
+        "code_debugging": {
+          "passed": 4,
+          "total": 4
+        },
+        "data_extraction": {
+          "passed": 1,
+          "total": 1
+        }
+      }
+    },
+    "nim-nemotron-ultra": {
+      "overall": {
+        "passed": 11,
+        "total": 12
+      },
+      "categories": {
+        "simple_qa": {
+          "passed": 1,
+          "total": 1
+        },
+        "unknown": {
+          "passed": 1,
+          "total": 1
+        },
+        "mathematics": {
+          "passed": 2,
+          "total": 2
+        },
+        "code_generation": {
+          "passed": 3,
+          "total": 3
+        },
+        "code_debugging": {
+          "passed": 3,
+          "total": 4
+        },
+        "data_extraction": {
+          "passed": 1,
+          "total": 1
+        }
+      }
+    }
+  }
+}
