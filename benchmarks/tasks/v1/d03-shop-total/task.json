@@ -1,0 +1,13 @@
+{
+  "id": "d03-shop-total",
+  "split": "dev",
+  "category": "mathematics",
+  "kind": "chat",
+  "description": "Unit-price arithmetic.",
+  "prompt": "A shop sells pencils at 3 for $0.75 and erasers at 2 for $1.10 (single items are sold at the same unit rate). How much, in dollars, do 12 pencils and 7 erasers cost in total?\n\nThink it through, then end your reply with a final line of the form `ANSWER: <amount in dollars>`.",
+  "evaluator": {
+    "type": "numeric",
+    "expected": 6.85,
+    "tolerance": 0.001
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "id": "d05-parse-duration",
+  "split": "dev",
+  "category": "code_generation",
+  "kind": "chat",
+  "description": "Implement a strict duration parser.",
+  "prompt": "Write the JavaScript ES module `solution.mjs` (Node 24, no dependencies) exporting `parseDuration(input)`.\n\nIt converts a duration string to a whole number of seconds:\n- The format is up to three components in this order: hours `h`, minutes `m`, seconds `s`, e.g. \"1h30m\", \"45s\", \"2h\", \"1h0m5s\", \"90m\", \"0s\".\n- Each component is a non-negative integer (digits only) followed by its unit; each unit appears at most once; at least one component is required.\n- No whitespace, signs, decimals or other characters are allowed.\n- Any invalid input (including non-strings) must throw an Error.\n\nReply with the complete file in a single ```js code block.",
+  "evaluator": {
+    "type": "code",
+    "solutionFile": "solution.mjs",
+    "tests": [
+      "solution.test.mjs"
+    ]
+  }
+}

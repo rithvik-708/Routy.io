@@ -1,0 +1,15 @@
+{
+  "id": "d11-agent-config",
+  "split": "dev",
+  "category": "tool_orchestration",
+  "kind": "agent",
+  "description": "Agent fixes a multi-file config loader.",
+  "prompt": "The configuration loader in src/ is failing its tests (test/config.test.mjs). Find and fix the bugs in the source files so the whole test suite passes. Use the tools.",
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/config.test.mjs"
+    ],
+    "maxTurns": 14
+  }
+}

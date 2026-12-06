@@ -1,0 +1,13 @@
+{
+  "id": "h01-capital",
+  "split": "holdout",
+  "category": "simple_qa",
+  "kind": "chat",
+  "description": "Capital city recall.",
+  "prompt": "What is the capital city of Canada?\n\nThink it through, then end your reply with a final line of the form `ANSWER: <city>`.",
+  "evaluator": {
+    "type": "answer",
+    "match": "normalized",
+    "expected": "Ottawa"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "id": "d04-divisible-count",
+  "split": "dev",
+  "category": "mathematics",
+  "kind": "chat",
+  "description": "Inclusion–exclusion counting.",
+  "prompt": "How many positive integers less than 1000 are divisible by 7 or by 11, but not by both?\n\nThink it through, then end your reply with a final line of the form `ANSWER: <integer>`.",
+  "evaluator": {
+    "type": "numeric",
+    "expected": 208,
+    "tolerance": 0
+  }
+}

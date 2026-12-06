@@ -1,0 +1,13 @@
+{
+  "id": "d12-long-logs",
+  "split": "dev",
+  "category": "long_context",
+  "kind": "chat",
+  "description": "Count matching lines in a ~700-line log.",
+  "promptFile": "prompt.md",
+  "evaluator": {
+    "type": "numeric",
+    "expected": 20,
+    "tolerance": 0
+  }
+}

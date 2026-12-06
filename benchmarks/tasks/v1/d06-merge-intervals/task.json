@@ -1,0 +1,15 @@
+{
+  "id": "d06-merge-intervals",
+  "split": "dev",
+  "category": "code_generation",
+  "kind": "chat",
+  "description": "Merge overlapping intervals.",
+  "prompt": "Write the JavaScript ES module `solution.mjs` (Node 24, no dependencies) exporting `mergeIntervals(intervals)`.\n\n- `intervals` is an array of `[start, end]` number pairs with start <= end, in any order.\n- Return a NEW array of merged intervals sorted by start. Intervals that overlap or touch (one's end equals the next's start) are merged.\n- Do not mutate the input array or its pairs.\n- An empty array returns an empty array.\n\nReply with the complete file in a single ```js code block.",
+  "evaluator": {
+    "type": "code",
+    "solutionFile": "solution.mjs",
+    "tests": [
+      "solution.test.mjs"
+    ]
+  }
+}

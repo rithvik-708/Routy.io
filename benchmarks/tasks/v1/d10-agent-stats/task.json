@@ -1,0 +1,15 @@
+{
+  "id": "d10-agent-stats",
+  "split": "dev",
+  "category": "tool_orchestration",
+  "kind": "agent",
+  "description": "Agent implements two functions until tests pass.",
+  "prompt": "Implement the unfinished functions in src/stats.mjs so that the test suite (test/stats.test.mjs) passes. Use the tools to inspect the files, edit them, and run the tests.",
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/stats.test.mjs"
+    ],
+    "maxTurns": 12
+  }
+}

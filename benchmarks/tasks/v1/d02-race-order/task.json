@@ -1,0 +1,13 @@
+{
+  "id": "d02-race-order",
+  "split": "dev",
+  "category": "general_reasoning",
+  "kind": "chat",
+  "description": "Ordering puzzle with a unique solution.",
+  "prompt": "Four friends — Ana, Ben, Cal and Dee — finished a race in positions 1 to 4 with no ties.\n- Ben finished immediately after Dee.\n- Ana was neither first nor last.\n- Cal finished before Ana.\n- Dee was not first.\n\nWhat was the finishing order, first to last?\n\nThink it through, then end your reply with a final line of the form `ANSWER: <name>, <name>, <name>, <name>`.",
+  "evaluator": {
+    "type": "answer",
+    "match": "normalized",
+    "expected": "Cal, Ana, Dee, Ben"
+  }
+}

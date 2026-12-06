@@ -1,0 +1,13 @@
+{
+  "id": "h04-twin-prime-sum",
+  "split": "holdout",
+  "category": "mathematics",
+  "kind": "chat",
+  "description": "Number theory enumeration.",
+  "prompt": "Find the sum of all primes p less than 100 such that p + 2 is also prime.\n\nThink it through, then end your reply with a final line of the form `ANSWER: <integer>`.",
+  "evaluator": {
+    "type": "numeric",
+    "expected": 236,
+    "tolerance": 0
+  }
+}

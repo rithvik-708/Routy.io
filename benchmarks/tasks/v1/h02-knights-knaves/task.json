@@ -1,0 +1,13 @@
+{
+  "id": "h02-knights-knaves",
+  "split": "holdout",
+  "category": "general_reasoning",
+  "kind": "chat",
+  "description": "Knights-and-knaves logic.",
+  "prompt": "On an island, knights always tell the truth and knaves always lie. You meet three inhabitants, A, B and C.\n- A says: \"B is a knave.\"\n- B says: \"C is a knave.\"\n- C says: \"A and B are both knaves.\"\n\nDetermine what each of A, B and C is.\n\nThink it through, then end your reply with a final line of the form `ANSWER: <A's type>, <B's type>, <C's type>   (each 'knight' or 'knave')`.",
+  "evaluator": {
+    "type": "answer",
+    "match": "normalized",
+    "expected": "knave, knight, knave"
+  }
+}

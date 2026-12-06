@@ -1,0 +1,22 @@
+{
+  "id": "d09-extract-contact",
+  "split": "dev",
+  "category": "structured_output",
+  "kind": "chat",
+  "description": "Extract fields into exact JSON.",
+  "prompt": "Extract the contractor's details from this message:\n\n\"Hi team — please add our new contractor to the directory. Her name is Priya Raman, she's 34, and you can reach her at priya.raman@example.org. She'll mostly be working on Kubernetes and Terraform, plus some Go.\"\n\nReturn only a JSON object with exactly these keys: \"name\" (string), \"age\" (integer), \"email\" (string), \"skills\" (array of strings, in the order mentioned).",
+  "evaluator": {
+    "type": "json",
+    "expected": {
+      "name": "Priya Raman",
+      "age": 34,
+      "email": "priya.raman@example.org",
+      "skills": [
+        "Kubernetes",
+        "Terraform",
+        "Go"
+      ]
+    },
+    "allowExtraKeys": false
+  }
+}

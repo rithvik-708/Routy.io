@@ -1,0 +1,15 @@
+{
+  "id": "h11-agent-csv",
+  "split": "holdout",
+  "category": "tool_orchestration",
+  "kind": "agent",
+  "description": "Agent implements an RFC-4180-style CSV parser.",
+  "prompt": "The CSV parser in src/csv.mjs is too naive and its tests (test/csv.test.mjs) fail. Fix it so the whole test suite passes. Use the tools.",
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/csv.test.mjs"
+    ],
+    "maxTurns": 14
+  }
+}

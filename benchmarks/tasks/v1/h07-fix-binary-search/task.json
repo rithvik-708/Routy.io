@@ -1,0 +1,15 @@
+{
+  "id": "h07-fix-binary-search",
+  "split": "holdout",
+  "category": "code_debugging",
+  "kind": "chat",
+  "description": "Fix binary search bounds bugs.",
+  "prompt": "This module, `solution.mjs`, has bugs. Some inputs make it loop forever and others give wrong results.\n\n```js\n// Returns the index of `target` in the ascending array `sorted`, or -1.\nexport function binarySearch(sorted, target) {\n  let lo = 0;\n  let hi = sorted.length;\n  while (lo < hi) {\n    const mid = Math.floor((lo + hi) / 2);\n    if (sorted[mid] === target) return mid;\n    if (sorted[mid] < target) lo = mid;\n    else hi = mid - 1;\n  }\n  return -1;\n}\n\n// Returns the index of the first element >= target (sorted.length if there is none).\nexport function lowerBound(sorted, target) {\n  let lo = 0;\n  let hi = sorted.length - 1;\n  while (lo < hi) {\n    const mid = Math.floor((lo + hi) / 2);\n    if (sorted[mid] < target) lo = mid + 1;\n    else hi = mid;\n  }\n  return lo;\n}\n```\n\nFix every bug while keeping the documented behaviour (O(log n)). Reply with the complete file in a single ```js code block.",
+  "evaluator": {
+    "type": "code",
+    "solutionFile": "solution.mjs",
+    "tests": [
+      "solution.test.mjs"
+    ]
+  }
+}

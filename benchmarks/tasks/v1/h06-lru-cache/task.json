@@ -1,0 +1,15 @@
+{
+  "id": "h06-lru-cache",
+  "split": "holdout",
+  "category": "code_generation",
+  "kind": "chat",
+  "description": "LRU cache with recency semantics.",
+  "prompt": "Write the JavaScript ES module `solution.mjs` (Node 24, no dependencies) exporting `createLRU(capacity)`.\n\nIt returns an object with:\n- `get(key)`: the value, or undefined if absent. A successful get makes the key most recently used.\n- `set(key, value)`: inserts or updates the key and makes it most recently used. If this makes the size exceed `capacity`, evict the least recently used key.\n- `size()`: the number of stored keys.\n\n`createLRU` throws a RangeError unless `capacity` is a positive integer. Keys may be any value (compare with SameValueZero, like Map).\n\nReply with the complete file in a single ```js code block.",
+  "evaluator": {
+    "type": "code",
+    "solutionFile": "solution.mjs",
+    "tests": [
+      "solution.test.mjs"
+    ]
+  }
+}

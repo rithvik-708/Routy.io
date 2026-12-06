@@ -1,0 +1,700 @@
+2026-03-14T08:00:06.578Z level=INFO service=checkout req=1ba2ba4 msg="retrying upstream call" duration_ms=1195
+2026-03-14T08:00:10.552Z level=DEBUG service=billing req=4c49c10 msg="payment declined" duration_ms=2337
+2026-03-14T08:00:14.236Z level=WARN service=auth req=36723f3 msg="queue depth high" duration_ms=2003
+2026-03-14T08:00:20.813Z level=INFO service=auth req=cd1394 msg="user not found" duration_ms=1903
+2026-03-14T08:00:28.588Z level=ERROR service=auth req=4caa1ea msg="connection reset by peer" duration_ms=934
+2026-03-14T08:00:33.097Z level=INFO service=billing-api req=23b00f6 msg="retrying upstream call" duration_ms=1041
+2026-03-14T08:00:36.081Z level=INFO service=notifications req=2066722 msg="invoice rendered" duration_ms=438
+2026-03-14T08:00:36.892Z level=INFO service=checkout req=c2d8fa msg="connection reset by peer" duration_ms=1878
+2026-03-14T08:00:37.213Z level=INFO service=auth req=1d18b59 msg="queue depth high" duration_ms=2333
+2026-03-14T08:00:40.300Z level=ERROR service=billing req=193909 msg="timeout contacting ledger" duration_ms=181
+2026-03-14T08:00:47.702Z level=WARN service=notifications req=3ae2b22 msg="user not found" duration_ms=1301
+2026-03-14T08:00:49.658Z level=INFO service=search req=4f2715b msg="cache miss" duration_ms=143
+2026-03-14T08:00:54.223Z level=INFO service=billing req=cb26d2 msg="request completed" duration_ms=191
+2026-03-14T08:00:55.233Z level=ERROR service=auth req=194f29c msg="timeout contacting ledger" duration_ms=1490
+2026-03-14T08:00:58.923Z level=INFO service=billing-api req=53a6635 msg="payment declined" duration_ms=1587
+2026-03-14T08:01:07.238Z level=INFO service=search req=1c4db75 msg="invoice rendered" duration_ms=2110
+2026-03-14T08:01:15.320Z level=WARN service=auth req=21aa75e msg="request completed" duration_ms=885
+2026-03-14T08:01:24.054Z level=DEBUG service=billing req=3b079f4 msg="cache miss" duration_ms=1349
+2026-03-14T08:01:25.000Z level=ERROR service=notifications req=11e0d90 msg="queue depth high" duration_ms=1889
+2026-03-14T08:01:28.730Z level=ERROR service=notifications req=40a2afe msg="retrying upstream call" duration_ms=1384
+2026-03-14T08:01:34.320Z level=INFO service=search req=2d152cb msg="timeout contacting ledger" duration_ms=2192
+2026-03-14T08:01:39.953Z level=INFO service=search req=5be5a58 msg="queue depth high" duration_ms=1566
+2026-03-14T08:01:48.328Z level=ERROR service=notifications req=2792849 msg="request completed" duration_ms=126
+2026-03-14T08:01:52.120Z level=DEBUG service=notifications req=4d738d7 msg="invoice rendered" duration_ms=2367
+2026-03-14T08:01:55.038Z level=DEBUG service=billing req=4e3d5bd msg="timeout contacting ledger" duration_ms=2401
+2026-03-14T08:01:55.213Z level=INFO service=checkout req=36c05dd msg="queue depth high" duration_ms=144
+2026-03-14T08:02:00.403Z level=INFO service=notifications req=545190f msg="connection reset by peer" duration_ms=1783
+2026-03-14T08:02:07.096Z level=DEBUG service=billing-api req=1976612 msg="timeout contacting ledger" duration_ms=1646
+2026-03-14T08:02:12.896Z level=INFO service=checkout req=42f6c57 msg="timeout contacting ledger" duration_ms=933
+2026-03-14T08:02:16.765Z level=INFO service=auth req=167314d msg="payment declined" duration_ms=791
+2026-03-14T08:02:24.960Z level=ERROR service=auth req=208c883 msg="user not found" duration_ms=557
+2026-03-14T08:02:31.164Z level=INFO service=notifications req=2603148 msg="retrying upstream call" duration_ms=741
+2026-03-14T08:02:35.745Z level=INFO service=billing req=15beb7e msg="timeout contacting ledger" duration_ms=173
+2026-03-14T08:02:43.384Z level=ERROR service=billing req=e48da5 msg="payment declined" duration_ms=336
+2026-03-14T08:02:47.307Z level=WARN service=search req=501e382 msg="request completed" duration_ms=1366
+2026-03-14T08:02:54.836Z level=ERROR service=checkout req=1017803 msg="invoice rendered" duration_ms=1686
+2026-03-14T08:03:01.527Z level=WARN service=checkout req=38d8014 msg="token refreshed" duration_ms=1014
+2026-03-14T08:03:09.214Z level=ERROR service=notifications req=2cb761c msg="connection reset by peer" duration_ms=1939
+2026-03-14T08:03:17.281Z level=ERROR service=notifications req=51f60 msg="user not found" duration_ms=1498
+2026-03-14T08:03:19.087Z level=INFO service=notifications req=14adf35 msg="queue depth high" duration_ms=437
+2026-03-14T08:03:24.236Z level=INFO service=notifications req=3670be6 msg="request completed" duration_ms=1823
+2026-03-14T08:03:31.378Z level=WARN service=billing-api req=23264ce msg="connection reset by peer" duration_ms=1275
+2026-03-14T08:03:35.180Z level=DEBUG service=billing-api req=494ebd7 msg="connection reset by peer" duration_ms=129
+2026-03-14T08:03:40.837Z level=INFO service=billing-api req=162b396 msg="token refreshed" duration_ms=1146
+2026-03-14T08:03:43.831Z level=INFO service=search req=20361f8 msg="cache miss" duration_ms=1307
+2026-03-14T08:03:51.172Z level=DEBUG service=billing req=42e786f msg="invoice rendered" duration_ms=620
+2026-03-14T08:03:55.691Z level=ERROR service=auth req=93f258 msg="connection reset by peer" duration_ms=2452
+2026-03-14T08:04:02.961Z level=ERROR service=billing-api req=3ea6192 msg="user not found" duration_ms=775
+2026-03-14T08:04:09.540Z level=ERROR service=auth req=3dd59c9 msg="user not found" duration_ms=2265
+2026-03-14T08:04:14.333Z level=DEBUG service=checkout req=472f9d9 msg="token refreshed" duration_ms=1166
+2026-03-14T08:04:21.029Z level=WARN service=search req=4b83a9a msg="user not found" duration_ms=697
+2026-03-14T08:04:23.012Z level=INFO service=auth req=47b7fcd msg="request completed" duration_ms=2455
+2026-03-14T08:04:29.284Z level=INFO service=billing-api req=73466f msg="payment declined" duration_ms=510
+2026-03-14T08:04:34.602Z level=INFO service=checkout req=263701e msg="request completed" duration_ms=1312
+2026-03-14T08:04:35.210Z level=INFO service=notifications req=1db5e60 msg="connection reset by peer" duration_ms=1677
+2026-03-14T08:04:35.899Z level=WARN service=billing-api req=294b083 msg="token refreshed" duration_ms=1058
+2026-03-14T08:04:37.628Z level=INFO service=auth req=4cb64f msg="invoice rendered" duration_ms=948
+2026-03-14T08:04:44.555Z level=ERROR service=billing req=3518d88 msg="request completed" duration_ms=87
+2026-03-14T08:04:46.976Z level=INFO service=checkout req=1afe397 msg="connection reset by peer" duration_ms=470
+2026-03-14T08:04:54.838Z level=ERROR service=checkout req=35b215b msg="user not found" duration_ms=1095
+2026-03-14T08:04:57.016Z level=INFO service=billing-api req=49b160b msg="cache miss" duration_ms=912
+2026-03-14T08:04:59.367Z level=INFO service=search req=5e6c3e7 msg="request completed" duration_ms=1726
+2026-03-14T08:05:06.803Z level=ERROR service=billing req=34e6805 msg="retrying upstream call" duration_ms=844
+2026-03-14T08:05:10.074Z level=INFO service=billing-api req=14b0e82 msg="token refreshed" duration_ms=2107
+2026-03-14T08:05:17.489Z level=INFO service=auth req=12e5545 msg="timeout contacting ledger" duration_ms=492
+2026-03-14T08:05:17.941Z level=DEBUG service=search req=4360233 msg="timeout contacting ledger" duration_ms=1473
+2026-03-14T08:05:26.548Z level=INFO service=billing-api req=1cbc3b3 msg="payment declined" duration_ms=116
+2026-03-14T08:05:28.839Z level=INFO service=checkout req=5458aa5 msg="queue depth high" duration_ms=338
+2026-03-14T08:05:30.172Z level=INFO service=checkout req=2427bb6 msg="token refreshed" duration_ms=741
+2026-03-14T08:05:32.515Z level=INFO service=search req=23eefd msg="token refreshed" duration_ms=2347
+2026-03-14T08:05:35.439Z level=ERROR service=billing-api req=5b6bd24 msg="queue depth high" duration_ms=2423
+2026-03-14T08:05:36.461Z level=INFO service=billing-api req=440d1f msg="token refreshed" duration_ms=1435
+2026-03-14T08:05:37.239Z level=INFO service=auth req=2439073 msg="token refreshed" duration_ms=460
+2026-03-14T08:05:40.150Z level=DEBUG service=notifications req=1ee822f msg="token refreshed" duration_ms=2061
+2026-03-14T08:05:43.188Z level=WARN service=auth req=2fcde03 msg="invoice rendered" duration_ms=93
+2026-03-14T08:05:51.342Z level=DEBUG service=billing-api req=1a6add9 msg="user not found" duration_ms=1688
+2026-03-14T08:05:51.544Z level=ERROR service=search req=13732f9 msg="connection reset by peer" duration_ms=1773
+2026-03-14T08:05:54.895Z level=INFO service=search req=bbafa7 msg="cache miss" duration_ms=152
+2026-03-14T08:06:00.600Z level=INFO service=auth req=3ce6f91 msg="cache miss" duration_ms=1673
+2026-03-14T08:06:00.750Z level=ERROR service=auth req=380b7aa msg="retrying upstream call" duration_ms=2210
+2026-03-14T08:06:08.850Z level=ERROR service=search req=505f525 msg="retrying upstream call" duration_ms=808
+2026-03-14T08:06:13.189Z level=WARN service=auth req=47068ad msg="user not found" duration_ms=1782
+2026-03-14T08:06:17.120Z level=DEBUG service=search req=5993463 msg="payment declined" duration_ms=1075
+2026-03-14T08:06:24.978Z level=INFO service=billing-api req=512846 msg="connection reset by peer" duration_ms=2315
+2026-03-14T08:06:31.609Z level=ERROR service=checkout req=59783b7 msg="timeout contacting ledger" duration_ms=2318
+2026-03-14T08:06:36.374Z level=DEBUG service=notifications req=350126b msg="request completed" duration_ms=1982
+2026-03-14T08:06:44.116Z level=INFO service=auth req=109aa25 msg="timeout contacting ledger" duration_ms=323
+2026-03-14T08:06:52.295Z level=WARN service=auth req=1a8f354 msg="queue depth high" duration_ms=1547
+2026-03-14T08:06:55.620Z level=INFO service=billing req=4b52414 msg="token refreshed" duration_ms=174
+2026-03-14T08:07:01.694Z level=INFO service=billing req=2101aef msg="invoice rendered" duration_ms=2008
+2026-03-14T08:07:05.561Z level=WARN service=auth req=24b8ea2 msg="connection reset by peer" duration_ms=1475
+2026-03-14T08:07:07.610Z level=ERROR service=checkout req=2488a78 msg="connection reset by peer" duration_ms=617
+2026-03-14T08:07:12.508Z level=ERROR service=checkout req=12771e6 msg="connection reset by peer" duration_ms=2353
+2026-03-14T08:07:20.665Z level=INFO service=search req=47c20c msg="invoice rendered" duration_ms=1367
+2026-03-14T08:07:21.537Z level=INFO service=notifications req=44a5814 msg="invoice rendered" duration_ms=1879
+2026-03-14T08:07:22.725Z level=DEBUG service=notifications req=5f12880 msg="invoice rendered" duration_ms=1225
+2026-03-14T08:07:24.496Z level=ERROR service=notifications req=da0b90 msg="token refreshed" duration_ms=942
+2026-03-14T08:07:31.644Z level=WARN service=billing req=3f4c003 msg="connection reset by peer" duration_ms=1594
+2026-03-14T08:07:37.258Z level=INFO service=billing-api req=f80212 msg="invoice rendered" duration_ms=328
+2026-03-14T08:07:39.356Z level=ERROR service=billing req=71abf7 msg="cache miss" duration_ms=2277
+2026-03-14T08:07:45.263Z level=INFO service=search req=3d1a608 msg="token refreshed" duration_ms=1391
+2026-03-14T08:07:52.733Z level=INFO service=billing req=247e062 msg="payment declined" duration_ms=940
+2026-03-14T08:07:54.342Z level=ERROR service=search req=484e223 msg="request completed" duration_ms=2234
+2026-03-14T08:07:55.429Z level=DEBUG service=search req=2dd8116 msg="token refreshed" duration_ms=1361
+2026-03-14T08:08:03.691Z level=DEBUG service=search req=5dcc197 msg="retrying upstream call" duration_ms=352
+2026-03-14T08:08:05.568Z level=DEBUG service=billing-api req=18cfb3b msg="connection reset by peer" duration_ms=1781
+2026-03-14T08:08:11.273Z level=INFO service=notifications req=38787c8 msg="cache miss" duration_ms=1741
+2026-03-14T08:08:16.184Z level=DEBUG service=search req=59785b1 msg="timeout contacting ledger" duration_ms=265
+2026-03-14T08:08:25.163Z level=INFO service=checkout req=454f434 msg="request completed" duration_ms=566
+2026-03-14T08:08:25.450Z level=INFO service=billing req=19bb876 msg="timeout contacting ledger" duration_ms=1567
+2026-03-14T08:08:25.764Z level=INFO service=billing req=5a64411 msg="invoice rendered" duration_ms=1788
+2026-03-14T08:08:29.670Z level=DEBUG service=auth req=131cff2 msg="queue depth high" duration_ms=826
+2026-03-14T08:08:31.118Z level=INFO service=auth req=26ab598 msg="retrying upstream call" duration_ms=179
+2026-03-14T08:08:31.608Z level=WARN service=notifications req=1f2c767 msg="request completed" duration_ms=1493
+2026-03-14T08:08:39.334Z level=INFO service=search req=27355fa msg="request completed" duration_ms=1644
+2026-03-14T08:08:43.235Z level=WARN service=notifications req=1fc1983 msg="queue depth high" duration_ms=1995
+2026-03-14T08:08:46.346Z level=INFO service=auth req=82b31 msg="queue depth high" duration_ms=1591
+2026-03-14T08:08:52.141Z level=ERROR service=search req=1a30a7a msg="cache miss" duration_ms=2056
+2026-03-14T08:08:53.812Z level=INFO service=search req=579674f msg="connection reset by peer" duration_ms=2395
+2026-03-14T08:08:54.516Z level=INFO service=notifications req=42f977a msg="retrying upstream call" duration_ms=463
+2026-03-14T08:08:59.263Z level=INFO service=billing-api req=e771b msg="invoice rendered" duration_ms=446
+2026-03-14T08:09:00.718Z level=INFO service=auth req=15520c7 msg="user not found" duration_ms=1909
+2026-03-14T08:09:02.371Z level=INFO service=checkout req=2733178 msg="cache miss" duration_ms=709
+2026-03-14T08:09:05.220Z level=ERROR service=billing req=f44e96 msg="timeout contacting ledger" duration_ms=1222
+2026-03-14T08:09:06.140Z level=WARN service=notifications req=5aafe40 msg="timeout contacting ledger" duration_ms=1875
+2026-03-14T08:09:11.573Z level=ERROR service=billing-api req=26160ea msg="invoice rendered" duration_ms=1952
+2026-03-14T08:09:17.303Z level=INFO service=search req=13f68bb msg="user not found" duration_ms=596
+2026-03-14T08:09:25.263Z level=DEBUG service=checkout req=4d78785 msg="payment declined" duration_ms=1283
+2026-03-14T08:09:28.547Z level=DEBUG service=billing req=2838bac msg="timeout contacting ledger" duration_ms=1174
+2026-03-14T08:09:32.666Z level=DEBUG service=checkout req=2dedc67 msg="timeout contacting ledger" duration_ms=1609
+2026-03-14T08:09:37.497Z level=INFO service=auth req=163631a msg="invoice rendered" duration_ms=88
+2026-03-14T08:09:42.664Z level=DEBUG service=notifications req=1c88c3a msg="queue depth high" duration_ms=606
+2026-03-14T08:09:49.345Z level=INFO service=auth req=1e45c43 msg="request completed" duration_ms=1031
+2026-03-14T08:09:56.753Z level=ERROR service=checkout req=3e6805e msg="cache miss" duration_ms=1839
+2026-03-14T08:09:59.000Z level=DEBUG service=notifications req=2ca5ce8 msg="retrying upstream call" duration_ms=718
+2026-03-14T08:10:05.802Z level=INFO service=billing req=53898ec msg="token refreshed" duration_ms=1193
+2026-03-14T08:10:09.372Z level=INFO service=auth req=51085c0 msg="timeout contacting ledger" duration_ms=1553
+2026-03-14T08:10:18.291Z level=INFO service=billing-api req=2c077f2 msg="invoice rendered" duration_ms=2347
+2026-03-14T08:10:23.676Z level=DEBUG service=checkout req=32460b2 msg="cache miss" duration_ms=94
+2026-03-14T08:10:31.962Z level=WARN service=billing-api req=1181522 msg="token refreshed" duration_ms=975
+2026-03-14T08:10:36.102Z level=INFO service=checkout req=20f9902 msg="queue depth high" duration_ms=2024
+2026-03-14T08:10:41.033Z level=DEBUG service=notifications req=508a328 msg="connection reset by peer" duration_ms=2333
+2026-03-14T08:10:41.674Z level=DEBUG service=billing req=14c943d msg="retrying upstream call" duration_ms=1156
+2026-03-14T08:10:45.461Z level=DEBUG service=billing req=285cdc7 msg="connection reset by peer" duration_ms=286
+2026-03-14T08:10:53.720Z level=DEBUG service=notifications req=589a809 msg="payment declined" duration_ms=1968
+2026-03-14T08:10:54.927Z level=WARN service=notifications req=141048 msg="timeout contacting ledger" duration_ms=156
+2026-03-14T08:10:58.571Z level=DEBUG service=notifications req=3ba64ce msg="queue depth high" duration_ms=2241
+2026-03-14T08:11:06.267Z level=INFO service=auth req=3622ec4 msg="cache miss" duration_ms=1542
+2026-03-14T08:11:13.498Z level=INFO service=search req=34471a1 msg="timeout contacting ledger" duration_ms=889
+2026-03-14T08:11:17.935Z level=ERROR service=notifications req=147949b msg="payment declined" duration_ms=1007
+2026-03-14T08:11:23.255Z level=ERROR service=billing req=1a82977 msg="retrying upstream call" duration_ms=2232
+2026-03-14T08:11:27.945Z level=INFO service=checkout req=574a4 msg="timeout contacting ledger" duration_ms=1605
+2026-03-14T08:11:36.809Z level=WARN service=billing req=311b3ab msg="cache miss" duration_ms=1846
+2026-03-14T08:11:42.758Z level=INFO service=notifications req=1ecff49 msg="token refreshed" duration_ms=568
+2026-03-14T08:11:48.453Z level=INFO service=search req=3d04714 msg="invoice rendered" duration_ms=1852
+2026-03-14T08:11:55.034Z level=DEBUG service=billing-api req=69db6 msg="request completed" duration_ms=2456
+2026-03-14T08:11:56.885Z level=INFO service=billing-api req=5b4ddae msg="cache miss" duration_ms=1213
+2026-03-14T08:12:02.015Z level=ERROR service=billing-api req=2faa642 msg="connection reset by peer" duration_ms=1239
+2026-03-14T08:12:03.505Z level=DEBUG service=billing req=5252cad msg="connection reset by peer" duration_ms=1804
+2026-03-14T08:12:07.653Z level=ERROR service=notifications req=3a2da1d msg="user not found" duration_ms=193
+2026-03-14T08:12:08.254Z level=DEBUG service=billing-api req=5e5b3e2 msg="timeout contacting ledger" duration_ms=2104
+2026-03-14T08:12:12.975Z level=DEBUG service=billing-api req=33b57a9 msg="queue depth high" duration_ms=1501
+2026-03-14T08:12:21.369Z level=DEBUG service=notifications req=2eecbf6 msg="request completed" duration_ms=170
+2026-03-14T08:12:24.900Z level=ERROR service=search req=4486c87 msg="payment declined" duration_ms=1370
+2026-03-14T08:12:25.962Z level=ERROR service=search req=12aae42 msg="retrying upstream call" duration_ms=675
+2026-03-14T08:12:34.939Z level=WARN service=checkout req=20452b0 msg="connection reset by peer" duration_ms=787
+2026-03-14T08:12:43.258Z level=DEBUG service=search req=4dcec26 msg="connection reset by peer" duration_ms=2221
+2026-03-14T08:12:48.055Z level=INFO service=auth req=39eb2c5 msg="user not found" duration_ms=1269
+2026-03-14T08:12:55.561Z level=INFO service=auth req=2bc176a msg="token refreshed" duration_ms=814
+2026-03-14T08:12:59.257Z level=ERROR service=billing-api req=b01f66 msg="token refreshed" duration_ms=2103
+2026-03-14T08:13:05.300Z level=DEBUG service=auth req=3c58bb5 msg="request completed" duration_ms=694
+2026-03-14T08:13:08.397Z level=ERROR service=billing-api req=55122fc msg="token refreshed" duration_ms=2281
+2026-03-14T08:13:16.653Z level=DEBUG service=checkout req=1b41e69 msg="retrying upstream call" duration_ms=1947
+2026-03-14T08:13:20.855Z level=INFO service=checkout req=1063e0e msg="invoice rendered" duration_ms=250
+2026-03-14T08:13:21.979Z level=ERROR service=billing-api req=32283be msg="request completed" duration_ms=1882
+2026-03-14T08:13:27.790Z level=INFO service=auth req=585ba07 msg="request completed" duration_ms=2373
+2026-03-14T08:13:34.507Z level=DEBUG service=auth req=1156147 msg="payment declined" duration_ms=1041
+2026-03-14T08:13:36.706Z level=INFO service=billing-api req=4869bf0 msg="request completed" duration_ms=108
+2026-03-14T08:13:37.517Z level=INFO service=billing-api req=39722af msg="token refreshed" duration_ms=953
+2026-03-14T08:13:41.195Z level=INFO service=auth req=215206d msg="payment declined" duration_ms=1
+2026-03-14T08:13:49.468Z level=INFO service=search req=cd7e2e msg="user not found" duration_ms=1652
+2026-03-14T08:13:51.016Z level=DEBUG service=notifications req=988b9c msg="request completed" duration_ms=1776
+2026-03-14T08:13:55.742Z level=DEBUG service=billing-api req=4ed28f1 msg="token refreshed" duration_ms=2193
+2026-03-14T08:13:57.493Z level=INFO service=auth req=9ec6a9 msg="timeout contacting ledger" duration_ms=1635
+2026-03-14T08:13:59.314Z level=ERROR service=auth req=54e86d2 msg="user not found" duration_ms=1179
+2026-03-14T08:14:06.438Z level=ERROR service=search req=11b78b9 msg="request completed" duration_ms=1570
+2026-03-14T08:14:13.319Z level=WARN service=billing req=30c08f3 msg="retrying upstream call" duration_ms=516
+2026-03-14T08:14:21.041Z level=INFO service=billing-api req=1368f6 msg="connection reset by peer" duration_ms=1743
+2026-03-14T08:14:26.055Z level=INFO service=search req=e3b92a msg="queue depth high" duration_ms=1590
+2026-03-14T08:14:29.158Z level=DEBUG service=auth req=28cc59a msg="timeout contacting ledger" duration_ms=1222
+2026-03-14T08:14:33.001Z level=INFO service=search req=4771ce msg="invoice rendered" duration_ms=1261
+2026-03-14T08:14:40.243Z level=INFO service=search req=d72c2f msg="payment declined" duration_ms=1219
+2026-03-14T08:14:41.677Z level=INFO service=auth req=3655ec9 msg="connection reset by peer" duration_ms=1014
+2026-03-14T08:14:48.225Z level=DEBUG service=billing req=4d95528 msg="connection reset by peer" duration_ms=675
+2026-03-14T08:14:54.401Z level=INFO service=billing req=1dfdce6 msg="retrying upstream call" duration_ms=1862
+2026-03-14T08:15:02.906Z level=INFO service=billing-api req=2c48fe1 msg="invoice rendered" duration_ms=326
+2026-03-14T08:15:10.805Z level=ERROR service=billing req=34969e2 msg="payment declined" duration_ms=63
+2026-03-14T08:15:15.004Z level=INFO service=auth req=3f3f96a msg="request completed" duration_ms=1787
+2026-03-14T08:15:23.036Z level=INFO service=billing req=535ecb3 msg="user not found" duration_ms=1012
+2026-03-14T08:15:24.152Z level=ERROR service=auth req=295318d msg="retrying upstream call" duration_ms=2233
+2026-03-14T08:15:29.942Z level=INFO service=search req=1225bb1 msg="connection reset by peer" duration_ms=389
+2026-03-14T08:15:34.528Z level=DEBUG service=billing-api req=5f1ca94 msg="payment declined" duration_ms=1231
+2026-03-14T08:15:35.767Z level=INFO service=notifications req=4d2c21 msg="retrying upstream call" duration_ms=1560
+2026-03-14T08:15:38.254Z level=DEBUG service=billing-api req=479d4f4 msg="connection reset by peer" duration_ms=1991
+2026-03-14T08:15:42.282Z level=INFO service=auth req=17ea789 msg="payment declined" duration_ms=803
+2026-03-14T08:15:44.208Z level=ERROR service=billing req=e9889e msg="token refreshed" duration_ms=312
+2026-03-14T08:15:45.968Z level=WARN service=billing req=2def009 msg="timeout contacting ledger" duration_ms=1544
+2026-03-14T08:15:54.932Z level=DEBUG service=billing req=220ca12 msg="token refreshed" duration_ms=311
+2026-03-14T08:15:56.080Z level=DEBUG service=checkout req=3adf67a msg="invoice rendered" duration_ms=959
+2026-03-14T08:16:03.723Z level=DEBUG service=billing req=526594c msg="request completed" duration_ms=2101
+2026-03-14T08:16:09.595Z level=DEBUG service=billing req=3f0e302 msg="token refreshed" duration_ms=2027
+2026-03-14T08:16:10.054Z level=INFO service=search req=5b70bac msg="user not found" duration_ms=83
+2026-03-14T08:16:14.517Z level=DEBUG service=auth req=12a45ce msg="user not found" duration_ms=186
+2026-03-14T08:16:15.895Z level=DEBUG service=notifications req=534fcd7 msg="timeout contacting ledger" duration_ms=614
+2026-03-14T08:16:24.496Z level=WARN service=notifications req=235e1a8 msg="request completed" duration_ms=30
+2026-03-14T08:16:28.247Z level=DEBUG service=search req=27e3f2a msg="timeout contacting ledger" duration_ms=1600
+2026-03-14T08:16:33.463Z level=INFO service=billing-api req=31a468c msg="invoice rendered" duration_ms=807
+2026-03-14T08:16:34.390Z level=ERROR service=billing-api req=163c5f7 msg="retrying upstream call" duration_ms=1653
+2026-03-14T08:16:42.209Z level=INFO service=notifications req=5abc18 msg="user not found" duration_ms=2090
+2026-03-14T08:16:48.768Z level=INFO service=billing-api req=87ee0a msg="timeout contacting ledger" duration_ms=477
+2026-03-14T08:16:50.639Z level=ERROR service=billing req=391afef msg="retrying upstream call" duration_ms=1825
+2026-03-14T08:16:51.265Z level=INFO service=auth req=11e24c msg="payment declined" duration_ms=1214
+2026-03-14T08:16:54.910Z level=INFO service=checkout req=1f41bb0 msg="cache miss" duration_ms=1791
+2026-03-14T08:17:00.799Z level=WARN service=billing req=476d5ba msg="payment declined" duration_ms=1163
+2026-03-14T08:17:09.198Z level=INFO service=billing req=3075e1d msg="queue depth high" duration_ms=2118
+2026-03-14T08:17:11.301Z level=WARN service=billing-api req=123eb56 msg="timeout contacting ledger" duration_ms=2236
+2026-03-14T08:17:11.675Z level=ERROR service=billing req=1010879 msg="user not found" duration_ms=1874
+2026-03-14T08:17:16.669Z level=DEBUG service=search req=1b2cf84 msg="user not found" duration_ms=1446
+2026-03-14T08:17:23.695Z level=DEBUG service=auth req=4365750 msg="cache miss" duration_ms=1237
+2026-03-14T08:17:27.005Z level=ERROR service=checkout req=5c342b4 msg="user not found" duration_ms=1222
+2026-03-14T08:17:31.138Z level=DEBUG service=notifications req=3777767 msg="user not found" duration_ms=1686
+2026-03-14T08:17:36.894Z level=INFO service=checkout req=1bc0a19 msg="queue depth high" duration_ms=1989
+2026-03-14T08:17:42.437Z level=DEBUG service=search req=114713b msg="timeout contacting ledger" duration_ms=709
+2026-03-14T08:17:42.596Z level=WARN service=notifications req=1ea2cce msg="retrying upstream call" duration_ms=1424
+2026-03-14T08:17:49.265Z level=DEBUG service=notifications req=451b444 msg="queue depth high" duration_ms=1755
+2026-03-14T08:17:57.523Z level=ERROR service=billing req=2121673 msg="retrying upstream call" duration_ms=729
+2026-03-14T08:17:59.051Z level=WARN service=auth req=46e6876 msg="payment declined" duration_ms=295
+2026-03-14T08:18:05.057Z level=INFO service=search req=2f6a611 msg="user not found" duration_ms=1034
+2026-03-14T08:18:13.393Z level=DEBUG service=notifications req=2469d96 msg="invoice rendered" duration_ms=2194
+2026-03-14T08:18:16.376Z level=INFO service=billing req=16658e3 msg="user not found" duration_ms=628
+2026-03-14T08:18:24.882Z level=WARN service=billing req=143d13 msg="retrying upstream call" duration_ms=1791
+2026-03-14T08:18:31.820Z level=WARN service=billing-api req=1db69aa msg="connection reset by peer" duration_ms=403
+2026-03-14T08:18:35.928Z level=WARN service=billing-api req=2c346b7 msg="cache miss" duration_ms=669
+2026-03-14T08:18:38.454Z level=DEBUG service=checkout req=43af3c4 msg="invoice rendered" duration_ms=1764
+2026-03-14T08:18:39.153Z level=INFO service=checkout req=23eba03 msg="invoice rendered" duration_ms=523
+2026-03-14T08:18:46.769Z level=WARN service=checkout req=2e78154 msg="user not found" duration_ms=5
+2026-03-14T08:18:53.052Z level=WARN service=notifications req=41a807e msg="user not found" duration_ms=517
+2026-03-14T08:19:00.353Z level=INFO service=search req=127f6b4 msg="invoice rendered" duration_ms=129
+2026-03-14T08:19:06.162Z level=INFO service=auth req=3f6431 msg="request completed" duration_ms=79
+2026-03-14T08:19:09.178Z level=INFO service=billing req=3e0eb74 msg="request completed" duration_ms=2112
+2026-03-14T08:19:15.078Z level=DEBUG service=checkout req=2ca724b msg="user not found" duration_ms=1510
+2026-03-14T08:19:20.826Z level=WARN service=billing-api req=22624e msg="request completed" duration_ms=1239
+2026-03-14T08:19:20.881Z level=INFO service=notifications req=21c235b msg="queue depth high" duration_ms=1624
+2026-03-14T08:19:22.985Z level=INFO service=billing req=392692a msg="invoice rendered" duration_ms=10
+2026-03-14T08:19:26.442Z level=WARN service=billing req=5010f4d msg="user not found" duration_ms=1857
+2026-03-14T08:19:32.374Z level=INFO service=billing-api req=29ff38 msg="payment declined" duration_ms=55
+2026-03-14T08:19:37.136Z level=DEBUG service=billing req=bf7cd3 msg="connection reset by peer" duration_ms=1712
+2026-03-14T08:19:38.132Z level=INFO service=auth req=1eb1c69 msg="invoice rendered" duration_ms=1841
+2026-03-14T08:19:41.557Z level=DEBUG service=checkout req=2eac9d6 msg="retrying upstream call" duration_ms=44
+2026-03-14T08:19:42.035Z level=INFO service=auth req=5e664f6 msg="user not found" duration_ms=1927
+2026-03-14T08:19:49.571Z level=INFO service=notifications req=1d03738 msg="user not found" duration_ms=2386
+2026-03-14T08:19:57.760Z level=DEBUG service=auth req=3a79df8 msg="connection reset by peer" duration_ms=97
+2026-03-14T08:20:00.849Z level=INFO service=checkout req=4b4ae1f msg="request completed" duration_ms=2000
+2026-03-14T08:20:07.288Z level=INFO service=notifications req=a4d73d msg="cache miss" duration_ms=1256
+2026-03-14T08:20:12.392Z level=ERROR service=billing-api req=412074f msg="invoice rendered" duration_ms=2015
+2026-03-14T08:20:12.769Z level=DEBUG service=search req=4903997 msg="retrying upstream call" duration_ms=1727
+2026-03-14T08:20:21.110Z level=WARN service=search req=14d273d msg="cache miss" duration_ms=2012
+2026-03-14T08:20:22.285Z level=WARN service=billing-api req=1590d97 msg="request completed" duration_ms=136
+2026-03-14T08:20:27.752Z level=ERROR service=billing req=1e0d3bb msg="payment declined" duration_ms=310
+2026-03-14T08:20:33.228Z level=ERROR service=notifications req=3aeed6c msg="request completed" duration_ms=1213
+2026-03-14T08:20:33.505Z level=INFO service=notifications req=4e3c7b6 msg="connection reset by peer" duration_ms=1905
+2026-03-14T08:20:38.291Z level=ERROR service=notifications req=31313ce msg="token refreshed" duration_ms=156
+2026-03-14T08:20:46.839Z level=DEBUG service=checkout req=cca250 msg="request completed" duration_ms=1699
+2026-03-14T08:20:49.026Z level=ERROR service=search req=22407c5 msg="cache miss" duration_ms=285
+2026-03-14T08:20:49.627Z level=DEBUG service=billing req=2935e63 msg="retrying upstream call" duration_ms=521
+2026-03-14T08:20:56.334Z level=DEBUG service=auth req=597002b msg="payment declined" duration_ms=1872
+2026-03-14T08:20:58.342Z level=DEBUG service=notifications req=18ff598 msg="invoice rendered" duration_ms=1610
+2026-03-14T08:21:02.462Z level=INFO service=notifications req=216e3b6 msg="invoice rendered" duration_ms=1906
+2026-03-14T08:21:11.047Z level=INFO service=billing req=1468260 msg="user not found" duration_ms=97
+2026-03-14T08:21:12.390Z level=INFO service=checkout req=347b9ac msg="request completed" duration_ms=788
+2026-03-14T08:21:20.160Z level=ERROR service=auth req=490d677 msg="retrying upstream call" duration_ms=1480
+2026-03-14T08:21:21.388Z level=INFO service=auth req=3a339ef msg="cache miss" duration_ms=1379
+2026-03-14T08:21:21.912Z level=INFO service=billing req=24ead1d msg="user not found" duration_ms=1509
+2026-03-14T08:21:29.927Z level=ERROR service=checkout req=4d91b86 msg="user not found" duration_ms=110
+2026-03-14T08:21:30.165Z level=WARN service=search req=12f8b8a msg="request completed" duration_ms=1723
+2026-03-14T08:21:34.405Z level=DEBUG service=search req=1978252 msg="request completed" duration_ms=201
+2026-03-14T08:21:38.943Z level=DEBUG service=auth req=448029c msg="retrying upstream call" duration_ms=1741
+2026-03-14T08:21:45.366Z level=DEBUG service=billing req=29bf68a msg="queue depth high" duration_ms=992
+2026-03-14T08:21:46.135Z level=DEBUG service=notifications req=1e9a9d2 msg="payment declined" duration_ms=241
+2026-03-14T08:21:51.066Z level=INFO service=search req=4bd2ef4 msg="invoice rendered" duration_ms=2143
+2026-03-14T08:21:54.927Z level=ERROR service=search req=1a6ccd8 msg="connection reset by peer" duration_ms=2146
+2026-03-14T08:21:58.840Z level=DEBUG service=search req=f13763 msg="cache miss" duration_ms=989
+2026-03-14T08:22:02.365Z level=WARN service=auth req=13edb52 msg="user not found" duration_ms=1534
+2026-03-14T08:22:03.901Z level=WARN service=auth req=3ade512 msg="payment declined" duration_ms=307
+2026-03-14T08:22:11.709Z level=INFO service=checkout req=174eb15 msg="payment declined" duration_ms=1262
+2026-03-14T08:22:12.820Z level=WARN service=billing-api req=3a10ca9 msg="user not found" duration_ms=1353
+2026-03-14T08:22:19.070Z level=DEBUG service=billing req=2435b60 msg="cache miss" duration_ms=750
+2026-03-14T08:22:25.838Z level=ERROR service=auth req=51de2ae msg="retrying upstream call" duration_ms=1597
+2026-03-14T08:22:34.533Z level=WARN service=search req=3c80258 msg="payment declined" duration_ms=598
+2026-03-14T08:22:39.306Z level=WARN service=search req=137890f msg="queue depth high" duration_ms=882
+2026-03-14T08:22:42.552Z level=ERROR service=auth req=2d200c msg="cache miss" duration_ms=2237
+2026-03-14T08:22:44.594Z level=WARN service=notifications req=1b255d1 msg="connection reset by peer" duration_ms=596
+2026-03-14T08:22:51.765Z level=INFO service=notifications req=2590bb1 msg="cache miss" duration_ms=2092
+2026-03-14T08:22:58.227Z level=INFO service=search req=43bb308 msg="retrying upstream call" duration_ms=2368
+2026-03-14T08:23:00.307Z level=INFO service=notifications req=36d66f9 msg="retrying upstream call" duration_ms=2486
+2026-03-14T08:23:08.151Z level=DEBUG service=auth req=44c3c76 msg="request completed" duration_ms=629
+2026-03-14T08:23:13.284Z level=INFO service=billing req=2965b84 msg="user not found" duration_ms=1759
+2026-03-14T08:23:14.193Z level=INFO service=auth req=40e38cf msg="cache miss" duration_ms=1939
+2026-03-14T08:23:21.934Z level=ERROR service=notifications req=1df78cd msg="request completed" duration_ms=1202
+2026-03-14T08:23:24.589Z level=ERROR service=billing-api req=4742c80 msg="user not found" duration_ms=1331
+2026-03-14T08:23:26.037Z level=WARN service=notifications req=475d547 msg="request completed" duration_ms=1293
+2026-03-14T08:23:30.825Z level=ERROR service=search req=57747a msg="cache miss" duration_ms=960
+2026-03-14T08:23:31.853Z level=INFO service=billing req=18d951f msg="connection reset by peer" duration_ms=2436
+2026-03-14T08:23:32.448Z level=DEBUG service=search req=5deaf26 msg="timeout contacting ledger" duration_ms=2070
+2026-03-14T08:23:37.588Z level=INFO service=notifications req=273e3c2 msg="request completed" duration_ms=152
+2026-03-14T08:23:39.087Z level=WARN service=billing req=daf23 msg="connection reset by peer" duration_ms=2004
+2026-03-14T08:23:39.452Z level=INFO service=search req=e42eb7 msg="queue depth high" duration_ms=59
+2026-03-14T08:23:41.946Z level=INFO service=search req=32e0f1b msg="user not found" duration_ms=164
+2026-03-14T08:23:50.225Z level=WARN service=checkout req=3520f91 msg="cache miss" duration_ms=1576
+2026-03-14T08:23:58.390Z level=ERROR service=checkout req=4e3dda5 msg="cache miss" duration_ms=859
+2026-03-14T08:24:02.988Z level=INFO service=notifications req=5e982fa msg="user not found" duration_ms=2401
+2026-03-14T08:24:09.569Z level=ERROR service=auth req=5a5bf7b msg="invoice rendered" duration_ms=786
+2026-03-14T08:24:17.204Z level=DEBUG service=checkout req=487f56c msg="token refreshed" duration_ms=481
+2026-03-14T08:24:23.912Z level=INFO service=notifications req=3418a7e msg="connection reset by peer" duration_ms=549
+2026-03-14T08:24:28.514Z level=INFO service=notifications req=18a5b8f msg="connection reset by peer" duration_ms=759
+2026-03-14T08:24:28.824Z level=ERROR service=notifications req=5aaf595 msg="cache miss" duration_ms=9
+2026-03-14T08:24:34.350Z level=INFO service=notifications req=2bc17b9 msg="retrying upstream call" duration_ms=1416
+2026-03-14T08:24:42.150Z level=DEBUG service=billing-api req=59ecb08 msg="payment declined" duration_ms=700
+2026-03-14T08:24:42.903Z level=INFO service=billing req=5e3d6eb msg="retrying upstream call" duration_ms=2125
+2026-03-14T08:24:51.176Z level=INFO service=billing req=312b2a4 msg="request completed" duration_ms=1944
+2026-03-14T08:24:55.167Z level=DEBUG service=billing-api req=57b04ed msg="cache miss" duration_ms=2124
+2026-03-14T08:24:56.968Z level=ERROR service=notifications req=1a48cfd msg="retrying upstream call" duration_ms=719
+2026-03-14T08:25:01.638Z level=INFO service=notifications req=d4ced4 msg="user not found" duration_ms=1861
+2026-03-14T08:25:09.934Z level=INFO service=auth req=5e4942f msg="token refreshed" duration_ms=1403
+2026-03-14T08:25:10.220Z level=DEBUG service=search req=56712c1 msg="cache miss" duration_ms=580
+2026-03-14T08:25:16.618Z level=INFO service=auth req=19b2871 msg="cache miss" duration_ms=2496
+2026-03-14T08:25:18.791Z level=DEBUG service=notifications req=45060cc msg="cache miss" duration_ms=2253
+2026-03-14T08:25:27.398Z level=INFO service=billing-api req=3321899 msg="queue depth high" duration_ms=193
+2026-03-14T08:25:30.608Z level=DEBUG service=notifications req=4a78d30 msg="cache miss" duration_ms=199
+2026-03-14T08:25:36.549Z level=WARN service=auth req=89103a msg="invoice rendered" duration_ms=115
+2026-03-14T08:25:42.390Z level=WARN service=notifications req=4561281 msg="token refreshed" duration_ms=150
+2026-03-14T08:25:45.567Z level=INFO service=billing req=4a17d04 msg="invoice rendered" duration_ms=797
+2026-03-14T08:25:54.478Z level=INFO service=billing req=357d5a7 msg="token refreshed" duration_ms=802
+2026-03-14T08:25:58.919Z level=ERROR service=search req=112b658 msg="request completed" duration_ms=1479
+2026-03-14T08:26:03.482Z level=WARN service=notifications req=2feef48 msg="connection reset by peer" duration_ms=1960
+2026-03-14T08:26:07.213Z level=WARN service=checkout req=a9053c msg="token refreshed" duration_ms=1664
+2026-03-14T08:26:14.200Z level=INFO service=auth req=3935283 msg="queue depth high" duration_ms=1018
+2026-03-14T08:26:19.092Z level=INFO service=billing req=60663c msg="invoice rendered" duration_ms=1266
+2026-03-14T08:26:22.539Z level=INFO service=billing req=19d346b msg="queue depth high" duration_ms=854
+2026-03-14T08:26:25.472Z level=WARN service=billing-api req=561e254 msg="token refreshed" duration_ms=232
+2026-03-14T08:26:32.380Z level=INFO service=search req=7851a6 msg="timeout contacting ledger" duration_ms=967
+2026-03-14T08:26:40.933Z level=DEBUG service=billing req=4dd6bf8 msg="queue depth high" duration_ms=757
+2026-03-14T08:26:41.334Z level=INFO service=search req=18016cd msg="timeout contacting ledger" duration_ms=1041
+2026-03-14T08:26:48.764Z level=INFO service=search req=9c48f1 msg="user not found" duration_ms=248
+2026-03-14T08:26:51.709Z level=INFO service=billing req=41318d5 msg="user not found" duration_ms=1550
+2026-03-14T08:26:58.988Z level=DEBUG service=checkout req=340fdbe msg="request completed" duration_ms=643
+2026-03-14T08:27:05.438Z level=WARN service=auth req=467985e msg="cache miss" duration_ms=1671
+2026-03-14T08:27:11.245Z level=WARN service=search req=839e60 msg="retrying upstream call" duration_ms=2188
+2026-03-14T08:27:14.348Z level=DEBUG service=billing req=3d35a70 msg="connection reset by peer" duration_ms=894
+2026-03-14T08:27:23.002Z level=INFO service=checkout req=187548e msg="connection reset by peer" duration_ms=1971
+2026-03-14T08:27:25.400Z level=ERROR service=auth req=b5e3c6 msg="cache miss" duration_ms=1847
+2026-03-14T08:27:28.596Z level=WARN service=notifications req=2fa102e msg="payment declined" duration_ms=721
+2026-03-14T08:27:32.663Z level=INFO service=billing-api req=4a6dd00 msg="invoice rendered" duration_ms=1880
+2026-03-14T08:27:39.469Z level=INFO service=search req=2b08ea msg="token refreshed" duration_ms=1133
+2026-03-14T08:27:41.240Z level=INFO service=notifications req=3b969e4 msg="payment declined" duration_ms=383
+2026-03-14T08:27:49.330Z level=INFO service=notifications req=38c782f msg="user not found" duration_ms=994
+2026-03-14T08:27:55.184Z level=INFO service=auth req=3a0597d msg="payment declined" duration_ms=2420
+2026-03-14T08:27:57.022Z level=ERROR service=search req=4e600c8 msg="user not found" duration_ms=2141
+2026-03-14T08:27:58.032Z level=INFO service=billing req=5e47d2 msg="payment declined" duration_ms=1467
+2026-03-14T08:28:01.910Z level=INFO service=notifications req=2cc2ecb msg="connection reset by peer" duration_ms=2315
+2026-03-14T08:28:06.811Z level=INFO service=billing req=42e73f8 msg="user not found" duration_ms=1161
+2026-03-14T08:28:06.937Z level=WARN service=billing req=1a956a msg="cache miss" duration_ms=692
+2026-03-14T08:28:12.151Z level=WARN service=billing req=59ebdfd msg="retrying upstream call" duration_ms=1762
+2026-03-14T08:28:17.887Z level=INFO service=auth req=a03cbb msg="timeout contacting ledger" duration_ms=1423
+2026-03-14T08:28:19.574Z level=INFO service=auth req=32248a6 msg="token refreshed" duration_ms=146
+2026-03-14T08:28:21.127Z level=WARN service=auth req=3697d23 msg="user not found" duration_ms=1830
+2026-03-14T08:28:25.370Z level=INFO service=billing-api req=314af92 msg="user not found" duration_ms=1201
+2026-03-14T08:28:30.727Z level=INFO service=notifications req=3fd60ca msg="timeout contacting ledger" duration_ms=2125
+2026-03-14T08:28:30.988Z level=WARN service=notifications req=ca0ee1 msg="timeout contacting ledger" duration_ms=1001
+2026-03-14T08:28:37.562Z level=INFO service=notifications req=57ea47d msg="token refreshed" duration_ms=1295
+2026-03-14T08:28:38.945Z level=INFO service=notifications req=6e63ab msg="user not found" duration_ms=2416
+2026-03-14T08:28:40.470Z level=INFO service=notifications req=547d3e3 msg="user not found" duration_ms=1047
+2026-03-14T08:28:46.582Z level=INFO service=search req=3adfb4a msg="user not found" duration_ms=1049
+2026-03-14T08:28:49.674Z level=INFO service=checkout req=4e42aa3 msg="token refreshed" duration_ms=835
+2026-03-14T08:28:57.257Z level=INFO service=notifications req=4bcbb66 msg="cache miss" duration_ms=2488
+2026-03-14T08:28:59.274Z level=INFO service=billing req=55504ab msg="payment declined" duration_ms=2401
+2026-03-14T08:29:00.842Z level=WARN service=auth req=298ecd2 msg="queue depth high" duration_ms=378
+2026-03-14T08:29:09.112Z level=WARN service=search req=52b6c89 msg="retrying upstream call" duration_ms=1104
+2026-03-14T08:29:16.833Z level=WARN service=notifications req=33ebd msg="connection reset by peer" duration_ms=1653
+2026-03-14T08:29:19.813Z level=INFO service=billing-api req=44edda6 msg="invoice rendered" duration_ms=1928
+2026-03-14T08:29:27.451Z level=INFO service=billing req=1334a57 msg="user not found" duration_ms=2498
+2026-03-14T08:29:32.889Z level=INFO service=auth req=473e25e msg="request completed" duration_ms=224
+2026-03-14T08:29:34.599Z level=DEBUG service=notifications req=1185b5d msg="connection reset by peer" duration_ms=927
+2026-03-14T08:29:36.227Z level=INFO service=auth req=32c6de6 msg="invoice rendered" duration_ms=1773
+2026-03-14T08:29:42.212Z level=INFO service=notifications req=485e1b0 msg="user not found" duration_ms=1335
+2026-03-14T08:29:45.038Z level=INFO service=billing req=370739f msg="queue depth high" duration_ms=285
+2026-03-14T08:29:48.395Z level=INFO service=billing req=43662a2 msg="user not found" duration_ms=637
+2026-03-14T08:29:55.980Z level=WARN service=billing req=240b1e0 msg="connection reset by peer" duration_ms=884
+2026-03-14T08:30:02.210Z level=INFO service=billing-api req=28136da msg="retrying upstream call" duration_ms=200
+2026-03-14T08:30:08.155Z level=ERROR service=notifications req=926474 msg="token refreshed" duration_ms=2285
+2026-03-14T08:30:13.633Z level=INFO service=auth req=451b53b msg="token refreshed" duration_ms=1227
+2026-03-14T08:30:15.126Z level=WARN service=notifications req=196e192 msg="retrying upstream call" duration_ms=2202
+2026-03-14T08:30:18.594Z level=DEBUG service=billing req=54e8acc msg="queue depth high" duration_ms=216
+2026-03-14T08:30:21.668Z level=INFO service=billing-api req=593a079 msg="cache miss" duration_ms=439
+2026-03-14T08:30:26.962Z level=DEBUG service=notifications req=3a94879 msg="user not found" duration_ms=1603
+2026-03-14T08:30:34.130Z level=WARN service=billing-api req=1d7f725 msg="retrying upstream call" duration_ms=652
+2026-03-14T08:30:38.914Z level=WARN service=notifications req=2bf1dc6 msg="connection reset by peer" duration_ms=1014
+2026-03-14T08:30:41.480Z level=INFO service=auth req=2494396 msg="queue depth high" duration_ms=403
+2026-03-14T08:30:49.512Z level=WARN service=billing req=54703ca msg="user not found" duration_ms=1155
+2026-03-14T08:30:55.848Z level=INFO service=auth req=547d045 msg="retrying upstream call" duration_ms=2415
+2026-03-14T08:30:57.449Z level=DEBUG service=checkout req=5bf6ca9 msg="user not found" duration_ms=1187
+2026-03-14T08:30:59.254Z level=INFO service=auth req=ab6273 msg="connection reset by peer" duration_ms=398
+2026-03-14T08:31:05.109Z level=INFO service=search req=5840e65 msg="timeout contacting ledger" duration_ms=1215
+2026-03-14T08:31:09.896Z level=ERROR service=notifications req=4fea126 msg="payment declined" duration_ms=971
+2026-03-14T08:31:14.634Z level=INFO service=checkout req=11ff356 msg="queue depth high" duration_ms=1826
+2026-03-14T08:31:18.010Z level=ERROR service=notifications req=8c1564 msg="queue depth high" duration_ms=2373
+2026-03-14T08:31:20.776Z level=INFO service=notifications req=2d72b88 msg="queue depth high" duration_ms=2156
+2026-03-14T08:31:24.128Z level=INFO service=notifications req=4ee5757 msg="connection reset by peer" duration_ms=1860
+2026-03-14T08:31:25.179Z level=WARN service=notifications req=e052a2 msg="invoice rendered" duration_ms=1495
+2026-03-14T08:31:26.200Z level=INFO service=auth req=4f606de msg="token refreshed" duration_ms=1844
+2026-03-14T08:31:33.803Z level=INFO service=checkout req=4735baf msg="queue depth high" duration_ms=103
+2026-03-14T08:31:41.504Z level=INFO service=checkout req=32676ee msg="queue depth high" duration_ms=238
+2026-03-14T08:31:45.611Z level=INFO service=notifications req=402f3c5 msg="request completed" duration_ms=1526
+2026-03-14T08:31:53.519Z level=WARN service=billing req=1375310 msg="retrying upstream call" duration_ms=677
+2026-03-14T08:31:59.397Z level=DEBUG service=auth req=2920cfc msg="queue depth high" duration_ms=937
+2026-03-14T08:32:03.555Z level=INFO service=checkout req=3b8055d msg="token refreshed" duration_ms=1766
+2026-03-14T08:32:07.927Z level=INFO service=billing req=4d809ee msg="request completed" duration_ms=846
+2026-03-14T08:32:09.697Z level=INFO service=billing req=cd8ae8 msg="cache miss" duration_ms=703
+2026-03-14T08:32:17.048Z level=INFO service=search req=56f9b4 msg="queue depth high" duration_ms=2385
+2026-03-14T08:32:22.818Z level=INFO service=billing req=b3586d msg="user not found" duration_ms=1372
+2026-03-14T08:32:27.064Z level=ERROR service=search req=1ccb159 msg="connection reset by peer" duration_ms=865
+2026-03-14T08:32:33.268Z level=INFO service=auth req=4f9c669 msg="request completed" duration_ms=1763
+2026-03-14T08:32:35.526Z level=WARN service=notifications req=4571ebc msg="request completed" duration_ms=1349
+2026-03-14T08:32:37.976Z level=WARN service=billing req=3ef93fe msg="connection reset by peer" duration_ms=1071
+2026-03-14T08:32:43.489Z level=DEBUG service=notifications req=56cdd3d msg="token refreshed" duration_ms=536
+2026-03-14T08:32:49.663Z level=ERROR service=checkout req=24fa7a2 msg="user not found" duration_ms=125
+2026-03-14T08:32:52.549Z level=DEBUG service=billing-api req=4b6e8b msg="invoice rendered" duration_ms=37
+2026-03-14T08:32:58.549Z level=INFO service=billing-api req=3d86dca msg="retrying upstream call" duration_ms=2089
+2026-03-14T08:33:06.871Z level=ERROR service=auth req=779c35 msg="timeout contacting ledger" duration_ms=959
+2026-03-14T08:33:13.292Z level=INFO service=search req=5b8d634 msg="token refreshed" duration_ms=474
+2026-03-14T08:33:22.054Z level=INFO service=search req=9909ce msg="payment declined" duration_ms=2495
+2026-03-14T08:33:23.967Z level=WARN service=auth req=481106f msg="token refreshed" duration_ms=1150
+2026-03-14T08:33:25.683Z level=INFO service=search req=5abd15b msg="timeout contacting ledger" duration_ms=288
+2026-03-14T08:33:32.454Z level=DEBUG service=notifications req=751c95 msg="timeout contacting ledger" duration_ms=1030
+2026-03-14T08:33:37.065Z level=WARN service=auth req=4f6c393 msg="retrying upstream call" duration_ms=2432
+2026-03-14T08:33:37.448Z level=ERROR service=notifications req=598ccd msg="token refreshed" duration_ms=1026
+2026-03-14T08:33:39.437Z level=INFO service=auth req=f40e50 msg="timeout contacting ledger" duration_ms=1915
+2026-03-14T08:33:42.933Z level=WARN service=checkout req=4826dcc msg="connection reset by peer" duration_ms=1440
+2026-03-14T08:33:49.511Z level=DEBUG service=auth req=b96c77 msg="timeout contacting ledger" duration_ms=51
+2026-03-14T08:33:57.041Z level=INFO service=billing req=227b931 msg="timeout contacting ledger" duration_ms=1951
+2026-03-14T08:34:04.794Z level=INFO service=auth req=65c73d msg="timeout contacting ledger" duration_ms=1271
+2026-03-14T08:34:08.601Z level=INFO service=checkout req=1d8834f msg="retrying upstream call" duration_ms=1636
+2026-03-14T08:34:16.087Z level=INFO service=billing req=f95808 msg="cache miss" duration_ms=939
+2026-03-14T08:34:16.629Z level=INFO service=billing-api req=1bc3a1f msg="payment declined" duration_ms=203
+2026-03-14T08:34:24.190Z level=ERROR service=search req=4639a67 msg="connection reset by peer" duration_ms=1846
+2026-03-14T08:34:26.485Z level=INFO service=notifications req=412ce64 msg="connection reset by peer" duration_ms=1182
+2026-03-14T08:34:30.825Z level=INFO service=billing-api req=10a4972 msg="request completed" duration_ms=1517
+2026-03-14T08:34:39.611Z level=INFO service=search req=1b53fd msg="cache miss" duration_ms=1389
+2026-03-14T08:34:44.106Z level=ERROR service=auth req=16d195d msg="connection reset by peer" duration_ms=443
+2026-03-14T08:34:44.518Z level=ERROR service=auth req=fb30d9 msg="retrying upstream call" duration_ms=930
+2026-03-14T08:34:47.595Z level=ERROR service=billing req=4c0788a msg="token refreshed" duration_ms=2208
+2026-03-14T08:34:53.038Z level=DEBUG service=search req=5a2bf9a msg="invoice rendered" duration_ms=1546
+2026-03-14T08:34:59.083Z level=ERROR service=notifications req=5a9bd8a msg="cache miss" duration_ms=2376
+2026-03-14T08:35:02.324Z level=ERROR service=auth req=45c806f msg="connection reset by peer" duration_ms=2299
+2026-03-14T08:35:08.367Z level=ERROR service=notifications req=2e2125b msg="queue depth high" duration_ms=1896
+2026-03-14T08:35:16.961Z level=DEBUG service=billing req=4c423b2 msg="cache miss" duration_ms=1824
+2026-03-14T08:35:17.789Z level=INFO service=notifications req=bb6ca7 msg="token refreshed" duration_ms=2321
+2026-03-14T08:35:20.365Z level=INFO service=auth req=1ffd2bb msg="queue depth high" duration_ms=1579
+2026-03-14T08:35:21.027Z level=WARN service=auth req=107e85c msg="token refreshed" duration_ms=855
+2026-03-14T08:35:22.859Z level=INFO service=notifications req=3c7ea3b msg="request completed" duration_ms=470
+2026-03-14T08:35:24.993Z level=INFO service=search req=45f8ba msg="token refreshed" duration_ms=2489
+2026-03-14T08:35:31.940Z level=INFO service=notifications req=386599e msg="retrying upstream call" duration_ms=154
+2026-03-14T08:35:33.991Z level=INFO service=search req=51c32a7 msg="payment declined" duration_ms=1857
+2026-03-14T08:35:37.295Z level=INFO service=search req=4100ceb msg="cache miss" duration_ms=1397
+2026-03-14T08:35:43.477Z level=DEBUG service=auth req=13d9f7f msg="payment declined" duration_ms=735
+2026-03-14T08:35:51.105Z level=DEBUG service=billing req=b1c4d4 msg="queue depth high" duration_ms=2047
+2026-03-14T08:35:57.038Z level=INFO service=auth req=d4c7d9 msg="token refreshed" duration_ms=518
+2026-03-14T08:36:02.526Z level=WARN service=billing req=424773b msg="timeout contacting ledger" duration_ms=232
+2026-03-14T08:36:08.253Z level=ERROR service=billing req=53f207b msg="cache miss" duration_ms=281
+2026-03-14T08:36:12.999Z level=DEBUG service=search req=25ce275 msg="cache miss" duration_ms=211
+2026-03-14T08:36:19.377Z level=ERROR service=billing req=2b40060 msg="queue depth high" duration_ms=1192
+2026-03-14T08:36:21.472Z level=WARN service=checkout req=4e9d5fa msg="invoice rendered" duration_ms=2405
+2026-03-14T08:36:28.664Z level=WARN service=billing-api req=1b091e6 msg="user not found" duration_ms=1018
+2026-03-14T08:36:32.302Z level=ERROR service=search req=149919e msg="payment declined" duration_ms=97
+2026-03-14T08:36:34.885Z level=ERROR service=billing-api req=60070b msg="connection reset by peer" duration_ms=473
+2026-03-14T08:36:35.329Z level=DEBUG service=auth req=48b10d msg="token refreshed" duration_ms=588
+2026-03-14T08:36:39.806Z level=INFO service=checkout req=5c603e6 msg="user not found" duration_ms=1738
+2026-03-14T08:36:48.718Z level=INFO service=billing-api req=3a46787 msg="payment declined" duration_ms=1042
+2026-03-14T08:36:53.323Z level=DEBUG service=search req=1d7648a msg="payment declined" duration_ms=1177
+2026-03-14T08:36:56.023Z level=DEBUG service=search req=3eb7815 msg="retrying upstream call" duration_ms=362
+2026-03-14T08:36:56.790Z level=DEBUG service=auth req=4e69457 msg="timeout contacting ledger" duration_ms=1208
+2026-03-14T08:37:04.960Z level=WARN service=checkout req=796ed7 msg="user not found" duration_ms=825
+2026-03-14T08:37:06.225Z level=ERROR service=checkout req=45c63b7 msg="retrying upstream call" duration_ms=1131
+2026-03-14T08:37:11.615Z level=INFO service=search req=416e61c msg="cache miss" duration_ms=698
+2026-03-14T08:37:16.000Z level=DEBUG service=billing-api req=b9eebd msg="retrying upstream call" duration_ms=1821
+2026-03-14T08:37:18.049Z level=WARN service=search req=4d65608 msg="user not found" duration_ms=1902
+2026-03-14T08:37:22.957Z level=DEBUG service=billing req=567ef7a msg="retrying upstream call" duration_ms=2423
+2026-03-14T08:37:31.497Z level=INFO service=billing-api req=26ba65f msg="token refreshed" duration_ms=713
+2026-03-14T08:37:37.388Z level=INFO service=checkout req=9c7428 msg="cache miss" duration_ms=925
+2026-03-14T08:37:41.379Z level=INFO service=notifications req=3a22537 msg="request completed" duration_ms=2429
+2026-03-14T08:37:41.664Z level=INFO service=auth req=3321ca9 msg="invoice rendered" duration_ms=1219
+2026-03-14T08:37:47.458Z level=ERROR service=checkout req=582b890 msg="queue depth high" duration_ms=884
+2026-03-14T08:37:50.092Z level=INFO service=auth req=2e09991 msg="timeout contacting ledger" duration_ms=1197
+2026-03-14T08:37:50.277Z level=INFO service=notifications req=33b5054 msg="queue depth high" duration_ms=993
+2026-03-14T08:37:58.584Z level=DEBUG service=checkout req=2e81c5b msg="connection reset by peer" duration_ms=709
+2026-03-14T08:38:00.140Z level=INFO service=billing-api req=861032 msg="queue depth high" duration_ms=2486
+2026-03-14T08:38:04.462Z level=WARN service=billing req=ea5567 msg="payment declined" duration_ms=2243
+2026-03-14T08:38:05.995Z level=WARN service=notifications req=3194ded msg="connection reset by peer" duration_ms=334
+2026-03-14T08:38:12.980Z level=ERROR service=notifications req=1b2b4f4 msg="timeout contacting ledger" duration_ms=1576
+2026-03-14T08:38:20.263Z level=INFO service=billing-api req=807d97 msg="token refreshed" duration_ms=1797
+2026-03-14T08:38:29.026Z level=INFO service=notifications req=58dff93 msg="cache miss" duration_ms=1718
+2026-03-14T08:38:29.344Z level=WARN service=checkout req=5eb469d msg="timeout contacting ledger" duration_ms=2406
+2026-03-14T08:38:33.707Z level=INFO service=billing-api req=82c098 msg="cache miss" duration_ms=784
+2026-03-14T08:38:39.260Z level=WARN service=billing req=1f68bd2 msg="payment declined" duration_ms=471
+2026-03-14T08:38:46.786Z level=INFO service=checkout req=182c9f5 msg="connection reset by peer" duration_ms=452
+2026-03-14T08:38:50.531Z level=INFO service=search req=23e9765 msg="retrying upstream call" duration_ms=1133
+2026-03-14T08:38:59.469Z level=DEBUG service=billing req=35c7a56 msg="cache miss" duration_ms=1041
+2026-03-14T08:39:02.877Z level=INFO service=checkout req=378a809 msg="queue depth high" duration_ms=2250
+2026-03-14T08:39:07.806Z level=WARN service=search req=3d8111c msg="user not found" duration_ms=242
+2026-03-14T08:39:10.226Z level=INFO service=billing req=293f805 msg="cache miss" duration_ms=1702
+2026-03-14T08:39:12.277Z level=DEBUG service=auth req=337f3c7 msg="retrying upstream call" duration_ms=772
+2026-03-14T08:39:12.609Z level=WARN service=auth req=1902c2 msg="retrying upstream call" duration_ms=869
+2026-03-14T08:39:13.284Z level=WARN service=billing-api req=1f496e0 msg="request completed" duration_ms=224
+2026-03-14T08:39:14.170Z level=INFO service=billing req=40923dc msg="invoice rendered" duration_ms=2213
+2026-03-14T08:39:15.192Z level=INFO service=auth req=4be7646 msg="token refreshed" duration_ms=1511
+2026-03-14T08:39:23.942Z level=ERROR service=notifications req=2ddf182 msg="connection reset by peer" duration_ms=447
+2026-03-14T08:39:28.171Z level=ERROR service=billing req=5d5b887 msg="user not found" duration_ms=490
+2026-03-14T08:39:36.225Z level=ERROR service=billing-api req=3cf0007 msg="cache miss" duration_ms=1704
+2026-03-14T08:39:44.763Z level=WARN service=notifications req=474e2a4 msg="payment declined" duration_ms=50
+2026-03-14T08:39:51.541Z level=INFO service=notifications req=3d80199 msg="payment declined" duration_ms=2238
+2026-03-14T08:39:56.389Z level=DEBUG service=checkout req=53f46a4 msg="token refreshed" duration_ms=380
+2026-03-14T08:40:01.399Z level=DEBUG service=billing-api req=3a1abd msg="request completed" duration_ms=1018
+2026-03-14T08:40:06.025Z level=WARN service=auth req=2fd3820 msg="token refreshed" duration_ms=673
+2026-03-14T08:40:13.193Z level=INFO service=auth req=10b4aba msg="request completed" duration_ms=302
+2026-03-14T08:40:16.155Z level=INFO service=search req=3af70ef msg="retrying upstream call" duration_ms=232
+2026-03-14T08:40:20.843Z level=WARN service=auth req=4a08973 msg="timeout contacting ledger" duration_ms=724
+2026-03-14T08:40:28.572Z level=INFO service=auth req=5209c48 msg="retrying upstream call" duration_ms=891
+2026-03-14T08:40:30.703Z level=DEBUG service=billing req=556404d msg="timeout contacting ledger" duration_ms=1742
+2026-03-14T08:40:31.121Z level=INFO service=billing req=188f584 msg="queue depth high" duration_ms=1889
+2026-03-14T08:40:33.219Z level=ERROR service=billing req=128b7c3 msg="payment declined" duration_ms=1833
+2026-03-14T08:40:35.700Z level=INFO service=auth req=ab1ce7 msg="retrying upstream call" duration_ms=1706
+2026-03-14T08:40:38.682Z level=WARN service=billing req=9cf3b4 msg="invoice rendered" duration_ms=2032
+2026-03-14T08:40:38.921Z level=INFO service=checkout req=4e03fad msg="user not found" duration_ms=1079
+2026-03-14T08:40:47.212Z level=INFO service=checkout req=4fccecf msg="connection reset by peer" duration_ms=2303
+2026-03-14T08:40:51.010Z level=INFO service=notifications req=366d43b msg="user not found" duration_ms=1176
+2026-03-14T08:40:52.541Z level=INFO service=checkout req=4fb2d3b msg="request completed" duration_ms=201
+2026-03-14T08:40:55.055Z level=INFO service=auth req=33f82a9 msg="timeout contacting ledger" duration_ms=2426
+2026-03-14T08:41:02.442Z level=INFO service=checkout req=17e3332 msg="payment declined" duration_ms=1285
+2026-03-14T08:41:06.007Z level=INFO service=notifications req=521dec3 msg="cache miss" duration_ms=1889
+2026-03-14T08:41:13.002Z level=INFO service=checkout req=d28719 msg="token refreshed" duration_ms=1545
+2026-03-14T08:41:18.602Z level=DEBUG service=notifications req=1ce4b54 msg="retrying upstream call" duration_ms=1768
+2026-03-14T08:41:25.323Z level=ERROR service=notifications req=51b745d msg="queue depth high" duration_ms=658
+2026-03-14T08:41:29.845Z level=ERROR service=billing-api req=17f1000 msg="cache miss" duration_ms=1834
+2026-03-14T08:41:35.500Z level=DEBUG service=billing-api req=34e5d46 msg="token refreshed" duration_ms=1068
+2026-03-14T08:41:41.330Z level=ERROR service=billing req=220b2fc msg="payment declined" duration_ms=1687
+2026-03-14T08:41:44.258Z level=WARN service=auth req=10f012 msg="cache miss" duration_ms=2125
+2026-03-14T08:41:51.504Z level=INFO service=checkout req=557ea8b msg="invoice rendered" duration_ms=2364
+2026-03-14T08:41:56.951Z level=DEBUG service=checkout req=3e411ed msg="connection reset by peer" duration_ms=2171
+2026-03-14T08:42:02.402Z level=DEBUG service=notifications req=4fc51e2 msg="queue depth high" duration_ms=1032
+2026-03-14T08:42:08.227Z level=DEBUG service=billing req=35f58a5 msg="connection reset by peer" duration_ms=1711
+2026-03-14T08:42:15.281Z level=INFO service=notifications req=2321acf msg="request completed" duration_ms=706
+2026-03-14T08:42:16.314Z level=INFO service=notifications req=5ee9166 msg="payment declined" duration_ms=2338
+2026-03-14T08:42:19.543Z level=ERROR service=notifications req=1122557 msg="retrying upstream call" duration_ms=62
+2026-03-14T08:42:25.418Z level=WARN service=search req=685093 msg="token refreshed" duration_ms=151
+2026-03-14T08:42:32.543Z level=INFO service=notifications req=4ea8813 msg="user not found" duration_ms=172
+2026-03-14T08:42:41.059Z level=INFO service=notifications req=4946942 msg="cache miss" duration_ms=859
+2026-03-14T08:42:48.779Z level=DEBUG service=notifications req=36fdac8 msg="invoice rendered" duration_ms=1571
+2026-03-14T08:42:49.097Z level=INFO service=search req=3218400 msg="token refreshed" duration_ms=308
+2026-03-14T08:42:52.639Z level=DEBUG service=checkout req=10dfbad msg="queue depth high" duration_ms=878
+2026-03-14T08:42:52.859Z level=WARN service=checkout req=26019cf msg="timeout contacting ledger" duration_ms=1247
+2026-03-14T08:42:58.933Z level=ERROR service=search req=14cb846 msg="invoice rendered" duration_ms=2470
+2026-03-14T08:43:05.154Z level=INFO service=billing req=5deb251 msg="queue depth high" duration_ms=1066
+2026-03-14T08:43:12.896Z level=WARN service=auth req=27a4ac7 msg="user not found" duration_ms=358
+2026-03-14T08:43:16.218Z level=DEBUG service=billing req=3f02a2e msg="request completed" duration_ms=1000
+2026-03-14T08:43:19.026Z level=INFO service=search req=2386207 msg="payment declined" duration_ms=1188
+2026-03-14T08:43:27.866Z level=INFO service=billing-api req=28c6684 msg="retrying upstream call" duration_ms=2300
+2026-03-14T08:43:36.145Z level=DEBUG service=checkout req=2b4927d msg="user not found" duration_ms=1692
+2026-03-14T08:43:43.035Z level=INFO service=auth req=5d47995 msg="token refreshed" duration_ms=1873
+2026-03-14T08:43:49.177Z level=WARN service=auth req=3b1813b msg="cache miss" duration_ms=2296
+2026-03-14T08:43:56.842Z level=INFO service=search req=59eaf16 msg="token refreshed" duration_ms=2366
+2026-03-14T08:43:59.440Z level=INFO service=search req=b41615 msg="queue depth high" duration_ms=1958
+2026-03-14T08:44:04.007Z level=ERROR service=billing-api req=5db64a4 msg="user not found" duration_ms=1086
+2026-03-14T08:44:11.921Z level=INFO service=notifications req=dd4c23 msg="timeout contacting ledger" duration_ms=940
+2026-03-14T08:44:17.390Z level=INFO service=billing req=3488109 msg="retrying upstream call" duration_ms=714
+2026-03-14T08:44:25.927Z level=DEBUG service=billing req=b11597 msg="user not found" duration_ms=215
+2026-03-14T08:44:27.566Z level=WARN service=notifications req=1dda681 msg="cache miss" duration_ms=674
+2026-03-14T08:44:34.023Z level=INFO service=notifications req=3447535 msg="invoice rendered" duration_ms=2332
+2026-03-14T08:44:40.389Z level=INFO service=billing req=e3a72d msg="token refreshed" duration_ms=1233
+2026-03-14T08:44:46.177Z level=ERROR service=checkout req=5359d8a msg="user not found" duration_ms=1087
+2026-03-14T08:44:53.047Z level=INFO service=auth req=3e33a4e msg="invoice rendered" duration_ms=983
+2026-03-14T08:44:59.041Z level=DEBUG service=search req=34b791e msg="retrying upstream call" duration_ms=1430
+2026-03-14T08:45:06.286Z level=DEBUG service=search req=130195 msg="cache miss" duration_ms=2492
+2026-03-14T08:45:14.261Z level=INFO service=checkout req=36389fa msg="queue depth high" duration_ms=1531
+2026-03-14T08:45:14.530Z level=INFO service=search req=1ac2e5a msg="cache miss" duration_ms=1799
+2026-03-14T08:45:19.905Z level=INFO service=auth req=22a13a2 msg="payment declined" duration_ms=1369
+2026-03-14T08:45:28.352Z level=WARN service=notifications req=1a1c725 msg="queue depth high" duration_ms=693
+2026-03-14T08:45:37.195Z level=INFO service=auth req=4f85176 msg="queue depth high" duration_ms=2181
+2026-03-14T08:45:40.349Z level=INFO service=billing req=160f3c4 msg="invoice rendered" duration_ms=1474
+2026-03-14T08:45:45.469Z level=WARN service=auth req=575267a msg="request completed" duration_ms=2002
+2026-03-14T08:45:46.308Z level=DEBUG service=search req=4c56d06 msg="timeout contacting ledger" duration_ms=1786
+2026-03-14T08:45:52.952Z level=INFO service=billing-api req=1ed07ef msg="invoice rendered" duration_ms=1134
+2026-03-14T08:45:55.300Z level=INFO service=search req=174fe24 msg="connection reset by peer" duration_ms=1979
+2026-03-14T08:46:01.975Z level=WARN service=billing req=2ee3e85 msg="invoice rendered" duration_ms=631
+2026-03-14T08:46:07.019Z level=WARN service=notifications req=35f9a34 msg="token refreshed" duration_ms=1348
+2026-03-14T08:46:15.328Z level=DEBUG service=notifications req=3a73ed1 msg="queue depth high" duration_ms=635
+2026-03-14T08:46:15.513Z level=INFO service=checkout req=3c7dbfe msg="queue depth high" duration_ms=940
+2026-03-14T08:46:20.782Z level=DEBUG service=notifications req=3464aae msg="token refreshed" duration_ms=1296
+2026-03-14T08:46:21.058Z level=ERROR service=notifications req=395985 msg="queue depth high" duration_ms=439
+2026-03-14T08:46:23.747Z level=INFO service=notifications req=ef7b85 msg="cache miss" duration_ms=1904
+2026-03-14T08:46:26.853Z level=DEBUG service=billing-api req=4663e5 msg="payment declined" duration_ms=656
+2026-03-14T08:46:34.913Z level=WARN service=search req=d643d7 msg="retrying upstream call" duration_ms=1752
+2026-03-14T08:46:39.880Z level=INFO service=search req=3b8bcf5 msg="request completed" duration_ms=2079
+2026-03-14T08:46:45.838Z level=WARN service=billing req=428d661 msg="queue depth high" duration_ms=844
+2026-03-14T08:46:48.288Z level=WARN service=auth req=17ffacf msg="token refreshed" duration_ms=815
+2026-03-14T08:46:53.271Z level=INFO service=auth req=43ddb6d msg="token refreshed" duration_ms=369
+2026-03-14T08:47:00.080Z level=ERROR service=search req=24f61d4 msg="connection reset by peer" duration_ms=1111
+2026-03-14T08:47:07.299Z level=INFO service=search req=5b97857 msg="invoice rendered" duration_ms=7
+2026-03-14T08:47:12.468Z level=DEBUG service=checkout req=4f3c56d msg="cache miss" duration_ms=190
+2026-03-14T08:47:17.412Z level=ERROR service=auth req=387fa4 msg="user not found" duration_ms=466
+2026-03-14T08:47:20.038Z level=WARN service=auth req=2a9cd62 msg="connection reset by peer" duration_ms=1475
+2026-03-14T08:47:26.785Z level=INFO service=billing req=10907e9 msg="request completed" duration_ms=731
+2026-03-14T08:47:33.785Z level=INFO service=search req=54e9885 msg="invoice rendered" duration_ms=536
+2026-03-14T08:47:36.748Z level=WARN service=notifications req=fef738 msg="invoice rendered" duration_ms=203
+2026-03-14T08:47:39.550Z level=WARN service=auth req=dd2fdc msg="user not found" duration_ms=1562
+2026-03-14T08:47:47.204Z level=DEBUG service=search req=8b386a msg="invoice rendered" duration_ms=2167
+2026-03-14T08:47:55.976Z level=INFO service=checkout req=3879e3b msg="timeout contacting ledger" duration_ms=171
+2026-03-14T08:48:03.219Z level=INFO service=billing-api req=3c63bf3 msg="queue depth high" duration_ms=1752
+2026-03-14T08:48:08.683Z level=DEBUG service=auth req=5b176d6 msg="cache miss" duration_ms=1467
+2026-03-14T08:48:12.835Z level=DEBUG service=billing-api req=345086b msg="timeout contacting ledger" duration_ms=1452
+2026-03-14T08:48:13.124Z level=ERROR service=checkout req=57e068 msg="connection reset by peer" duration_ms=1288
+2026-03-14T08:48:21.387Z level=ERROR service=notifications req=42da5e5 msg="payment declined" duration_ms=730
+2026-03-14T08:48:29.413Z level=INFO service=billing req=3f1f06e msg="cache miss" duration_ms=621
+2026-03-14T08:48:30.117Z level=INFO service=billing-api req=3526216 msg="queue depth high" duration_ms=790
+2026-03-14T08:48:37.354Z level=DEBUG service=notifications req=58ae19d msg="connection reset by peer" duration_ms=1522
+2026-03-14T08:48:38.756Z level=WARN service=notifications req=4e4ff70 msg="invoice rendered" duration_ms=2095
+2026-03-14T08:48:39.175Z level=DEBUG service=checkout req=57a11dc msg="timeout contacting ledger" duration_ms=483
+2026-03-14T08:48:39.704Z level=INFO service=checkout req=4cdc631 msg="user not found" duration_ms=340
+2026-03-14T08:48:41.371Z level=DEBUG service=search req=34634ab msg="request completed" duration_ms=2019
+2026-03-14T08:48:47.126Z level=INFO service=checkout req=2827c58 msg="queue depth high" duration_ms=514
+2026-03-14T08:48:55.115Z level=INFO service=billing-api req=393b06d msg="cache miss" duration_ms=1578
+2026-03-14T08:49:02.811Z level=ERROR service=auth req=1117fb0 msg="request completed" duration_ms=2345
+2026-03-14T08:49:11.763Z level=INFO service=auth req=5b5f2b9 msg="payment declined" duration_ms=2221
+2026-03-14T08:49:16.875Z level=WARN service=billing-api req=420766c msg="user not found" duration_ms=1735
+2026-03-14T08:49:24.795Z level=INFO service=checkout req=4af27ce msg="user not found" duration_ms=880
+2026-03-14T08:49:29.051Z level=ERROR service=auth req=40c2078 msg="timeout contacting ledger" duration_ms=1082
+2026-03-14T08:49:37.673Z level=WARN service=billing-api req=a5ae67 msg="token refreshed" duration_ms=1923
+2026-03-14T08:49:41.583Z level=WARN service=checkout req=647bf3 msg="connection reset by peer" duration_ms=581
+2026-03-14T08:49:48.420Z level=ERROR service=search req=fbdf86 msg="request completed" duration_ms=253
+2026-03-14T08:49:55.683Z level=ERROR service=checkout req=3fa98d3 msg="token refreshed" duration_ms=978
+2026-03-14T08:49:58.842Z level=DEBUG service=billing-api req=4a1c0bf msg="timeout contacting ledger" duration_ms=801
+2026-03-14T08:49:59.503Z level=INFO service=billing-api req=1cc8e8a msg="payment declined" duration_ms=384
+2026-03-14T08:50:06.716Z level=INFO service=checkout req=5e369ae msg="invoice rendered" duration_ms=2245
+2026-03-14T08:50:07.190Z level=WARN service=billing-api req=1404f89 msg="invoice rendered" duration_ms=290
+2026-03-14T08:50:11.736Z level=WARN service=search req=4725d1f msg="queue depth high" duration_ms=408
+2026-03-14T08:50:16.215Z level=INFO service=checkout req=14875a7 msg="connection reset by peer" duration_ms=2036
+2026-03-14T08:50:23.930Z level=INFO service=billing req=1fd8536 msg="invoice rendered" duration_ms=2476
+2026-03-14T08:50:32.347Z level=ERROR service=billing req=18d3cf6 msg="invoice rendered" duration_ms=2351
+2026-03-14T08:50:39.402Z level=INFO service=notifications req=5bcf966 msg="cache miss" duration_ms=235
+2026-03-14T08:50:43.388Z level=INFO service=notifications req=22a6e0e msg="token refreshed" duration_ms=1107
+2026-03-14T08:50:43.730Z level=DEBUG service=search req=4153d34 msg="request completed" duration_ms=849
+2026-03-14T08:50:50.322Z level=INFO service=billing req=18e83bf msg="timeout contacting ledger" duration_ms=693
+2026-03-14T08:50:59.136Z level=INFO service=billing-api req=1980718 msg="request completed" duration_ms=2293
+2026-03-14T08:51:05.177Z level=INFO service=auth req=15d75fd msg="timeout contacting ledger" duration_ms=920
+2026-03-14T08:51:10.090Z level=WARN service=billing-api req=410a3a5 msg="retrying upstream call" duration_ms=2077
+2026-03-14T08:51:15.482Z level=INFO service=billing-api req=15a8883 msg="user not found" duration_ms=1532
+2026-03-14T08:51:23.220Z level=DEBUG service=billing req=ea4e80 msg="connection reset by peer" duration_ms=2213
+2026-03-14T08:51:25.266Z level=ERROR service=billing-api req=2fcf5bf msg="cache miss" duration_ms=1913
+2026-03-14T08:51:27.836Z level=INFO service=billing req=1bd4dd3 msg="user not found" duration_ms=916
+2026-03-14T08:51:33.565Z level=ERROR service=search req=38196cc msg="invoice rendered" duration_ms=1667
+2026-03-14T08:51:40.430Z level=DEBUG service=notifications req=14fdd1d msg="connection reset by peer" duration_ms=1726
+2026-03-14T08:51:40.771Z level=INFO service=billing req=3bb1f90 msg="user not found" duration_ms=1536
+2026-03-14T08:51:43.019Z level=INFO service=auth req=aadec msg="user not found" duration_ms=80
+2026-03-14T08:51:49.275Z level=INFO service=auth req=5ee3051 msg="payment declined" duration_ms=663
+2026-03-14T08:51:52.898Z level=INFO service=notifications req=4b33bfc msg="request completed" duration_ms=1664
+2026-03-14T08:51:59.127Z level=INFO service=search req=3011a6e msg="payment declined" duration_ms=1304
+2026-03-14T08:52:03.792Z level=INFO service=checkout req=1bc4f37 msg="queue depth high" duration_ms=1587
+2026-03-14T08:52:12.749Z level=INFO service=search req=5c06ee9 msg="timeout contacting ledger" duration_ms=787
+2026-03-14T08:52:20.421Z level=DEBUG service=checkout req=5a11ff msg="token refreshed" duration_ms=2325
+2026-03-14T08:52:22.260Z level=ERROR service=search req=3898065 msg="cache miss" duration_ms=989
+2026-03-14T08:52:26.730Z level=ERROR service=auth req=1b693bf msg="queue depth high" duration_ms=894
+2026-03-14T08:52:28.247Z level=DEBUG service=search req=7f1aa5 msg="invoice rendered" duration_ms=2278
+2026-03-14T08:52:36.416Z level=ERROR service=notifications req=3c37020 msg="cache miss" duration_ms=590
+2026-03-14T08:52:40.544Z level=ERROR service=checkout req=15ba3a5 msg="user not found" duration_ms=514
+2026-03-14T08:52:45.665Z level=INFO service=billing-api req=2689c1c msg="payment declined" duration_ms=2404
+2026-03-14T08:52:51.296Z level=INFO service=notifications req=5e42a91 msg="cache miss" duration_ms=2040
+2026-03-14T08:52:59.384Z level=WARN service=auth req=1102ec3 msg="cache miss" duration_ms=1725
+2026-03-14T08:53:07.450Z level=DEBUG service=billing-api req=32edc1c msg="token refreshed" duration_ms=1231
+2026-03-14T08:53:13.525Z level=INFO service=auth req=537d461 msg="token refreshed" duration_ms=1034
+2026-03-14T08:53:14.564Z level=ERROR service=billing-api req=1cfe1fd msg="invoice rendered" duration_ms=2328
+2026-03-14T08:53:20.282Z level=WARN service=billing req=34405f6 msg="connection reset by peer" duration_ms=2241
+2026-03-14T08:53:22.261Z level=INFO service=checkout req=5ce3b4d msg="token refreshed" duration_ms=2392
+2026-03-14T08:53:25.943Z level=INFO service=notifications req=1a95b1b msg="invoice rendered" duration_ms=378
+2026-03-14T08:53:30.201Z level=INFO service=auth req=5c4bb50 msg="payment declined" duration_ms=2232
+2026-03-14T08:53:39.017Z level=INFO service=search req=b51c22 msg="payment declined" duration_ms=1212
+2026-03-14T08:53:39.186Z level=ERROR service=billing-api req=2f3adab msg="payment declined" duration_ms=917
+2026-03-14T08:53:40.940Z level=INFO service=notifications req=57bb2a0 msg="user not found" duration_ms=2380
+2026-03-14T08:53:48.738Z level=DEBUG service=notifications req=5414369 msg="request completed" duration_ms=527
+2026-03-14T08:53:51.373Z level=DEBUG service=auth req=48a3aa1 msg="invoice rendered" duration_ms=1649
+2026-03-14T08:53:53.123Z level=WARN service=billing req=57960c2 msg="connection reset by peer" duration_ms=512
+2026-03-14T08:53:56.722Z level=ERROR service=search req=235d5c8 msg="payment declined" duration_ms=2157

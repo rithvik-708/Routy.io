@@ -1,0 +1,15 @@
+{
+  "id": "d07-fix-chunk",
+  "split": "dev",
+  "category": "code_debugging",
+  "kind": "chat",
+  "description": "Fix three bugs in array helpers.",
+  "prompt": "This module, `solution.mjs`, has bugs:\n\n```js\nexport function chunk(array, size) {\n  if (size <= 0) throw new RangeError(\"size must be positive\");\n  const out = [];\n  for (let i = 0; i < array.length - size; i += size) {\n    out.push(array.slice(i, i + size));\n  }\n  return out;\n}\n\nexport function flatten(chunks) {\n  return chunks.reduce((acc, c) => acc.concat(c));\n}\n```\n\nIntended behaviour:\n- `chunk(array, size)` splits `array` into consecutive chunks of length `size`; the last chunk may be shorter. It returns [] for an empty array, and throws a RangeError when `size` is not a positive integer (e.g. 0, -1, 1.5).\n- `flatten(chunks)` concatenates one level of nesting and returns [] for [].\n\nFind and fix every bug. Reply with the complete file in a single ```js code block.",
+  "evaluator": {
+    "type": "code",
+    "solutionFile": "solution.mjs",
+    "tests": [
+      "solution.test.mjs"
+    ]
+  }
+}

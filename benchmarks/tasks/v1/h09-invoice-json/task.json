@@ -1,0 +1,19 @@
+{
+  "id": "h09-invoice-json",
+  "split": "holdout",
+  "category": "structured_output",
+  "kind": "chat",
+  "description": "Normalise an invoice into typed JSON.",
+  "prompt": "Convert this invoice into JSON:\n\n```\nINVOICE   No. INV-2026-0412\nIssued: 3 April 2026\nBill to: Northwind Traders\n\nItem               Qty   Unit price\nWidget A            10       €45.00\nService hours        6       €95.00\nShipping             1      €214.50\n\nTotal due: €1,234.50\n```\n\nReturn only a JSON object with exactly these keys: \"invoice_number\" (string), \"issue_date\" (string, ISO 8601 YYYY-MM-DD), \"currency\" (ISO 4217 code), \"total\" (number), \"line_item_count\" (integer).",
+  "evaluator": {
+    "type": "json",
+    "expected": {
+      "invoice_number": "INV-2026-0412",
+      "issue_date": "2026-04-03",
+      "currency": "EUR",
+      "total": 1234.5,
+      "line_item_count": 3
+    },
+    "allowExtraKeys": false
+  }
+}

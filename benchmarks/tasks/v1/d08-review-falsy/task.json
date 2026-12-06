@@ -1,0 +1,13 @@
+{
+  "id": "d08-review-falsy",
+  "split": "dev",
+  "category": "code_review",
+  "kind": "chat",
+  "description": "Locate a falsy-zero bug in a code review.",
+  "prompt": "Review this function. Exactly one line contains a bug that makes it violate its documented behaviour.\n\n```\n 1  // Returns the average of the numeric `score` fields, ignoring entries\n 2  // whose score is null or undefined. Returns 0 when there are no valid scores.\n 3  export function averageScore(entries) {\n 4    let total = 0;\n 5    let count = 0;\n 6    for (const e of entries) {\n 7      if (!e.score) continue;\n 8      total += e.score;\n 9      count += 1;\n10    }\n11    return count === 0 ? 0 : total / count;\n12  }\n```\n\nExplain the bug briefly.\n\nThink it through, then end your reply with a final line of the form `ANSWER: <line number>`.",
+  "evaluator": {
+    "type": "numeric",
+    "expected": 7,
+    "tolerance": 0
+  }
+}

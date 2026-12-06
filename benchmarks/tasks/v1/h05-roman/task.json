@@ -1,0 +1,15 @@
+{
+  "id": "h05-roman",
+  "split": "holdout",
+  "category": "code_generation",
+  "kind": "chat",
+  "description": "Integer to Roman numerals with validation.",
+  "prompt": "Write the JavaScript ES module `solution.mjs` (Node 24, no dependencies) exporting `toRoman(n)`.\n\n- Converts an integer from 1 to 3999 to its standard Roman numeral (subtractive notation, e.g. 4 → \"IV\", 1994 → \"MCMXCIV\").\n- Throws a RangeError for anything else (0, negatives, 4000+, non-integers, non-numbers).\n\nReply with the complete file in a single ```js code block.",
+  "evaluator": {
+    "type": "code",
+    "solutionFile": "solution.mjs",
+    "tests": [
+      "solution.test.mjs"
+    ]
+  }
+}

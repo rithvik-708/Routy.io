@@ -1,0 +1,1 @@
+ANSWER: knight, knave, knight

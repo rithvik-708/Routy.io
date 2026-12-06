@@ -1,0 +1,30 @@
+{
+  "version": "v1",
+  "description": "Routy Phase 2 routing benchmark: 24 deterministic tasks, stratified dev (12) / holdout (12) split. Do not tune on holdout.",
+  "tasks": [
+    "d01-chem-symbol",
+    "d02-race-order",
+    "d03-shop-total",
+    "d04-divisible-count",
+    "d05-parse-duration",
+    "d06-merge-intervals",
+    "d07-fix-chunk",
+    "d08-review-falsy",
+    "d09-extract-contact",
+    "d10-agent-stats",
+    "d11-agent-config",
+    "d12-long-logs",
+    "h01-capital",
+    "h02-knights-knaves",
+    "h03-train-arrival",
+    "h04-twin-prime-sum",
+    "h05-roman",
+    "h06-lru-cache",
+    "h07-fix-binary-search",
+    "h08-review-pagination",
+    "h09-invoice-json",
+    "h10-agent-slugify",
+    "h11-agent-csv",
+    "h12-long-employees"
+  ]
+}

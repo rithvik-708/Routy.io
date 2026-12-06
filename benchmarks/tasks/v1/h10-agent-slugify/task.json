@@ -1,0 +1,15 @@
+{
+  "id": "h10-agent-slugify",
+  "split": "holdout",
+  "category": "tool_orchestration",
+  "kind": "agent",
+  "description": "Agent completes a slugify function to spec.",
+  "prompt": "src/slugify.mjs is incomplete. Make the test suite (test/slugify.test.mjs) pass by improving it. Use the tools to read the tests, edit the code and run the tests.",
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/slugify.test.mjs"
+    ],
+    "maxTurns": 12
+  }
+}

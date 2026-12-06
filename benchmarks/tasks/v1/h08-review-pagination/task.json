@@ -1,0 +1,13 @@
+{
+  "id": "h08-review-pagination",
+  "split": "holdout",
+  "category": "code_review",
+  "kind": "chat",
+  "description": "Locate an off-by-one in a code review.",
+  "prompt": "Review this function. Exactly one line contains a bug that makes it violate its documented behaviour.\n\n```\n 1  // Returns page number `page` (1-based) of `items`, `pageSize` items per page.\n 2  // Pages past the end are empty arrays.\n 3  export function getPage(items, page, pageSize) {\n 4    if (!Number.isInteger(page) || page < 1) throw new RangeError(\"page\");\n 5    if (!Number.isInteger(pageSize) || pageSize < 1) throw new RangeError(\"pageSize\");\n 6    const start = page * pageSize;\n 7    const end = start + pageSize;\n 8    return items.slice(start, end);\n 9  }\n```\n\nExplain the bug briefly.\n\nThink it through, then end your reply with a final line of the form `ANSWER: <line number>`.",
+  "evaluator": {
+    "type": "numeric",
+    "expected": 6,
+    "tolerance": 0
+  }
+}

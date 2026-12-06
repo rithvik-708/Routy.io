@@ -1,0 +1,13 @@
+{
+  "id": "h12-long-employees",
+  "split": "holdout",
+  "category": "long_context",
+  "kind": "chat",
+  "description": "Filter and sum over a 1300-row table.",
+  "promptFile": "prompt.md",
+  "evaluator": {
+    "type": "numeric",
+    "expected": 13273000,
+    "tolerance": 0
+  }
+}

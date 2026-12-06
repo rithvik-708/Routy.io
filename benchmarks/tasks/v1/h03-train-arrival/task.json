@@ -1,0 +1,13 @@
+{
+  "id": "h03-train-arrival",
+  "split": "holdout",
+  "category": "mathematics",
+  "kind": "chat",
+  "description": "Time arithmetic.",
+  "prompt": "A train departs at 09:40 and travels 285 km at an average speed of 76 km/h without stopping. At what time does it arrive (24-hour clock)?\n\nThink it through, then end your reply with a final line of the form `ANSWER: <HH:MM>`.",
+  "evaluator": {
+    "type": "answer",
+    "match": "regex",
+    "expected": "^13:25\\b"
+  }
+}

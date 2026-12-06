@@ -1,0 +1,14 @@
+{
+  "id": "d01-chem-symbol",
+  "split": "dev",
+  "category": "simple_qa",
+  "kind": "chat",
+  "description": "Element symbol recall.",
+  "prompt": "What is the chemical symbol for the element tungsten?\n\nThink it through, then end your reply with a final line of the form `ANSWER: <symbol>`.",
+  "evaluator": {
+    "type": "answer",
+    "match": "normalized",
+    "expected": "W",
+    "caseSensitive": true
+  }
+}
