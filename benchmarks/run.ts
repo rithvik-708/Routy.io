@@ -39,6 +39,7 @@ import { AGENT_SYSTEM_PROMPT, AGENT_SYSTEM_PROMPT_V2, AGENT_TOOLS, AGENT_TOOLS_V
 import { RoutyClient } from "./lib/client.js";
 import { evaluateAgentWorkspace, evaluateChat } from "./lib/evaluate.js";
 import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord } from "./lib/report.js";
+import { redactLocalPaths } from "./lib/redact.js";
 import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf } from "./lib/report-v2.js";
 import { createWorkspace } from "./lib/sandbox.js";
 import { BENCH_ROOT, loadManifest, loadTasks, type BenchTask } from "./lib/tasks.js";
@@ -239,7 +240,7 @@ async function main() {
     }
     const attempt = (attempts.get(key) ?? 0) + 1;
     const sessionId = V2 ? sessionIdFor(runTag, strategy, task.id, run, attempt) : null;
-    const rec = await runOne(strategy, task, run, classification.get(task.id), pricing, sessionId);
+    const rec = redactRecord(await runOne(strategy, task, run, classification.get(task.id), pricing, sessionId));
     records.push(rec);
     appendFileSync(jsonl, JSON.stringify(rec) + "\n");
     const models = [...new Set(rec.modelPerTurn.filter(Boolean))].join("→") || "–";
@@ -308,6 +309,15 @@ async function main() {
   if (oracle) console.log(`  ${"oracle (hindsight)".padEnd(34)} pass ${(oracle.passRate * 100).toFixed(1)}%`);
 
   if (args["write-quality-scores"]) writeQualityScores(scored, manifest.version, gitSha, qualityPath, args.merge);
+}
+
+/** Stored and published text must not carry local paths (they include the OS user name). Grading is unaffected. */
+function redactRecord(rec: RunRecord): RunRecord {
+  return {
+    ...rec,
+    detail: redactLocalPaths(rec.detail),
+    ...(rec.testOutputTail !== undefined ? { testOutputTail: redactLocalPaths(rec.testOutputTail) } : {}),
+  };
 }
 
 function firstMessages(t: BenchTask) {
