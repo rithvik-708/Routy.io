@@ -57,6 +57,44 @@ export interface RunRecord {
   sessionActions?: (string | null)[];
   lengthTruncations?: number;
   endedBy?: string;
+  /** Turns that reported token usage, of all turns. Fewer than all: the run's token counts are lower bounds. */
+  tokenCoverage?: { turnsWithUsage: number; turns: number };
+  /** Requests slower than the slow-request threshold (300 s), recorded separately (v2). */
+  slowTurns?: { turn: number; model: string | null; latencyMs: number }[];
+  /** Slowest single request of the run. */
+  maxTurnLatencyMs?: number | null;
+}
+
+/** True when every turn reported usage (records without coverage info are taken as complete). */
+export function tokensComplete(r: RunRecord): boolean {
+  return !r.tokenCoverage || r.tokenCoverage.turnsWithUsage === r.tokenCoverage.turns;
+}
+
+/**
+ * A total over runs that tolerates missing values: known values are summed and never replaced by 0.
+ * `complete` is false when any run lacks the value or has only partial per-turn usage: `value` is then a lower bound.
+ */
+export interface PartialTotal {
+  value: number | null;
+  complete: boolean;
+  runsWithValue: number;
+  runs: number;
+}
+
+export function partialTotal(records: RunRecord[], pick: (r: RunRecord) => number | null | undefined): PartialTotal {
+  const known = records.map(pick).filter((x): x is number => typeof x === "number" && Number.isFinite(x));
+  return {
+    value: known.length ? known.reduce((a, b) => a + b, 0) : null,
+    complete: known.length === records.length && records.every(tokensComplete),
+    runsWithValue: known.length,
+    runs: records.length,
+  };
+}
+
+/** "–" when nothing is known, "≥N" for a lower bound, "N" when complete. */
+export function fmtPartial(value: number | null, complete: boolean, digits = 0): string {
+  if (value === null) return "–";
+  return `${complete ? "" : "≥"}${value.toFixed(digits)}`;
 }
 
 export interface StrategySummary {
@@ -75,6 +113,8 @@ export interface StrategySummary {
   costPerSuccessUsd: number | null;
   costPerSuccessNote: string;
   tokensPerSuccess: number | null;
+  /** tokensPerSuccess is a lower bound (some runs lack token counts). */
+  tokensPerSuccessPartial: boolean;
   latencyP50Ms: number | null;
   latencyP95Ms: number | null;
   latencyAvgMs: number | null;
@@ -110,7 +150,9 @@ export function summarize(strategy: string, records: RunRecord[], agentTaskIds: 
   const responded = records.filter((r) => r.status !== "error");
   const known = records.filter((r) => r.costKnown && r.costUsd !== null).map((r) => r.costUsd!);
   const unknownCostRuns = records.filter((r) => !r.costKnown).length;
-  const totalTokens = nums(records.map((r) => (r.inputTokens !== null && r.outputTokens !== null ? r.inputTokens + r.outputTokens : null)));
+  // Tokens spent across all runs (failed ones included) per success; missing counts make it a lower bound, not null.
+  const totalTokens = partialTotal(records, (r) => (r.inputTokens === null && r.outputTokens === null ? null : (r.inputTokens ?? 0) + (r.outputTokens ?? 0)));
+  const totalTokensComplete = totalTokens.complete && records.every((r) => r.inputTokens !== null && r.outputTokens !== null);
   const runIdx = [...new Set(records.map((r) => r.run))].sort((a, b) => a - b);
   const passRateByRun = runIdx.map((i) => {
     const rs = records.filter((r) => r.run === i);
@@ -147,7 +189,8 @@ export function summarize(strategy: string, records: RunRecord[], agentTaskIds: 
     unknownCostRuns,
     costPerSuccessUsd,
     costPerSuccessNote,
-    tokensPerSuccess: passed && totalTokens.length === n ? totalTokens.reduce((a, b) => a + b, 0) / passed : null,
+    tokensPerSuccess: passed && totalTokens.value !== null ? totalTokens.value / passed : null,
+    tokensPerSuccessPartial: !totalTokensComplete,
     latencyP50Ms: percentile(responded.map((r) => r.latencyMs), 0.5),
     latencyP95Ms: percentile(responded.map((r) => r.latencyMs), 0.95),
     latencyAvgMs: avg(responded.map((r) => r.latencyMs)),
@@ -203,6 +246,8 @@ export interface ReportMeta {
   baseUrl: string;
   node: string;
   notes: string[];
+  /** Benchmark-client limits (v2): one per-request timeout for every strategy and model. */
+  limits?: { requestTimeoutMs: number; clientRetries: number; timeoutsRetried: boolean; slowRequestThresholdMs: number; sessionBudget: string };
 }
 
 export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: StrategySummary[], oracle: StrategySummary | null): string {
@@ -211,6 +256,10 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
   L.push(`# Routy routing benchmark: ${meta.datasetVersion} / ${meta.split}`);
   L.push("");
   L.push(`- Run: ${meta.startedAt} → ${meta.finishedAt}, ${meta.runs} run(s) per task, temperature ${meta.temperature}`);
+  if (meta.limits)
+    L.push(
+      `- Limits: per-request client timeout ${meta.limits.requestTimeoutMs / 1000} s for every strategy and model (${meta.limits.clientRetries} client retries; timeouts ${meta.limits.timeoutsRetried ? "are" : "are not"} retried); requests over ${meta.limits.slowRequestThresholdMs / 1000} s are reported separately; session budget: ${meta.limits.sessionBudget}`,
+    );
   L.push(`- Git: \`${meta.gitSha}\`${meta.gitDirty ? " (**working tree had uncommitted config/source changes**)" : " (clean)"}`);
   L.push(`- Tasks: ${tasks.length} (${meta.split}); records: ${records.length}`);
   L.push(`- Config hashes: ${Object.entries(meta.configHashes).map(([k, v]) => `${k}=${v ? v.slice(0, 12) : "absent"}`).join(", ")}`);
@@ -230,7 +279,7 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
   L.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const s of [...summaries, ...(oracle ? [oracle] : [])]) {
     L.push(
-      `| ${s.strategy === "oracle" ? "_oracle (hindsight, fixed best-of)_" : `\`${s.strategy}\``} | ${pct(s.passRate)} | ${pct(s.completionRate)} | ${s.passed} | ${s.failed} | ${s.invalid} | ${s.incomplete} | ${s.error} | ${ms(s.latencyP50Ms)} | ${ms(s.latencyP95Ms)} | ${ms(s.ttftP50Ms)} | ${num(s.avgInputTokens)} | ${num(s.avgOutputTokens)} | ${num(s.tokensPerSuccess)} | ${num(s.avgToolCallsAgentTasks, 1)} | ${s.retryFrequency.toFixed(2)} |`,
+      `| ${s.strategy === "oracle" ? "_oracle (hindsight, fixed best-of)_" : `\`${s.strategy}\``} | ${pct(s.passRate)} | ${pct(s.completionRate)} | ${s.passed} | ${s.failed} | ${s.invalid} | ${s.incomplete} | ${s.error} | ${ms(s.latencyP50Ms)} | ${ms(s.latencyP95Ms)} | ${ms(s.ttftP50Ms)} | ${num(s.avgInputTokens)} | ${num(s.avgOutputTokens)} | ${fmtPartial(s.tokensPerSuccess, !s.tokensPerSuccessPartial)} | ${num(s.avgToolCallsAgentTasks, 1)} | ${s.retryFrequency.toFixed(2)} |`,
     );
   }
   L.push("");

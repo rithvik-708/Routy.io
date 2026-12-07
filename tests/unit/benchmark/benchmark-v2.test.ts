@@ -4,8 +4,10 @@ import { describe, expect, it } from "vitest";
 import { AGENT_TOOLS, AGENT_TOOLS_V2, executeTool, findTestFiles, searchFiles } from "../../../benchmarks/lib/agent.js";
 import { evaluateAgentWorkspace } from "../../../benchmarks/lib/evaluate.js";
 import { createWorkspace } from "../../../benchmarks/lib/sandbox.js";
-import { mulberry32, paired, SESSION_ID_PATTERN, sessionIdFor, sessionSummary, signTestP, wilson } from "../../../benchmarks/lib/report-v2.js";
-import type { RunRecord } from "../../../benchmarks/lib/report.js";
+import {
+  DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, paired, renderSessionReport, SESSION_ID_PATTERN, sessionActionsOf, sessionIdFor, sessionSummary, signTestP, SLOW_REQUEST_MS, slowTurnsOf, wilson,
+} from "../../../benchmarks/lib/report-v2.js";
+import { fmtPartial, partialTotal, renderReport, summarize, type ReportMeta, type RunRecord } from "../../../benchmarks/lib/report.js";
 import { agentMaxTurns, loadManifest, loadTasks, type BenchTask } from "../../../benchmarks/lib/tasks.js";
 import { qualityScoresFileSchema } from "../../../src/core/routing/quality/quality-store.js";
 
@@ -230,6 +232,118 @@ describe("v2 report helpers", () => {
     const b = sessionSummary("B", rs.filter((r) => r.strategy === "B"));
     expect(b.passRateExclInfra).toBe(0.75);
     expect(b.passRate).toBe(0.6);
+  });
+
+  // Regression (dev run 2026-12-07): one session without token counts blanked every strategy-level total.
+  describe("token totals with partially missing telemetry", () => {
+    const rs = [
+      rec("A", "t1", 1, "passed", { inputTokens: 100, outputTokens: 10, reasoningTokens: 5, tokenCoverage: { turnsWithUsage: 2, turns: 2 } }),
+      rec("A", "t2", 1, "passed", { inputTokens: 300, outputTokens: 30, reasoningTokens: 7, tokenCoverage: { turnsWithUsage: 2, turns: 2 } }),
+      // Timed out on turn 3: the two completed turns reported usage, the third did not.
+      rec("A", "t3", 1, "error", { failureKind: "error_infra", inputTokens: 50, outputTokens: 5, reasoningTokens: null, tokenCoverage: { turnsWithUsage: 2, turns: 3 } }),
+      // A v1-style record with no usage at all.
+      rec("A", "t4", 1, "failed", { inputTokens: null, outputTokens: null, reasoningTokens: null }),
+    ];
+
+    it("partialTotal sums known values, never treats missing as zero, and flags lower bounds", () => {
+      expect(partialTotal(rs.slice(0, 2), (r) => r.inputTokens)).toEqual({ value: 400, complete: true, runsWithValue: 2, runs: 2 });
+      expect(partialTotal(rs, (r) => r.inputTokens)).toEqual({ value: 450, complete: false, runsWithValue: 3, runs: 4 });
+      expect(partialTotal([rs[3]!], (r) => r.inputTokens)).toEqual({ value: null, complete: false, runsWithValue: 0, runs: 1 });
+      expect(partialTotal([], (r) => r.inputTokens)).toEqual({ value: null, complete: true, runsWithValue: 0, runs: 0 });
+      expect(fmtPartial(450, false)).toBe("≥450");
+      expect(fmtPartial(400, true)).toBe("400");
+      expect(fmtPartial(null, false)).toBe("–");
+    });
+
+    it("session summary keeps other sessions' tokens and marks the total as a lower bound", () => {
+      const s = sessionSummary("A", rs);
+      expect(s.inputTokens).toBe(450);
+      expect(s.outputTokens).toBe(45);
+      expect(s.reasoningTokens).toBe(12);
+      expect(s.tokensPartial).toBe(true);
+      expect(s.tokenSessionsComplete).toBe(2);
+      expect(s.tokensPerSuccess).toBe((450 + 45) / 2);
+      const complete = sessionSummary("A", rs.slice(0, 2));
+      expect(complete).toMatchObject({ inputTokens: 400, tokensPartial: false, tokenSessionsComplete: 2, tokensPerSuccess: 220 });
+      const none = sessionSummary("A", [rs[3]!]);
+      expect(none).toMatchObject({ inputTokens: null, outputTokens: null, tokensPerSuccess: null });
+    });
+
+    it("the rendered report shows ≥ for partial totals and names the affected sessions; cost stays unavailable", () => {
+      const md = renderSessionReport(rs, ["A"], []);
+      expect(md).toContain("| ≥450 | ≥45 | ≥12 |");
+      expect(md).toMatch(/lower bound: 2 session\(s\).*`A` t3 r1 \(2\/3 turns\).*`A` t4 r1 \(no usage\)/);
+      expect(md).toMatch(/\| unavailable \|/);
+    });
+
+    it("v1 summary: tokens per success is a lower bound, not null, when a run lacks counts", () => {
+      const s = summarize("A", rs, new Set());
+      expect(s.tokensPerSuccess).toBe((450 + 45) / 2);
+      expect(s.tokensPerSuccessPartial).toBe(true);
+      expect(summarize("A", rs.slice(0, 2), new Set())).toMatchObject({ tokensPerSuccess: 220, tokensPerSuccessPartial: false });
+      expect(summarize("A", [rs[3]!], new Set()).tokensPerSuccess).toBeNull();
+    });
+  });
+
+  describe("request timeout and slow requests", () => {
+    it("one 600 s per-request timeout; slow threshold 300 s", () => {
+      expect(DEFAULT_REQUEST_TIMEOUT_MS).toBe(600_000);
+      expect(SLOW_REQUEST_MS).toBe(300_000);
+    });
+
+    it("counts only requests strictly over the threshold, with 1-based turn numbers", () => {
+      const turns = [
+        { latencyMs: 1_000, executedModel: "m1" },
+        { latencyMs: 300_000, executedModel: "m1" },
+        { latencyMs: 300_001, executedModel: "m2" },
+        { latencyMs: 599_999.6, executedModel: null },
+      ];
+      expect(slowTurnsOf(turns)).toEqual([
+        { turn: 3, model: "m2", latencyMs: 300_001 },
+        { turn: 4, model: null, latencyMs: 600_000 },
+      ]);
+      expect(slowTurnsOf([])).toEqual([]);
+    });
+
+    it("the report lists slow requests per strategy and in detail", () => {
+      const rs = [
+        rec("A", "t1", 1, "passed", { slowTurns: [{ turn: 3, model: "m2", latencyMs: 412_000 }], maxTurnLatencyMs: 412_000 }),
+        rec("A", "t2", 1, "passed", { maxTurnLatencyMs: 2_000 }),
+      ];
+      const s = sessionSummary("A", rs);
+      expect(s).toMatchObject({ slowRequests: 1, sessionsWithSlowRequest: 1, maxRequestMs: 412_000 });
+      const md = renderSessionReport(rs, ["A"], []);
+      expect(md).toContain("### Requests over 300 s");
+      expect(md).toContain("| `A` | 1 | 1/2 | 412.0 s |");
+      expect(md).toContain("- `A` t1 run 1, turn 3: m2, 412.0 s (session passed)");
+    });
+
+    it("report metadata states the limits", () => {
+      const meta = {
+        datasetVersion: "v2", split: "holdout", runs: 2, startedAt: "a", finishedAt: "b", gitSha: "sha", gitDirty: false, configHashes: {},
+        qualityScores: { present: true, datasetVersion: "v1+v2", gitSha: null, sources: {} }, servableModels: [], strategies: ["A"], skipped: [],
+        temperature: 0, baseUrl: "http://x", node: "v24", notes: [],
+        limits: { requestTimeoutMs: 600_000, clientRetries: 4, timeoutsRetried: false, slowRequestThresholdMs: 300_000, sessionBudget: "each task's timeoutMs" },
+      } satisfies ReportMeta;
+      const md = renderReport(meta, [rec("A", "t1", 1, "passed")], [summarize("A", [rec("A", "t1", 1, "passed")], new Set())], null);
+      expect(md).toContain("per-request client timeout 600 s for every strategy and model (4 client retries; timeouts are not retried)");
+      expect(md).toContain("requests over 300 s are reported separately");
+    });
+  });
+
+  it("session actions prefer the gateway's persisted decisions over response headers", () => {
+    const fromDb = rec("A", "t1", 1, "passed", {
+      sessionActions: ["initial", "retain", "retain"],
+      routing: { selectedModels: [], fallbacks: 1, qualitySources: [], sessionActions: ["initial", "retain", "forced_switch"] },
+    });
+    expect(sessionActionsOf(fromDb)).toEqual({ actions: ["initial", "retain", "forced_switch"], source: "gateway_telemetry" });
+    const headersOnly = rec("A", "t2", 1, "passed", { sessionActions: ["initial", "retain"] });
+    expect(sessionActionsOf(headersOnly)).toEqual({ actions: ["initial", "retain"], source: "response_headers" });
+    const unenriched = rec("A", "t3", 1, "passed", { sessionActions: ["initial"], routing: { selectedModels: [], fallbacks: 0, qualitySources: [], sessionActions: ["none"] } });
+    expect(sessionActionsOf(unenriched).source).toBe("response_headers");
+    const s = sessionSummary("A", [fromDb, headersOnly]);
+    expect(s.sessionActions).toEqual({ initial: 2, retain: 2, forced_switch: 1 });
+    expect(s.sessionActionsSource).toBe("mixed");
   });
 
   it("merged quality-score files (v1+v2) load", () => {

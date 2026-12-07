@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { percentile, type RunRecord } from "./report.js";
+import { fmtPartial, partialTotal, percentile, tokensComplete, type RunRecord } from "./report.js";
 import type { BenchTask } from "./tasks.js";
 
 /** Routy's session id pattern (src/core/sessions/session-id.ts). */
@@ -96,6 +96,16 @@ export interface SessionSummary {
   outputTokens: number | null;
   reasoningTokens: number | null;
   tokensPerSuccess: number | null;
+  /** Token figures are lower bounds: some sessions lack usage for some or all turns. */
+  tokensPartial: boolean;
+  /** Sessions whose token counts are complete, of all scored sessions. */
+  tokenSessionsComplete: number;
+  /** Requests slower than SLOW_REQUEST_MS, and the sessions containing one. */
+  slowRequests: number;
+  sessionsWithSlowRequest: number;
+  maxRequestMs: number | null;
+  /** Where the session-action counts came from. */
+  sessionActionsSource: "gateway_telemetry" | "response_headers" | "mixed" | "none";
   toolCalls: number;
   avgTurns: number | null;
   failedRequests: number;
@@ -107,6 +117,30 @@ export interface SessionSummary {
   firstTurnModels: Record<string, number>;
   phases: Record<string, number>;
   cost: { known: boolean; totalUsd: number | null; perSuccessUsd: number | null; note: string };
+}
+
+/**
+ * Benchmark-client per-request timeout, identical for every strategy and model. Raised from 300 s (v2 dev run,
+ * 2026-12-07) to 600 s before any v2 holdout run: a 300 s cut-off ended one long reasoning turn as an infra error.
+ */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 600_000;
+
+/** Requests slower than this are reported separately (they still count normally). */
+export const SLOW_REQUEST_MS = 300_000;
+
+/** Turns of one session that exceeded SLOW_REQUEST_MS (1-based turn numbers). */
+export function slowTurnsOf(turns: { latencyMs: number; executedModel: string | null }[], thresholdMs = SLOW_REQUEST_MS): { turn: number; model: string | null; latencyMs: number }[] {
+  return turns.flatMap((t, i) => (t.latencyMs > thresholdMs ? [{ turn: i + 1, model: t.executedModel, latencyMs: Math.round(t.latencyMs) }] : []));
+}
+
+/**
+ * Session actions of a run: the gateway's persisted decisions when telemetry enrichment ran (authoritative),
+ * otherwise the x-routy-session-action response headers.
+ */
+export function sessionActionsOf(r: RunRecord): { actions: (string | null)[]; source: "gateway_telemetry" | "response_headers" } {
+  const fromDb = r.routing?.sessionActions;
+  if (fromDb && fromDb.length > 0 && fromDb.some((a) => a !== "none")) return { actions: fromDb, source: "gateway_telemetry" };
+  return { actions: r.sessionActions ?? [], source: "response_headers" };
 }
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -133,14 +167,19 @@ export function sessionSummary(strategy: string, all: RunRecord[]): SessionSumma
   for (const r of rs) byTask.set(r.taskId, [...(byTask.get(r.taskId) ?? []), r]);
   const responded = rs.filter((r) => failureClass(r) !== "error_infra");
   const walls = responded.map((r) => r.wallMs ?? r.latencyMs);
-  const tokTotal = (k: "inputTokens" | "outputTokens" | "reasoningTokens") => (rs.length && rs.every((r) => typeof r[k] === "number") ? sum(rs.map((r) => r[k] as number)) : null);
-  const inTok = tokTotal("inputTokens");
-  const outTok = tokTotal("outputTokens");
+  // Known values are summed; a session without counts (or with partial per-turn usage) makes the total a lower bound.
+  const inTok = partialTotal(rs, (r) => r.inputTokens);
+  const outTok = partialTotal(rs, (r) => r.outputTokens);
+  const reasTok = partialTotal(rs, (r) => r.reasoningTokens);
+  const tokensPartial = !inTok.complete || !outTok.complete;
   const sessionActions: Record<string, number> = {};
   const firstTurnModels: Record<string, number> = {};
   const phases: Record<string, number> = {};
+  const actionSources = new Set<string>();
   for (const r of rs) {
-    for (const a of r.sessionActions ?? []) inc(sessionActions, a ?? "none");
+    const { actions, source } = sessionActionsOf(r);
+    if (actions.length) actionSources.add(source);
+    for (const a of actions) inc(sessionActions, a ?? "none");
     if (r.modelPerTurn[0]) inc(firstTurnModels, r.modelPerTurn[0]);
     for (const ph of r.routing?.phases ?? []) inc(phases, ph);
   }
@@ -163,10 +202,16 @@ export function sessionSummary(strategy: string, all: RunRecord[]): SessionSumma
     wallMeanMs: avg(walls),
     wallMedianMs: percentile(walls, 0.5),
     wallP95Ms: percentile(walls, 0.95),
-    inputTokens: inTok,
-    outputTokens: outTok,
-    reasoningTokens: tokTotal("reasoningTokens"),
-    tokensPerSuccess: passed && inTok !== null && outTok !== null ? (inTok + outTok) / passed : null,
+    inputTokens: inTok.value,
+    outputTokens: outTok.value,
+    reasoningTokens: reasTok.value,
+    tokensPerSuccess: passed && (inTok.value !== null || outTok.value !== null) ? ((inTok.value ?? 0) + (outTok.value ?? 0)) / passed : null,
+    tokensPartial,
+    tokenSessionsComplete: rs.filter((r) => typeof r.inputTokens === "number" && typeof r.outputTokens === "number" && tokensComplete(r)).length,
+    slowRequests: sum(rs.map((r) => r.slowTurns?.length ?? 0)),
+    sessionsWithSlowRequest: rs.filter((r) => (r.slowTurns?.length ?? 0) > 0).length,
+    maxRequestMs: rs.some((r) => typeof r.maxTurnLatencyMs === "number") ? Math.max(...rs.map((r) => r.maxTurnLatencyMs ?? 0)) : null,
+    sessionActionsSource: actionSources.size === 0 ? "none" : actionSources.size > 1 ? "mixed" : (([...actionSources][0]) as "gateway_telemetry" | "response_headers"),
     toolCalls: sum(rs.map((r) => r.toolCalls)),
     avgTurns: avg(rs.map((r) => r.turns)),
     failedRequests: infra,
@@ -210,11 +255,34 @@ export function renderSessionReport(records: RunRecord[], strategies: string[], 
   L.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const s of sums) {
     L.push(
-      `| \`${s.strategy}\` | ${pct(s.passRate)} (${s.passed}/${s.runs}) | ${s.wilson95 ? `${pct(s.wilson95[0])}–${pct(s.wilson95[1])}` : "–"} | ${pct(s.passRateExclInfra)} | ${s.tasksPassedAllRuns} / ${s.tasksPassedAnyRun} of ${s.tasks} | ${sec(s.wallMeanMs)} | ${sec(s.wallMedianMs)} | ${sec(s.wallP95Ms)} | ${num(s.avgTurns, 1)} | ${s.toolCalls} | ${num(s.inputTokens)} | ${num(s.outputTokens)} | ${num(s.reasoningTokens)} | ${num(s.tokensPerSuccess)} | ${num(s.avgModelSwitches, 2)} | ${s.sessionsWithSwitch}/${s.runs} | ${s.fallbacks ?? "–"} | ${s.cost.known ? `$${s.cost.totalUsd!.toFixed(6)}` : "unavailable"} |`,
+      `| \`${s.strategy}\` | ${pct(s.passRate)} (${s.passed}/${s.runs}) | ${s.wilson95 ? `${pct(s.wilson95[0])}–${pct(s.wilson95[1])}` : "–"} | ${pct(s.passRateExclInfra)} | ${s.tasksPassedAllRuns} / ${s.tasksPassedAnyRun} of ${s.tasks} | ${sec(s.wallMeanMs)} | ${sec(s.wallMedianMs)} | ${sec(s.wallP95Ms)} | ${num(s.avgTurns, 1)} | ${s.toolCalls} | ${fmtPartial(s.inputTokens, !s.tokensPartial)} | ${fmtPartial(s.outputTokens, !s.tokensPartial)} | ${fmtPartial(s.reasoningTokens, !s.tokensPartial)} | ${fmtPartial(s.tokensPerSuccess, !s.tokensPartial)} | ${num(s.avgModelSwitches, 2)} | ${s.sessionsWithSwitch}/${s.runs} | ${s.fallbacks ?? "–"} | ${s.cost.known ? `$${s.cost.totalUsd!.toFixed(6)}` : "unavailable"} |`,
     );
   }
   L.push("");
-  L.push("Cost is **unavailable** wherever a model has no pricing (NVIDIA NIM free tier): unknown cost is never counted as zero. `Tokens / success` is a proxy, not money.");
+  L.push("Cost is **unavailable** wherever a model has no pricing (NVIDIA NIM free tier): unknown cost is never counted as zero. `Tokens / success` is a proxy, not money (all tokens spent, failed sessions included, per passed session).");
+  const partial = records.filter((r) => strategies.includes(r.strategy) && r.failureKind !== "eval_error" && !(typeof r.inputTokens === "number" && typeof r.outputTokens === "number" && tokensComplete(r)));
+  if (partial.length) {
+    L.push("");
+    L.push(
+      `\`≥N\` marks a lower bound: ${partial.length} session(s) lack token usage for some turns (a request that failed or timed out reports none); their known turns are still counted: ${partial
+        .map((r) => `\`${r.strategy}\` ${r.taskId} r${r.run} (${r.tokenCoverage ? `${r.tokenCoverage.turnsWithUsage}/${r.tokenCoverage.turns} turns` : "no usage"})`)
+        .join("; ")}.`,
+    );
+  }
+  L.push("");
+
+  L.push(`### Requests over ${SLOW_REQUEST_MS / 1000} s`);
+  L.push("");
+  L.push(`Single requests slower than ${SLOW_REQUEST_MS / 1000} s, reported separately. They count normally in every rate (a request is only cut off at the client timeout, which is the same for every strategy and model).`);
+  L.push("");
+  L.push("| Strategy | Slow requests | Sessions with one | Slowest request |");
+  L.push("|---|---|---|---|");
+  for (const s of sums) L.push(`| \`${s.strategy}\` | ${s.slowRequests} | ${s.sessionsWithSlowRequest}/${s.runs} | ${sec(s.maxRequestMs)} |`);
+  const slowList = records.filter((r) => strategies.includes(r.strategy) && (r.slowTurns?.length ?? 0) > 0);
+  if (slowList.length) {
+    L.push("");
+    for (const r of slowList) for (const t of r.slowTurns!) L.push(`- \`${r.strategy}\` ${r.taskId} run ${r.run}, turn ${t.turn}: ${t.model ?? "?"}, ${sec(t.latencyMs)} (session ${r.status}${r.failureKind ? `/${r.failureKind}` : ""})`);
+  }
   L.push("");
 
   L.push("### Failure taxonomy");
@@ -253,9 +321,11 @@ export function renderSessionReport(records: RunRecord[], strategies: string[], 
 
   L.push("### Routing behaviour inside sessions");
   L.push("");
-  L.push("| Strategy | First-turn model | Session actions (all turns) | Task phases (gateway classifier) |");
-  L.push("|---|---|---|---|");
-  for (const s of sums) L.push(`| \`${s.strategy}\` | ${dist(s.firstTurnModels)} | ${dist(s.sessionActions)} | ${dist(s.phases)} |`);
+  L.push("Session actions come from the gateway's persisted routing decisions when telemetry is available (otherwise from the `x-routy-session-action` response headers); `forced_switch` includes switches caused by a pre-response fallback.");
+  L.push("");
+  L.push("| Strategy | First-turn model | Session actions (all turns) | Source | Task phases (gateway classifier) |");
+  L.push("|---|---|---|---|---|");
+  for (const s of sums) L.push(`| \`${s.strategy}\` | ${dist(s.firstTurnModels)} | ${dist(s.sessionActions)} | ${s.sessionActionsSource.replace("_", " ")} | ${dist(s.phases)} |`);
   L.push("");
 
   const types = [...new Set(tasks.map((t) => t.taskType ?? t.category))].sort();

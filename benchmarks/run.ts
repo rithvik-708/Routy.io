@@ -19,7 +19,8 @@
  *   --tasks id,id                  subset of task ids (debugging only; reported)
  *   --runs N                       repetitions per (strategy, task) (default 1)
  *   --pause-ms N                   pause between strategy blocks (default 30000: model health cooldown)
- *   --timeout-ms N                 per-request client timeout (default 300000)
+ *   --timeout-ms N                 per-request client timeout, same for every strategy and model (default 600000;
+ *                                  the v2 dev run of 2026-12-07 used 300000). Timeouts are not retried.
  *   --write-quality-scores         dev split only: write config/quality-scores.json from fixed runs
  *   --resume <dir>                 continue a previous run directory (completed non-error runs are kept)
  *   --allow-dirty                  allow a holdout run with uncommitted config/source changes
@@ -38,7 +39,7 @@ import { AGENT_SYSTEM_PROMPT, AGENT_SYSTEM_PROMPT_V2, AGENT_TOOLS, AGENT_TOOLS_V
 import { RoutyClient } from "./lib/client.js";
 import { evaluateAgentWorkspace, evaluateChat } from "./lib/evaluate.js";
 import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord } from "./lib/report.js";
-import { mulberry32, renderSessionReport, sessionIdFor, sessionSummary } from "./lib/report-v2.js";
+import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf } from "./lib/report-v2.js";
 import { createWorkspace } from "./lib/sandbox.js";
 import { BENCH_ROOT, loadManifest, loadTasks, type BenchTask } from "./lib/tasks.js";
 
@@ -52,7 +53,7 @@ const { values: args } = parseArgs({
     tasks: { type: "string" },
     runs: { type: "string", default: "1" },
     "pause-ms": { type: "string", default: "30000" },
-    "timeout-ms": { type: "string", default: "300000" },
+    "timeout-ms": { type: "string", default: String(DEFAULT_REQUEST_TIMEOUT_MS) },
     "write-quality-scores": { type: "boolean", default: false },
     resume: { type: "string" },
     "allow-dirty": { type: "boolean", default: false },
@@ -84,7 +85,10 @@ if (!["blocks", "interleaved"].includes(order)) throw new Error("--order must be
 const tools = V2 ? AGENT_TOOLS_V2 : AGENT_TOOLS;
 const agentSystem = V2 ? AGENT_SYSTEM_PROMPT_V2 : AGENT_SYSTEM_PROMPT;
 
-const client = new RoutyClient({ baseUrl, apiKey, timeoutMs: Number(args["timeout-ms"]), maxRetries: 4 });
+const requestTimeoutMs = Number(args["timeout-ms"]);
+if (!Number.isFinite(requestTimeoutMs) || requestTimeoutMs <= 0) throw new Error("--timeout-ms must be a positive number of milliseconds");
+const CLIENT_RETRIES = 4;
+const client = new RoutyClient({ baseUrl, apiKey, timeoutMs: requestTimeoutMs, maxRetries: CLIENT_RETRIES });
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const git = (...a: string[]) => {
   try {
@@ -287,6 +291,13 @@ async function main() {
     baseUrl,
     node: process.version,
     notes,
+    limits: {
+      requestTimeoutMs,
+      clientRetries: CLIENT_RETRIES,
+      timeoutsRetried: false,
+      slowRequestThresholdMs: SLOW_REQUEST_MS,
+      sessionBudget: "each task's timeoutMs, checked before every turn (a session can exceed it by at most one request)",
+    },
   };
   writeFileSync(join(outDir, "results.json"), JSON.stringify({ meta, summaries, oracle, records }, null, 2));
   const sessionPart = V2 ? renderSessionReport(records, strategies, tasks) : "";
@@ -376,7 +387,10 @@ async function runOne(
   const ws = createWorkspace(join(task.dir, "workspace"));
   try {
     const out = await runAgent(client, task, ws.dir, base, { tools, system: agentSystem, ...(sessionId ? { headers: { "x-routy-session-id": sessionId } } : {}) });
-    const sum = (k: "promptTokens" | "completionTokens") => (out.turns.every((t) => t[k] !== null) ? out.turns.reduce((a, t) => a + t[k]!, 0) : null);
+    // Sum the turns that reported usage (a failed or timed-out request reports none); coverage says how many did.
+    const sum = (k: "promptTokens" | "completionTokens") => (out.turns.some((t) => t[k] !== null) ? out.turns.reduce((a, t) => a + (t[k] ?? 0), 0) : null);
+    const turnsWithUsage = out.turns.filter((t) => t.promptTokens !== null && t.completionTokens !== null).length;
+    const slowTurns = slowTurnsOf(out.turns);
     const costs = out.turns.map((t) => costOf(t.executedModel, t.promptTokens, t.completionTokens, pricing));
     const cost = costs.every((c) => c !== null) ? costs.reduce((a, c) => a + c!, 0) : null;
     const reasoning = out.turns.some((t) => typeof t.reasoningTokens === "number") ? out.turns.reduce((a, t) => a + (t.reasoningTokens ?? 0), 0) : null;
@@ -396,6 +410,9 @@ async function runOne(
       inputTokens: sum("promptTokens"),
       outputTokens: sum("completionTokens"),
       reasoningTokens: reasoning,
+      tokenCoverage: { turnsWithUsage, turns: out.turns.length },
+      ...(slowTurns.length ? { slowTurns } : {}),
+      maxTurnLatencyMs: out.turns.length ? Math.round(Math.max(...out.turns.map((t) => t.latencyMs))) : null,
       costUsd: cost,
       costKnown: cost !== null,
       finishReason: out.turns.at(-1)?.finishReason ?? null,
