@@ -12,7 +12,7 @@
     "write_file",
     "run_tests"
   ],
-  "prompt": "Add support for a CACHE_TTL_SECONDS environment variable to loadConfig in src/config.mjs. It defaults to 300, must be a positive integer (otherwise throw Error(\"CACHE_TTL_SECONDS must be a positive integer\")), and is returned as cacheTtlSeconds (a number). Then document it: add a row to the environment variable table in README.md showing its default, and add it with its default value to .env.example. Keep existing behaviour and tests passing.",
+  "prompt": "Add support for a CACHE_TTL_SECONDS environment variable to loadConfig in src/config.mjs. It defaults to 300 only when the variable is absent (undefined); any other value, including the empty string, must be a positive integer (otherwise throw Error(\"CACHE_TTL_SECONDS must be a positive integer\")), and is returned as cacheTtlSeconds (a number). Then document it: add a row to the environment variable table in README.md in the same format as the existing rows (variable name in backticks, `300` in the Default column), and add it with its default value to .env.example. Keep existing behaviour and tests passing.",
   "timeoutMs": 600000,
   "maxTurns": 16,
   "evaluator": {

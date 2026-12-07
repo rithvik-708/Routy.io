@@ -8,5 +8,6 @@
 3. An order may reserve several SKUs; reserving the same SKU again in the same order ADDS to its reservation.
 4. `release(orderId)` frees all of that order's reservations and returns true; for an unknown order it returns false.
 5. `commit(orderId)` permanently removes the order's reserved quantities from stock and closes the order (its
-   reservations no longer count). An unknown order throws `Error("unknown order: <ID>")`.
+   reservations no longer count). An unknown order throws `Error("unknown order: <ID>")`. After a commit or release the
+   order no longer exists: committing it again throws `unknown order`, and releasing it returns false.
 6. `stock(sku)` returns the current stock (committed quantities removed).

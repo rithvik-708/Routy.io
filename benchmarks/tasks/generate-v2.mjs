@@ -1125,7 +1125,8 @@ const INV_README = `
 3. An order may reserve several SKUs; reserving the same SKU again in the same order ADDS to its reservation.
 4. \`release(orderId)\` frees all of that order's reservations and returns true; for an unknown order it returns false.
 5. \`commit(orderId)\` permanently removes the order's reserved quantities from stock and closes the order (its
-   reservations no longer count). An unknown order throws \`Error("unknown order: <ID>")\`.
+   reservations no longer count). An unknown order throws \`Error("unknown order: <ID>")\`. After a commit or release the
+   order no longer exists: committing it again throws \`unknown order\`, and releasing it returns false.
 6. \`stock(sku)\` returns the current stock (committed quantities removed).
 `;
 const RES_OK = `
@@ -1518,7 +1519,7 @@ task(
     description: "Rename a function across a codebase, keeping a documented deprecated alias.",
     expectedTools: ["search_files", "read_file", "write_file", "run_tests"],
     prompt:
-      "Rename the function getUserName to displayName throughout src/: its definition and every place that uses or re-exports it. Keep backwards compatibility with a deprecated alias: src/users/names.mjs must still export getUserName, implemented by calling displayName, and marked with a @deprecated JSDoc comment. No other file in src/ may refer to getUserName after the change. Behaviour must not change; the existing tests must keep passing.",
+      "Rename the function getUserName to displayName throughout src/: its definition and every place that uses or re-exports it. Keep backwards compatibility with a deprecated alias: src/users/names.mjs must still export getUserName, implemented by calling displayName, and marked with a @deprecated JSDoc comment. Keep displayName an `export function` declaration, and declare the alias inline (`export function getUserName` or `export const getUserName`). No other file in src/ may refer to getUserName after the change. Behaviour must not change; the existing tests must keep passing.",
     timeoutMs: 600_000,
     maxTurns: 16,
     evaluator: {
@@ -1823,7 +1824,7 @@ task(
     description: "Add an environment variable to a config loader and document it in README and .env.example.",
     expectedTools: ["read_file", "write_file", "run_tests"],
     prompt:
-      'Add support for a CACHE_TTL_SECONDS environment variable to loadConfig in src/config.mjs. It defaults to 300, must be a positive integer (otherwise throw Error("CACHE_TTL_SECONDS must be a positive integer")), and is returned as cacheTtlSeconds (a number). Then document it: add a row to the environment variable table in README.md showing its default, and add it with its default value to .env.example. Keep existing behaviour and tests passing.',
+      'Add support for a CACHE_TTL_SECONDS environment variable to loadConfig in src/config.mjs. It defaults to 300 only when the variable is absent (undefined); any other value, including the empty string, must be a positive integer (otherwise throw Error("CACHE_TTL_SECONDS must be a positive integer")), and is returned as cacheTtlSeconds (a number). Then document it: add a row to the environment variable table in README.md in the same format as the existing rows (variable name in backticks, `300` in the Default column), and add it with its default value to .env.example. Keep existing behaviour and tests passing.',
     timeoutMs: 600_000,
     maxTurns: 16,
     evaluator: {

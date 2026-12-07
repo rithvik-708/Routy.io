@@ -13,7 +13,7 @@
     "write_file",
     "run_tests"
   ],
-  "prompt": "Rename the function getUserName to displayName throughout src/: its definition and every place that uses or re-exports it. Keep backwards compatibility with a deprecated alias: src/users/names.mjs must still export getUserName, implemented by calling displayName, and marked with a @deprecated JSDoc comment. No other file in src/ may refer to getUserName after the change. Behaviour must not change; the existing tests must keep passing.",
+  "prompt": "Rename the function getUserName to displayName throughout src/: its definition and every place that uses or re-exports it. Keep backwards compatibility with a deprecated alias: src/users/names.mjs must still export getUserName, implemented by calling displayName, and marked with a @deprecated JSDoc comment. Keep displayName an `export function` declaration, and declare the alias inline (`export function getUserName` or `export const getUserName`). No other file in src/ may refer to getUserName after the change. Behaviour must not change; the existing tests must keep passing.",
   "timeoutMs": 600000,
   "maxTurns": 16,
   "evaluator": {
