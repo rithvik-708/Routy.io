@@ -13,4 +13,4 @@ Range grammar (no prerelease versions):
 - AND: comparators separated by whitespace must all match, e.g. `>=1.2.0 <1.5.0`.
 - OR: `||` separates alternatives; the range matches if any alternative matches.
 
-An invalid range throws TypeError.
+Only the forms listed above are valid. Anything else (for example `~>1.2`, a four-part version, or an operator with no version) is invalid and throws TypeError.

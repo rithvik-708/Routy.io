@@ -12,7 +12,7 @@
     "write_file",
     "run_tests"
   ],
-  "prompt": "Add a `--json` option to the CLI in src/cli.mjs. With --json, run() returns the counts as a JSON string of the form {\"lines\":L,\"words\":W,\"chars\":C}; when --lines or --words is also given, the JSON object contains only that key. Then document the option: add a row for `--json` to the Options table in README.md, and add an entry mentioning `--json` under the \"## Unreleased\" heading of CHANGELOG.md. Keep existing behaviour and tests passing.",
+  "prompt": "Add a `--json` option to the CLI in src/cli.mjs. With --json, run() returns the counts as a JSON string of the form {\"lines\":L,\"words\":W,\"chars\":C}; when --lines or --words is also given, the JSON object contains only that key. Then document the option: add a row for `--json` to the Options table in README.md in the same style as the existing rows (option name in backticks, then a description), and add a bullet mentioning `--json` directly under the \"## Unreleased\" heading of CHANGELOG.md (no sub-heading in between). Keep existing behaviour and tests passing.",
   "timeoutMs": 600000,
   "maxTurns": 16,
   "evaluator": {

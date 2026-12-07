@@ -424,7 +424,7 @@ Range grammar (no prerelease versions):
 - AND: comparators separated by whitespace must all match, e.g. \`>=1.2.0 <1.5.0\`.
 - OR: \`||\` separates alternatives; the range matches if any alternative matches.
 
-An invalid range throws TypeError.
+Only the forms listed above are valid. Anything else (for example \`~>1.2\`, a four-part version, or an operator with no version) is invalid and throws TypeError.
 `;
 task(
   {
@@ -682,7 +682,7 @@ task(
     description: "Diagnose why once() listeners misbehave in an event emitter and fix the root cause; hidden tests probe related cases.",
     expectedTools: ["read_file", "run_tests", "write_file"],
     prompt:
-      "A user reports that with our event emitter (src/emitter.mjs), some listeners are skipped when several once() listeners are registered for the same event. One failing test in test/emitter.test.mjs reproduces it. Find the root cause and fix it properly (removing listeners while an event is being emitted must be safe in general), without changing the public API.",
+      "A user reports that with our event emitter (src/emitter.mjs), some listeners are skipped when several once() listeners are registered for the same event. One failing test in test/emitter.test.mjs reproduces it. Find the root cause and fix it properly (removing listeners while an event is being emitted must be safe in general: a listener removed during an emit still receives that emit, and a listener added during an emit does not), without changing the public API.",
     timeoutMs: 600_000,
     maxTurns: 16,
     evaluator: { type: "agent_tests", tests: ["test/emitter.test.mjs"], hiddenTests: ["test/emitter.hidden.test.mjs"], maxTurns: 16 },
@@ -921,7 +921,7 @@ task(
     description: "Add a --json flag to a small CLI and document it in README and CHANGELOG.",
     expectedTools: ["read_file", "write_file", "run_tests"],
     prompt:
-      'Add a `--json` option to the CLI in src/cli.mjs. With --json, run() returns the counts as a JSON string of the form {"lines":L,"words":W,"chars":C}; when --lines or --words is also given, the JSON object contains only that key. Then document the option: add a row for `--json` to the Options table in README.md, and add an entry mentioning `--json` under the "## Unreleased" heading of CHANGELOG.md. Keep existing behaviour and tests passing.',
+      'Add a `--json` option to the CLI in src/cli.mjs. With --json, run() returns the counts as a JSON string of the form {"lines":L,"words":W,"chars":C}; when --lines or --words is also given, the JSON object contains only that key. Then document the option: add a row for `--json` to the Options table in README.md in the same style as the existing rows (option name in backticks, then a description), and add a bullet mentioning `--json` directly under the "## Unreleased" heading of CHANGELOG.md (no sub-heading in between). Keep existing behaviour and tests passing.',
     timeoutMs: 600_000,
     maxTurns: 16,
     evaluator: {

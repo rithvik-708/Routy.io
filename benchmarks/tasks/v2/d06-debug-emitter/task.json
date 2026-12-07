@@ -12,7 +12,7 @@
     "run_tests",
     "write_file"
   ],
-  "prompt": "A user reports that with our event emitter (src/emitter.mjs), some listeners are skipped when several once() listeners are registered for the same event. One failing test in test/emitter.test.mjs reproduces it. Find the root cause and fix it properly (removing listeners while an event is being emitted must be safe in general), without changing the public API.",
+  "prompt": "A user reports that with our event emitter (src/emitter.mjs), some listeners are skipped when several once() listeners are registered for the same event. One failing test in test/emitter.test.mjs reproduces it. Find the root cause and fix it properly (removing listeners while an event is being emitted must be safe in general: a listener removed during an emit still receives that emit, and a listener added during an emit does not), without changing the public API.",
   "timeoutMs": 600000,
   "maxTurns": 16,
   "evaluator": {
