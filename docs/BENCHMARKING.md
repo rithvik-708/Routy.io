@@ -251,17 +251,32 @@ Primary comparison (named before the run), paired by (task, run) against `auto:b
 
 **Conclusions**
 - **Session affinity did not improve task completion over request-level routing.** Neither session strategy won a single pair without an infrastructure error. The point estimates are negative but not significant: they are 2–3 tasks of difference.
-- **Request-level `auto:balanced` matched, but did not beat, the best fixed model.** It sent 86% of its turns to minimax. Against `fixed:nim-minimax-m3.1-flash` it went 3 wins / 2 losses (p = 1.0), or 1 / 0 on pairs without an infrastructure error. Its p95 session wall time was 1.5× minimax's (960 s vs 629 s), mostly from long h11/h12 sessions after fallbacks to ultra.
+- **Request-level `auto:balanced` matched, but did not beat, the best fixed model.** It sent 86% of its turns to minimax. Against `fixed:nim-minimax-m3.1-flash` it went 3 wins / 2 losses (p = 1.0), or 1 / 0 on pairs without an infrastructure error. Its p95 session wall time was higher than minimax's (960 s vs 629 s). That is largely a selection effect: wall time excludes infrastructure-error sessions. `auto:balanced`'s two longest sessions (h11 r1, 1,107 s; h12 r1, 968 s) ran on minimax alone with no fallback. Their `fixed:minimax` counterparts on h11 r1 and h12 r2 ended in infrastructure errors and are excluded.
 - **The strong-model strategies used 2.5–3.5× fewer tokens per success** than laguna and lightning (about 40–50k vs 100–146k), because they finish in fewer turns. Monetary cost is **unavailable**: no NIM model has pricing.
 - **The oracle (87.5%) is 2 tasks above `auto:balanced`.** The headroom for better model selection on this set is small.
 
 **Infrastructure errors (29/216 sessions, 13%)**
 - They are counted as non-passing in every rate, and reported separately from model failures.
-- 27 are `provider_timeout` (the upstream stopped streaming for 60 s), 1 is `provider_unavailable`, and 1 is a client timeout at 600 s.
-- **26 of the 29 fell in run 2**, during a provider degradation from about 20:30 IST.
-- `fixed:nim-nemotron-ultra` lost 7 sessions, all at turn 1. Its run 2 score (4/12, against 10/12 in run 1) mostly reflects the outage, not the model.
-- Routed strategies absorbed some of the outage through pre-response fallback: 43 fallbacks, 20 of them recorded as `forced_switch` in session strategies with reasons `provider_rate_limited`, `provider_timeout` and `provider_unavailable`.
-- The comparisons excluding infrastructure errors (above) lead to the same conclusions.
+- 27 are `provider_timeout`, 1 is `provider_unavailable`, and 1 is a client timeout at 600 s.
+  - `provider_timeout` is Routy's own streaming limit (`REQUEST_TIMEOUT_MS` = 60 s, the default), which fires when the upstream sends no first byte or no chunk for 60 s.
+  - All 7 `fixed:nim-nemotron-ultra` errors are exactly this, at 60 s on turn 1.
+- **26 of the 29 fell in run 2.** Errors ran steadily from 20:34 to 01:08 IST.
+  - Gateway logs show upstream 429s and 60 s stalls starting around 20:00 IST. They peaked at 23:00 (52 rate limits and 15 timeouts in that hour), against 0–2 per hour earlier in the day.
+  - Request volume was similar at 16:00 (333 successful requests, 2 rate limits) and 23:00 (342 successful requests, 52 rate limits). The benchmark's own traffic therefore doesn't explain it on its own. The cause on the provider side (load or a tighter free-tier limit) can't be determined from Routy's side.
+- **Fixed and routed configurations don't get the same protection** (`src/api/routes/chat-completions.ts`):
+  - Pre-response fallback runs only for routed (`model: "auto"`) requests.
+  - An explicit-model request that fails before the response starts is returned to the client as is. The client then retries 429s and network errors (up to 4) but not timeouts.
+  - So all 32 client retries were `fixed:nim-minimax-m3.1-flash` rate limits in run 2, and fixed models absorbed 60 s stalls as session-ending errors.
+  - Routed strategies recorded 43 fallbacks (7 in run 1, 36 in run 2). In the session strategies these appear as 20 `forced_switch` decisions: 16 `provider_rate_limited`, 3 `provider_timeout`, 1 `provider_unavailable`.
+  - Infrastructure-error counts therefore partly reflect this difference in handling, not only provider luck. Routed configurations had 2–4 errors each; `fixed:nim-nemotron-ultra` had 7.
+- The paired comparisons excluding infrastructure errors (above) lead to the same conclusions. Because of the difference in handling, those exclusions are not perfectly like-for-like between fixed and routed configurations.
+
+**Timeouts and slow requests**
+- 15 single requests took over 300 s: 14 on minimax and 1 that hit 600 s. They fell in `fixed:minimax` 5, `auto:balanced` 3, `auto:quality_first` 3, `session:adaptive` 3 and `session:strict` 1, and nowhere in laguna, lightning or ultra.
+- 1 client timeout (the 600 s request above, `auto:quality_first` h12 r1, counted as an infrastructure error).
+- 11 sessions reached the 600 s session budget (`endedBy = timeout`).
+  - 10 had already written passing code. They were graded as passed, all on h11 or h12: `session:adaptive` 3, `auto:balanced` 2, `auto:quality_first` 2, `session:strict` 2, `fixed:minimax` 1.
+  - 1 failed: `fixed:nim-nemotron-lightning` h07 r2, recorded as `incomplete_timeout`.
 
 **Session behaviour**
 - `strict` made only forced switches: 9, all fallbacks.
@@ -271,7 +286,7 @@ Primary comparison (named before the run), paired by (task, run) against `auto:b
 
 **Limitations**
 - **Sample size:** 12 tasks × 2 runs per configuration. One task is 8.3 points. The two runs of a task aren't independent, so run-level Wilson intervals overstate precision; the task-clustered bootstrap is the more honest interval.
-- **The infrastructure burst is unevenly spread** across configurations (0–7 errors each). This alone moves headline rates by up to 29 points (ultra).
+- **Infrastructure errors are unevenly spread** across configurations (0–7 errors each), partly because only routed requests get fallback. This alone moves headline rates by up to 29 points (ultra).
 - **One provider** (NVIDIA NIM free tier) and 4 models, with rate limits and time-of-day queueing. Results may not carry over to paid tiers or other providers.
 - **Sequential, interleaved runs:** fixed-model traffic shared the gateway's rolling latency and health statistics with routed traffic.
 - **Minimax dominates routing.** Balanced, quality_first and both session strategies mostly ran the same model, so this set barely tests what affinity is meant to protect against.
