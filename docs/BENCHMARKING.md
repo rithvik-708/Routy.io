@@ -224,3 +224,57 @@ pnpm bench --dataset v2 --split holdout --runs 2 --order interleaved --seed 2026
   --timeout-ms 600000 \
   --strategies fixed,auto:balanced,auto:cheapest,auto:quality_first,session:strict,session:adaptive
 ```
+
+### Live run: v2 holdout, 2026-12-07 (NVIDIA NIM free tier)
+
+`benchmarks/results/2026-12-07T09-05-45-311Z-holdout/`. Frozen command above, plus `NODE_OPTIONS=--max-old-space-size=768`. Git `9ec3ba4` (clean), quality scores `v1+v2` (generated at `381c71e`). 9 configurations × 12 tasks × 2 runs = 216 sessions, all present (`verification/verification.json` recomputes every count from `runs.jsonl` independently, and they match `results.json`). Run 14:35 → 01:45 IST, sequential, interleaved order. Nothing was resumed or rerun.
+
+| Strategy | Pass (of 24) | 95% CI (Wilson, runs) | Excl. infra errors | Model failures | Infra errors | Median / p95 session wall | Tokens per success (proxy) | Sessions with a model switch | Fallbacks |
+|---|---|---|---|---|---|---|---|---|---|
+| `fixed:nim-laguna-xs` | 10 (41.7%) | 24.5–61.2% | 10/20 | 10 | 4 | 67 s / 290 s | ≥117k | – | – |
+| `fixed:nim-nemotron-lightning` | 11 (45.8%) | 27.9–64.9% | 11/24 | 13 | 0 | 49 s / 440 s | 146k | – | – |
+| `fixed:nim-minimax-m3.1-flash` | 18 (75.0%) | 55.1–88.0% | 18/22 | 4 | 2 | 144 s / 629 s | ≥38k | – | – |
+| `fixed:nim-nemotron-ultra` | 14 (58.3%) | 38.8–75.5% | 14/17 | 3 | 7 | 68 s / 200 s | ≥52k | – | – |
+| `auto:balanced` (request-level) | **19 (79.2%)** | 59.5–90.8% | 19/22 | 3 | 2 | 97 s / 960 s | ≥42k | 11/24 | 15 |
+| `auto:cheapest` (= laguna, no pricing) | 11 (45.8%) | 27.9–64.9% | 11/21 | 10 | 3 | 59 s / 265 s | ≥101k | 0/24 | 0 |
+| `auto:quality_first` | 15 (62.5%) | 42.7–78.8% | 15/20 | 5 | 4 | 107 s / 908 s | ≥45k | 5/24 | 8 |
+| `session:strict/balanced` | 17 (70.8%) | 50.8–85.1% | 17/20 | 3 | 4 | 165 s / 921 s | ≥41k | 6/24 | 9 |
+| `session:adaptive/balanced` | 16 (66.7%) | 46.7–82.0% | 16/21 | 5 | 3 | 105 s / 995 s | ≥53k | 6/24 | 11 |
+| _oracle (hindsight best-of fixed)_ | 21 (87.5%) | | | | | | | | |
+
+Primary comparison (named before the run), paired by (task, run) against `auto:balanced`, exact two-sided sign test:
+
+| Treatment | Wins / losses (all 24 pairs) | p | Wins / losses (pairs without an infra error) | p | Pass-rate difference, task-clustered bootstrap 95% CI |
+|---|---|---|---|---|---|
+| `session:adaptive/balanced` | 0 / 3 | 0.25 | 0 / 2 (21 pairs) | 0.50 | −12.5 pp [−33.3, 0.0] |
+| `session:strict/balanced` | 1 / 3 | 0.625 | 0 / 1 (19 pairs) | 1.00 | −8.3 pp [−25.0, +8.3] |
+
+**Conclusions**
+- **Session affinity did not improve task completion over request-level routing.** Neither session strategy won a single pair without an infrastructure error. The point estimates are negative but not significant: they are 2–3 tasks of difference.
+- **Request-level `auto:balanced` matched, but did not beat, the best fixed model.** It sent 86% of its turns to minimax. Against `fixed:nim-minimax-m3.1-flash` it went 3 wins / 2 losses (p = 1.0), or 1 / 0 on pairs without an infrastructure error. Its p95 session wall time was 1.5× minimax's (960 s vs 629 s), mostly from long h11/h12 sessions after fallbacks to ultra.
+- **The strong-model strategies used 2.5–3.5× fewer tokens per success** than laguna and lightning (about 40–50k vs 100–146k), because they finish in fewer turns. Monetary cost is **unavailable**: no NIM model has pricing.
+- **The oracle (87.5%) is 2 tasks above `auto:balanced`.** The headroom for better model selection on this set is small.
+
+**Infrastructure errors (29/216 sessions, 13%)**
+- They are counted as non-passing in every rate, and reported separately from model failures.
+- 27 are `provider_timeout` (the upstream stopped streaming for 60 s), 1 is `provider_unavailable`, and 1 is a client timeout at 600 s.
+- **26 of the 29 fell in run 2**, during a provider degradation from about 20:30 IST.
+- `fixed:nim-nemotron-ultra` lost 7 sessions, all at turn 1. Its run 2 score (4/12, against 10/12 in run 1) mostly reflects the outage, not the model.
+- Routed strategies absorbed some of the outage through pre-response fallback: 43 fallbacks, 20 of them recorded as `forced_switch` in session strategies with reasons `provider_rate_limited`, `provider_timeout` and `provider_unavailable`.
+- The comparisons excluding infrastructure errors (above) lead to the same conclusions.
+
+**Session behaviour**
+- `strict` made only forced switches: 9, all fallbacks.
+- `adaptive` made 11 forced switches and 5 `quality_advantage` switches. All 5 went *back to* minimax after a fallback had moved the session to ultra or laguna; 3 used the halved margin after a phase change.
+- No session switched away from a working model for latency.
+- `auto:balanced` (affinity disabled) switched models in 11/24 sessions (23 switches).
+
+**Limitations**
+- **Sample size:** 12 tasks × 2 runs per configuration. One task is 8.3 points. The two runs of a task aren't independent, so run-level Wilson intervals overstate precision; the task-clustered bootstrap is the more honest interval.
+- **The infrastructure burst is unevenly spread** across configurations (0–7 errors each). This alone moves headline rates by up to 29 points (ultra).
+- **One provider** (NVIDIA NIM free tier) and 4 models, with rate limits and time-of-day queueing. Results may not carry over to paid tiers or other providers.
+- **Sequential, interleaved runs:** fixed-model traffic shared the gateway's rolling latency and health statistics with routed traffic.
+- **Minimax dominates routing.** Balanced, quality_first and both session strategies mostly ran the same model, so this set barely tests what affinity is meant to protect against.
+- **h04 (glob matching) hit the token limit** in all minimax sessions: the task partly measures `max_tokens`. On h03 run 2, every minimax-routed session also hit the token limit after 2–3 turns, against 8/9 passes in run 1; the cause is unknown.
+- **Launch gate:** at the owner's direction, the free-RAM launch gate was lowered from 6 GB to 1.5 GB. Free RAM never fell below 3.16 GB and the watchdog never acted (`verification/memory-watchdog.csv`).
+- **The v2 holdout is now spent.** Any change informed by these results needs a new holdout set.

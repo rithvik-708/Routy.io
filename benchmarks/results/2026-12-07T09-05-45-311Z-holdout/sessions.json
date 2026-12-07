@@ -1,0 +1,541 @@
+[
+  {
+    "strategy": "fixed:nim-laguna-xs",
+    "runs": 24,
+    "passed": 10,
+    "passRate": 0.4166666666666667,
+    "wilson95": [
+      0.24467347246538232,
+      0.6116566235061137
+    ],
+    "passRateExclInfra": 0.5,
+    "tasks": 12,
+    "tasksPassedAllRuns": 4,
+    "tasksPassedAnyRun": 6,
+    "taxonomy": {
+      "passed": 10,
+      "incomplete_turns": 4,
+      "failed": 6,
+      "error_infra": 4
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 93469.209385,
+    "wallMedianMs": 67084.00684999861,
+    "wallP95Ms": 289833.634865,
+    "inputTokens": 1089887,
+    "outputTokens": 84113,
+    "reasoningTokens": 0,
+    "tokensPerSuccess": 117400,
+    "tokensPartial": true,
+    "tokenSessionsComplete": 20,
+    "slowRequests": 0,
+    "sessionsWithSlowRequest": 0,
+    "maxRequestMs": 84655,
+    "sessionActionsSource": "response_headers",
+    "toolCalls": 322,
+    "avgTurns": 14.166666666666666,
+    "failedRequests": 4,
+    "fallbacks": null,
+    "avgModelSwitches": 0,
+    "sessionsWithSwitch": 0,
+    "maxSwitches": 0,
+    "sessionActions": {
+      "no_affinity": 340
+    },
+    "firstTurnModels": {
+      "nim-laguna-xs": 24
+    },
+    "phases": {},
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 24/24 runs used models without pricing (never treated as zero)"
+    }
+  },
+  {
+    "strategy": "fixed:nim-nemotron-lightning",
+    "runs": 24,
+    "passed": 11,
+    "passRate": 0.4583333333333333,
+    "wilson95": [
+      0.2789105835168143,
+      0.6492544644689336
+    ],
+    "passRateExclInfra": 0.4583333333333333,
+    "tasks": 12,
+    "tasksPassedAllRuns": 4,
+    "tasksPassedAnyRun": 7,
+    "taxonomy": {
+      "passed": 11,
+      "failed": 4,
+      "incomplete_length": 1,
+      "incomplete_turns": 7,
+      "incomplete_timeout": 1
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 112695.0661708337,
+    "wallMedianMs": 48480.140050000045,
+    "wallP95Ms": 439943.86807999917,
+    "inputTokens": 1336311,
+    "outputTokens": 265394,
+    "reasoningTokens": 209995,
+    "tokensPerSuccess": 145609.54545454544,
+    "tokensPartial": false,
+    "tokenSessionsComplete": 24,
+    "slowRequests": 0,
+    "sessionsWithSlowRequest": 0,
+    "maxRequestMs": 129851,
+    "sessionActionsSource": "response_headers",
+    "toolCalls": 393,
+    "avgTurns": 11.875,
+    "failedRequests": 0,
+    "fallbacks": null,
+    "avgModelSwitches": 0,
+    "sessionsWithSwitch": 0,
+    "maxSwitches": 0,
+    "sessionActions": {
+      "no_affinity": 284,
+      "unavailable": 1
+    },
+    "firstTurnModels": {
+      "nim-nemotron-lightning": 24
+    },
+    "phases": {},
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 24/24 runs used models without pricing (never treated as zero)"
+    }
+  },
+  {
+    "strategy": "fixed:nim-minimax-m3.1-flash",
+    "runs": 24,
+    "passed": 18,
+    "passRate": 0.75,
+    "wilson95": [
+      0.5510017468789357,
+      0.8800079652065766
+    ],
+    "passRateExclInfra": 0.8181818181818182,
+    "tasks": 12,
+    "tasksPassedAllRuns": 7,
+    "tasksPassedAnyRun": 11,
+    "taxonomy": {
+      "passed": 18,
+      "incomplete_length": 3,
+      "failed": 1,
+      "error_infra": 2
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 228775.5837818186,
+    "wallMedianMs": 143744.6284500002,
+    "wallP95Ms": 629154.6089600015,
+    "inputTokens": 486721,
+    "outputTokens": 196672,
+    "reasoningTokens": 157642,
+    "tokensPerSuccess": 37966.27777777778,
+    "tokensPartial": true,
+    "tokenSessionsComplete": 22,
+    "slowRequests": 5,
+    "sessionsWithSlowRequest": 4,
+    "maxRequestMs": 467100,
+    "sessionActionsSource": "response_headers",
+    "toolCalls": 327,
+    "avgTurns": 6.833333333333333,
+    "failedRequests": 2,
+    "fallbacks": null,
+    "avgModelSwitches": 0,
+    "sessionsWithSwitch": 0,
+    "maxSwitches": 0,
+    "sessionActions": {
+      "no_affinity": 163,
+      "none": 1
+    },
+    "firstTurnModels": {
+      "nim-minimax-m3.1-flash": 24
+    },
+    "phases": {},
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 24/24 runs used models without pricing (never treated as zero)"
+    }
+  },
+  {
+    "strategy": "fixed:nim-nemotron-ultra",
+    "runs": 24,
+    "passed": 14,
+    "passRate": 0.5833333333333334,
+    "wilson95": [
+      0.3883433764938864,
+      0.7553265275346177
+    ],
+    "passRateExclInfra": 0.8235294117647058,
+    "tasks": 12,
+    "tasksPassedAllRuns": 4,
+    "tasksPassedAnyRun": 10,
+    "taxonomy": {
+      "passed": 14,
+      "failed": 1,
+      "incomplete_turns": 2,
+      "error_infra": 7
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 82544.91875882348,
+    "wallMedianMs": 68244.34,
+    "wallP95Ms": 199630.5913400001,
+    "inputTokens": 676098,
+    "outputTokens": 47605,
+    "reasoningTokens": 19138,
+    "tokensPerSuccess": 51693.07142857143,
+    "tokensPartial": true,
+    "tokenSessionsComplete": 17,
+    "slowRequests": 0,
+    "sessionsWithSlowRequest": 0,
+    "maxRequestMs": 92003,
+    "sessionActionsSource": "response_headers",
+    "toolCalls": 278,
+    "avgTurns": 9.75,
+    "failedRequests": 7,
+    "fallbacks": null,
+    "avgModelSwitches": 0,
+    "sessionsWithSwitch": 0,
+    "maxSwitches": 0,
+    "sessionActions": {
+      "no_affinity": 227,
+      "none": 7
+    },
+    "firstTurnModels": {
+      "nim-nemotron-ultra": 17
+    },
+    "phases": {},
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 24/24 runs used models without pricing (never treated as zero)"
+    }
+  },
+  {
+    "strategy": "auto:balanced",
+    "runs": 24,
+    "passed": 19,
+    "passRate": 0.7916666666666666,
+    "wilson95": [
+      0.5952915551476452,
+      0.9075531089521192
+    ],
+    "passRateExclInfra": 0.8636363636363636,
+    "tasks": 12,
+    "tasksPassedAllRuns": 8,
+    "tasksPassedAnyRun": 11,
+    "taxonomy": {
+      "passed": 19,
+      "incomplete_length": 3,
+      "error_infra": 2
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 265617.8638272727,
+    "wallMedianMs": 96524.9847999989,
+    "wallP95Ms": 960298.1795999995,
+    "inputTokens": 584835,
+    "outputTokens": 222286,
+    "reasoningTokens": 176735,
+    "tokensPerSuccess": 42480.05263157895,
+    "tokensPartial": true,
+    "tokenSessionsComplete": 22,
+    "slowRequests": 3,
+    "sessionsWithSlowRequest": 3,
+    "maxRequestMs": 427458,
+    "sessionActionsSource": "gateway_telemetry",
+    "toolCalls": 350,
+    "avgTurns": 8.125,
+    "failedRequests": 2,
+    "fallbacks": 15,
+    "avgModelSwitches": 0.9583333333333334,
+    "sessionsWithSwitch": 11,
+    "maxSwitches": 4,
+    "sessionActions": {
+      "no_affinity": 193
+    },
+    "firstTurnModels": {
+      "nim-minimax-m3.1-flash": 21,
+      "nim-laguna-xs": 2,
+      "nim-nemotron-ultra": 1
+    },
+    "phases": {
+      "planning": 14,
+      "repository_exploration": 34,
+      "code_analysis": 34,
+      "implementation": 53,
+      "debugging": 22,
+      "completion": 36
+    },
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 24/24 runs used models without pricing (never treated as zero)"
+    }
+  },
+  {
+    "strategy": "auto:cheapest",
+    "runs": 24,
+    "passed": 11,
+    "passRate": 0.4583333333333333,
+    "wilson95": [
+      0.2789105835168143,
+      0.6492544644689336
+    ],
+    "passRateExclInfra": 0.5238095238095238,
+    "tasks": 12,
+    "tasksPassedAllRuns": 4,
+    "tasksPassedAnyRun": 7,
+    "taxonomy": {
+      "passed": 11,
+      "incomplete_turns": 5,
+      "failed": 5,
+      "error_infra": 3
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 85527.47413809533,
+    "wallMedianMs": 59122.232899999246,
+    "wallP95Ms": 264940.6705000028,
+    "inputTokens": 1039112,
+    "outputTokens": 70712,
+    "reasoningTokens": 0,
+    "tokensPerSuccess": 100893.09090909091,
+    "tokensPartial": true,
+    "tokenSessionsComplete": 21,
+    "slowRequests": 0,
+    "sessionsWithSlowRequest": 0,
+    "maxRequestMs": 80177,
+    "sessionActionsSource": "gateway_telemetry",
+    "toolCalls": 339,
+    "avgTurns": 14.833333333333334,
+    "failedRequests": 3,
+    "fallbacks": 0,
+    "avgModelSwitches": 0,
+    "sessionsWithSwitch": 0,
+    "maxSwitches": 0,
+    "sessionActions": {
+      "no_affinity": 355,
+      "unavailable": 1
+    },
+    "firstTurnModels": {
+      "nim-laguna-xs": 24
+    },
+    "phases": {
+      "planning": 14,
+      "repository_exploration": 23,
+      "code_analysis": 154,
+      "implementation": 81,
+      "debugging": 56,
+      "completion": 23,
+      "testing": 5
+    },
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 24/24 runs used models without pricing (never treated as zero)"
+    }
+  },
+  {
+    "strategy": "auto:quality_first",
+    "runs": 24,
+    "passed": 15,
+    "passRate": 0.625,
+    "wilson95": [
+      0.42709619037907065,
+      0.7884086656636855
+    ],
+    "passRateExclInfra": 0.75,
+    "tasks": 12,
+    "tasksPassedAllRuns": 5,
+    "tasksPassedAnyRun": 10,
+    "taxonomy": {
+      "passed": 15,
+      "incomplete_length": 4,
+      "error_infra": 4,
+      "failed": 1
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 254708.73912500014,
+    "wallMedianMs": 107367.66804999908,
+    "wallP95Ms": 908445.1157199992,
+    "inputTokens": 476621,
+    "outputTokens": 195660,
+    "reasoningTokens": 163972,
+    "tokensPerSuccess": 44818.73333333333,
+    "tokensPartial": true,
+    "tokenSessionsComplete": 20,
+    "slowRequests": 3,
+    "sessionsWithSlowRequest": 3,
+    "maxRequestMs": 600010,
+    "sessionActionsSource": "gateway_telemetry",
+    "toolCalls": 311,
+    "avgTurns": 6.458333333333333,
+    "failedRequests": 4,
+    "fallbacks": 8,
+    "avgModelSwitches": 0.4166666666666667,
+    "sessionsWithSwitch": 5,
+    "maxSwitches": 4,
+    "sessionActions": {
+      "no_affinity": 152
+    },
+    "firstTurnModels": {
+      "nim-minimax-m3.1-flash": 24
+    },
+    "phases": {
+      "planning": 14,
+      "repository_exploration": 32,
+      "code_analysis": 26,
+      "implementation": 37,
+      "debugging": 20,
+      "completion": 23
+    },
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 24/24 runs used models without pricing (never treated as zero)"
+    }
+  },
+  {
+    "strategy": "session:strict/balanced",
+    "runs": 24,
+    "passed": 17,
+    "passRate": 0.7083333333333334,
+    "wilson95": [
+      0.508319363412903,
+      0.8508553966583573
+    ],
+    "passRateExclInfra": 0.85,
+    "tasks": 12,
+    "tasksPassedAllRuns": 6,
+    "tasksPassedAnyRun": 11,
+    "taxonomy": {
+      "passed": 17,
+      "incomplete_length": 2,
+      "failed": 1,
+      "error_infra": 4
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 262123.69767000029,
+    "wallMedianMs": 165204.0543500008,
+    "wallP95Ms": 921343.4765749974,
+    "inputTokens": 501522,
+    "outputTokens": 202418,
+    "reasoningTokens": 160892,
+    "tokensPerSuccess": 41408.23529411765,
+    "tokensPartial": true,
+    "tokenSessionsComplete": 20,
+    "slowRequests": 1,
+    "sessionsWithSlowRequest": 1,
+    "maxRequestMs": 372123,
+    "sessionActionsSource": "gateway_telemetry",
+    "toolCalls": 339,
+    "avgTurns": 7.833333333333333,
+    "failedRequests": 4,
+    "fallbacks": 9,
+    "avgModelSwitches": 0.3333333333333333,
+    "sessionsWithSwitch": 6,
+    "maxSwitches": 2,
+    "sessionActions": {
+      "initial": 23,
+      "retain": 153,
+      "unavailable": 1,
+      "forced_switch": 9
+    },
+    "firstTurnModels": {
+      "nim-minimax-m3.1-flash": 22,
+      "nim-nemotron-ultra": 2
+    },
+    "phases": {
+      "planning": 14,
+      "repository_exploration": 30,
+      "code_analysis": 42,
+      "implementation": 42,
+      "debugging": 22,
+      "completion": 34,
+      "testing": 2
+    },
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 24/24 runs used models without pricing (never treated as zero)"
+    }
+  },
+  {
+    "strategy": "session:adaptive/balanced",
+    "runs": 24,
+    "passed": 16,
+    "passRate": 0.6666666666666666,
+    "wilson95": [
+      0.4670595949408046,
+      0.8202802131162036
+    ],
+    "passRateExclInfra": 0.7619047619047619,
+    "tasks": 12,
+    "tasksPassedAllRuns": 6,
+    "tasksPassedAnyRun": 10,
+    "taxonomy": {
+      "passed": 16,
+      "incomplete_length": 3,
+      "failed": 2,
+      "error_infra": 3
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 261702.28481904807,
+    "wallMedianMs": 105033.10200000042,
+    "wallP95Ms": 994928.0775000006,
+    "inputTokens": 644489,
+    "outputTokens": 209979,
+    "reasoningTokens": 164611,
+    "tokensPerSuccess": 53404.25,
+    "tokensPartial": true,
+    "tokenSessionsComplete": 21,
+    "slowRequests": 3,
+    "sessionsWithSlowRequest": 2,
+    "maxRequestMs": 450196,
+    "sessionActionsSource": "gateway_telemetry",
+    "toolCalls": 322,
+    "avgTurns": 8.25,
+    "failedRequests": 3,
+    "fallbacks": 11,
+    "avgModelSwitches": 0.5,
+    "sessionsWithSwitch": 6,
+    "maxSwitches": 3,
+    "sessionActions": {
+      "initial": 23,
+      "retain": 155,
+      "forced_switch": 11,
+      "switch": 5,
+      "unavailable": 1
+    },
+    "firstTurnModels": {
+      "nim-minimax-m3.1-flash": 22,
+      "nim-laguna-xs": 1,
+      "nim-nemotron-ultra": 1
+    },
+    "phases": {
+      "planning": 14,
+      "repository_exploration": 29,
+      "code_analysis": 42,
+      "implementation": 51,
+      "debugging": 24,
+      "completion": 35
+    },
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 24/24 runs used models without pricing (never treated as zero)"
+    }
+  }
+]

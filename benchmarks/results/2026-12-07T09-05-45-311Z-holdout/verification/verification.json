@@ -1,0 +1,337 @@
+{
+ "coverage": {
+  "lines": 216,
+  "uniqueKeys": 216,
+  "duplicates": [],
+  "missing": [],
+  "strategies": 9,
+  "tasks": 12
+ },
+ "countsMatchReport": true,
+ "mismatches": [],
+ "table": [
+  {
+   "s": "fixed:nim-laguna-xs",
+   "n": 24,
+   "passed": 10,
+   "incomplete_turns": 4,
+   "failed": 6,
+   "error_infra": 4,
+   "err": 4
+  },
+  {
+   "s": "fixed:nim-nemotron-lightning",
+   "n": 24,
+   "passed": 11,
+   "failed": 4,
+   "incomplete_length": 1,
+   "incomplete_turns": 7,
+   "incomplete_timeout": 1,
+   "err": 0
+  },
+  {
+   "s": "fixed:nim-minimax-m3.1-flash",
+   "n": 24,
+   "passed": 18,
+   "incomplete_length": 3,
+   "failed": 1,
+   "error_infra": 2,
+   "err": 2
+  },
+  {
+   "s": "fixed:nim-nemotron-ultra",
+   "n": 24,
+   "passed": 14,
+   "failed": 1,
+   "incomplete_turns": 2,
+   "error_infra": 7,
+   "err": 7
+  },
+  {
+   "s": "auto:balanced",
+   "n": 24,
+   "passed": 19,
+   "incomplete_length": 3,
+   "error_infra": 2,
+   "err": 2
+  },
+  {
+   "s": "auto:cheapest",
+   "n": 24,
+   "passed": 11,
+   "incomplete_turns": 5,
+   "failed": 5,
+   "error_infra": 3,
+   "err": 3
+  },
+  {
+   "s": "auto:quality_first",
+   "n": 24,
+   "passed": 15,
+   "incomplete_length": 4,
+   "error_infra": 4,
+   "failed": 1,
+   "err": 4
+  },
+  {
+   "s": "session:strict/balanced",
+   "n": 24,
+   "passed": 17,
+   "incomplete_length": 2,
+   "failed": 1,
+   "error_infra": 4,
+   "err": 4
+  },
+  {
+   "s": "session:adaptive/balanced",
+   "n": 24,
+   "passed": 16,
+   "incomplete_length": 3,
+   "failed": 2,
+   "error_infra": 3,
+   "err": 3
+  }
+ ],
+ "ci": [
+  "fixed:nim-laguna-xs: 10/24 41.7% [24.5–61.2] | excl infra 10/20 50.0% [29.9–70.1]",
+  "fixed:nim-nemotron-lightning: 11/24 45.8% [27.9–64.9] | excl infra 11/24 45.8% [27.9–64.9]",
+  "fixed:nim-minimax-m3.1-flash: 18/24 75.0% [55.1–88.0] | excl infra 18/22 81.8% [61.5–92.7]",
+  "fixed:nim-nemotron-ultra: 14/24 58.3% [38.8–75.5] | excl infra 14/17 82.4% [59.0–93.8]",
+  "auto:balanced: 19/24 79.2% [59.5–90.8] | excl infra 19/22 86.4% [66.7–95.3]",
+  "auto:cheapest: 11/24 45.8% [27.9–64.9] | excl infra 11/21 52.4% [32.4–71.7]",
+  "auto:quality_first: 15/24 62.5% [42.7–78.8] | excl infra 15/20 75.0% [53.1–88.8]",
+  "session:strict/balanced: 17/24 70.8% [50.8–85.1] | excl infra 17/20 85.0% [64.0–94.8]",
+  "session:adaptive/balanced: 16/24 66.7% [46.7–82.0] | excl infra 16/21 76.2% [54.9–89.4]"
+ ],
+ "primary": [
+  {
+   "A": "session:adaptive/balanced",
+   "B": "auto:balanced",
+   "pairs": 24,
+   "wins": 0,
+   "losses": 3,
+   "bothPass": 16,
+   "bothFail": 5,
+   "p": 0.25
+  },
+  {
+   "A": "session:adaptive/balanced",
+   "B": "auto:balanced",
+   "pairs": 21,
+   "wins": 0,
+   "losses": 2,
+   "bothPass": 16,
+   "bothFail": 3,
+   "p": 0.5,
+   "exclInfra": true
+  },
+  {
+   "A": "session:strict/balanced",
+   "B": "auto:balanced",
+   "pairs": 24,
+   "wins": 1,
+   "losses": 3,
+   "bothPass": 16,
+   "bothFail": 4,
+   "p": 0.625
+  },
+  {
+   "A": "session:strict/balanced",
+   "B": "auto:balanced",
+   "pairs": 19,
+   "wins": 0,
+   "losses": 1,
+   "bothPass": 16,
+   "bothFail": 2,
+   "p": 1,
+   "exclInfra": true
+  }
+ ],
+ "extraPairs": [
+  {
+   "A": "auto:balanced",
+   "B": "fixed:nim-minimax-m3.1-flash",
+   "pairs": 24,
+   "wins": 3,
+   "losses": 2,
+   "bothPass": 16,
+   "bothFail": 3,
+   "p": 1
+  },
+  {
+   "A": "auto:balanced",
+   "B": "fixed:nim-minimax-m3.1-flash",
+   "pairs": 20,
+   "wins": 1,
+   "losses": 0,
+   "bothPass": 16,
+   "bothFail": 3,
+   "p": 1
+  },
+  {
+   "A": "session:strict/balanced",
+   "B": "fixed:nim-minimax-m3.1-flash",
+   "pairs": 19,
+   "wins": 0,
+   "losses": 0,
+   "bothPass": 16,
+   "bothFail": 3,
+   "p": 1
+  },
+  {
+   "A": "session:adaptive/balanced",
+   "B": "fixed:nim-minimax-m3.1-flash",
+   "pairs": 19,
+   "wins": 0,
+   "losses": 1,
+   "bothPass": 14,
+   "bothFail": 4,
+   "p": 1
+  }
+ ],
+ "clusterBoot": [
+  "session:adaptive/balanced − auto:balanced: -12.5 pp [-33.3, 0.0]",
+  "session:strict/balanced − auto:balanced: -8.3 pp [-25.0, 8.3]",
+  "auto:balanced − fixed:nim-minimax-m3.1-flash: 4.2 pp [-12.5, 20.8]",
+  "session:strict/balanced − fixed:nim-minimax-m3.1-flash: -4.2 pp [-16.7, 8.3]"
+ ],
+ "infra": {
+  "total": 29,
+  "byRun": {
+   "1": 3,
+   "2": 26
+  },
+  "byCode": {
+   "provider_timeout": 27,
+   "client_timeout": 1,
+   "provider_unavailable": 1
+  },
+  "byLastModel": {
+   "nim-minimax-m3.1-flash": 14,
+   "none(turn1)": 7,
+   "nim-laguna-xs": 8
+  },
+  "turn1": 7,
+  "window": "18:05–01:08 IST",
+  "byStrategy": {
+   "session:strict/balanced": 4,
+   "fixed:nim-minimax-m3.1-flash": 2,
+   "auto:quality_first": 4,
+   "fixed:nim-nemotron-ultra": 7,
+   "session:adaptive/balanced": 3,
+   "auto:balanced": 2,
+   "fixed:nim-laguna-xs": 4,
+   "auto:cheapest": 3
+  }
+ },
+ "runPass": [
+  "fixed:nim-laguna-xs: run1 6/12 (err 0), run2 4/12 (err 4)",
+  "fixed:nim-nemotron-lightning: run1 6/12 (err 0), run2 5/12 (err 0)",
+  "fixed:nim-minimax-m3.1-flash: run1 9/12 (err 1), run2 9/12 (err 1)",
+  "fixed:nim-nemotron-ultra: run1 10/12 (err 0), run2 4/12 (err 7)",
+  "auto:balanced: run1 11/12 (err 0), run2 8/12 (err 2)",
+  "auto:cheapest: run1 7/12 (err 0), run2 4/12 (err 3)",
+  "auto:quality_first: run1 9/12 (err 1), run2 6/12 (err 3)",
+  "session:strict/balanced: run1 9/12 (err 1), run2 8/12 (err 3)",
+  "session:adaptive/balanced: run1 10/12 (err 0), run2 6/12 (err 3)"
+ ],
+ "modelFailures": [
+  "fixed:nim-laguna-xs: 10",
+  "fixed:nim-nemotron-lightning: 13",
+  "fixed:nim-minimax-m3.1-flash: 4",
+  "fixed:nim-nemotron-ultra: 3",
+  "auto:balanced: 3",
+  "auto:cheapest: 10",
+  "auto:quality_first: 5",
+  "session:strict/balanced: 3",
+  "session:adaptive/balanced: 5"
+ ],
+ "routing": [
+  {
+   "s": "auto:balanced",
+   "fallbacks": 15,
+   "sessionsWithFallback": 11,
+   "modelSwitches": 23,
+   "sessionsWithSwitch": 11,
+   "reasons": {},
+   "turnsByModel": {
+    "nim-minimax-m3.1-flash": 166,
+    "nim-nemotron-ultra": 22,
+    "nim-laguna-xs": 5
+   }
+  },
+  {
+   "s": "auto:cheapest",
+   "fallbacks": 0,
+   "sessionsWithFallback": 0,
+   "modelSwitches": 0,
+   "sessionsWithSwitch": 0,
+   "reasons": {},
+   "turnsByModel": {
+    "nim-laguna-xs": 356
+   }
+  },
+  {
+   "s": "auto:quality_first",
+   "fallbacks": 8,
+   "sessionsWithFallback": 5,
+   "modelSwitches": 10,
+   "sessionsWithSwitch": 5,
+   "reasons": {},
+   "turnsByModel": {
+    "nim-minimax-m3.1-flash": 138,
+    "nim-nemotron-ultra": 14
+   }
+  },
+  {
+   "s": "session:strict/balanced",
+   "fallbacks": 9,
+   "sessionsWithFallback": 7,
+   "modelSwitches": 8,
+   "sessionsWithSwitch": 6,
+   "reasons": {
+    "forced_switch:fallback:provider_rate_limited: preferred model failed before responding; nim-laguna-xs served the request and is now preferred": 3,
+    "forced_switch:fallback:provider_timeout: preferred model failed before responding; nim-minimax-m3.1-flash served the request and is now preferred": 3,
+    "forced_switch:fallback:provider_rate_limited: preferred model failed before responding; nim-nemotron-ultra served the request and is now preferred": 3
+   },
+   "turnsByModel": {
+    "nim-minimax-m3.1-flash": 129,
+    "nim-nemotron-ultra": 35,
+    "nim-laguna-xs": 22
+   }
+  },
+  {
+   "s": "session:adaptive/balanced",
+   "fallbacks": 11,
+   "sessionsWithFallback": 6,
+   "modelSwitches": 12,
+   "sessionsWithSwitch": 6,
+   "reasons": {
+    "forced_switch:fallback:provider_unavailable: preferred model failed before responding; nim-nemotron-ultra served the request and is now preferred": 1,
+    "switch:quality_advantage: switched nim-nemotron-ultra -> nim-minimax-m3.1-flash: balanced advantage 0.411091 > margin 0.075 (margin reduced: phase implementation -> completion)": 1,
+    "forced_switch:fallback:provider_rate_limited: preferred model failed before responding; nim-nemotron-ultra served the request and is now preferred": 5,
+    "switch:quality_advantage: switched nim-nemotron-ultra -> nim-minimax-m3.1-flash: balanced advantage 0.143698 > margin 0.075 (margin reduced: phase debugging -> implementation)": 1,
+    "forced_switch:fallback:provider_rate_limited: preferred model failed before responding; nim-laguna-xs served the request and is now preferred": 5,
+    "switch:quality_advantage: switched nim-laguna-xs -> nim-minimax-m3.1-flash: balanced advantage 0.375271 > margin 0.15": 1,
+    "switch:quality_advantage: switched nim-nemotron-ultra -> nim-minimax-m3.1-flash: balanced advantage 0.166039 > margin 0.075 (margin reduced: phase completion -> debugging)": 1,
+    "switch:quality_advantage: switched nim-nemotron-ultra -> nim-minimax-m3.1-flash: balanced advantage 0.247803 > margin 0.15": 1
+   },
+   "turnsByModel": {
+    "nim-minimax-m3.1-flash": 141,
+    "nim-nemotron-ultra": 33,
+    "nim-laguna-xs": 21
+   }
+  }
+ ],
+ "perf": [
+  "fixed:nim-laguna-xs: medWall 57.6s p95 284.9s | tokens in 1089887 out 84113 (partial sessions 4) tok/success 117400 | slowReq 0 | clientTimeouts 0 | sessionBudgetTimeouts 0 | endedByTimeout 0",
+  "fixed:nim-nemotron-lightning: medWall 41.6s p95 479.1s | tokens in 1336311 out 265394 (partial sessions 0) tok/success 145610 | slowReq 0 | clientTimeouts 0 | sessionBudgetTimeouts 1 | endedByTimeout 1",
+  "fixed:nim-minimax-m3.1-flash: medWall 139.7s p95 636.7s | tokens in 486721 out 196672 (partial sessions 2) tok/success 37966 | slowReq 5 | clientTimeouts 0 | sessionBudgetTimeouts 0 | endedByTimeout 1",
+  "fixed:nim-nemotron-ultra: medWall 68.2s p95 274.2s | tokens in 676098 out 47605 (partial sessions 7) tok/success 51693 | slowReq 0 | clientTimeouts 0 | sessionBudgetTimeouts 0 | endedByTimeout 0",
+  "auto:balanced: medWall 88.2s p95 968.4s | tokens in 584835 out 222286 (partial sessions 2) tok/success 42480 | slowReq 3 | clientTimeouts 0 | sessionBudgetTimeouts 0 | endedByTimeout 2",
+  "auto:cheapest: medWall 59.1s p95 264.9s | tokens in 1039112 out 70712 (partial sessions 3) tok/success 100893 | slowReq 0 | clientTimeouts 0 | sessionBudgetTimeouts 0 | endedByTimeout 0",
+  "auto:quality_first: medWall 98.6s p95 907.4s | tokens in 476621 out 195660 (partial sessions 4) tok/success 44819 | slowReq 3 | clientTimeouts 1 | sessionBudgetTimeouts 0 | endedByTimeout 2",
+  "session:strict/balanced: medWall 163.3s p95 907.8s | tokens in 501522 out 202418 (partial sessions 4) tok/success 41408 | slowReq 1 | clientTimeouts 0 | sessionBudgetTimeouts 0 | endedByTimeout 2",
+  "session:adaptive/balanced: medWall 105.0s p95 994.9s | tokens in 644489 out 209979 (partial sessions 3) tok/success 53404 | slowReq 3 | clientTimeouts 0 | sessionBudgetTimeouts 0 | endedByTimeout 3"
+ ]
+}
