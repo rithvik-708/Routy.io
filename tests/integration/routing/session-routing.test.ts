@@ -204,6 +204,84 @@ describe("session-aware routing through the gateway", () => {
     expect(app.routingMemory!.records[1]).toMatchObject({ sessionAction: "forced_switch", fallbackOccurred: true });
   });
 
+  // Regression (dev run 2026-12-07): the header said "retain" while the decision row said forced_switch.
+  describe("x-routy-session-action reflects a pre-response fallback", () => {
+    const rateLimited = (_r: unknown, res: Parameters<typeof sendJson>[0]) => sendJson(res, 429, { error: { message: "rate limited" } });
+
+    it("rate-limit fallback (non-streaming): header and decision row both say forced_switch; next turn retains the executed model", async () => {
+      upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+      const r1 = await post(app, agentTurn(), TEST_KEY, undefined, sess("hdr-429"));
+      const preferred = r1.headers.get("x-routy-model")!;
+      expect(r1.headers.get("x-routy-session-action")).toBe("initial");
+
+      upstream.setHandlers(rateLimited, (_r, res) => sendJson(res, 200, completion({ content: "from fallback" })));
+      const r2 = await post(app, agentTurn(), TEST_KEY, undefined, sess("hdr-429"));
+      expect(r2.status).toBe(200);
+      const executed = r2.headers.get("x-routy-model")!;
+      expect(executed).not.toBe(preferred);
+      expect(r2.headers.get("x-routy-session-action")).toBe("forced_switch");
+      await routingSettled(app, 2);
+      expect(app.routingMemory!.records[1]).toMatchObject({ sessionAction: "forced_switch", fallbackOccurred: true, executedModel: executed });
+      expect(app.routingMemory!.records[1]!.sessionReason).toMatch(/^fallback:provider_rate_limited/);
+      expect(store.rows.get("hdr-429")).toMatchObject({ currentModel: executed, forcedSwitches: 1, fallbackCount: 1 });
+
+      upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+      const r3 = await post(app, agentTurn(), TEST_KEY, undefined, sess("hdr-429"));
+      expect(r3.headers.get("x-routy-model")).toBe(executed);
+      expect(r3.headers.get("x-routy-session-action")).toBe("retain");
+    });
+
+    it("rate-limit fallback (streaming): SSE response headers say forced_switch", async () => {
+      upstream.setHandlers((_r, res) => sendSse(res, textStream()));
+      const r1 = await post(app, agentTurn({ stream: true }), TEST_KEY, undefined, sess("hdr-429-sse"));
+      const preferred = r1.headers.get("x-routy-model")!;
+      await readSse(r1);
+
+      upstream.setHandlers(rateLimited, (_r, res) => sendSse(res, textStream()));
+      const r2 = await post(app, agentTurn({ stream: true }), TEST_KEY, undefined, sess("hdr-429-sse"));
+      expect(r2.status).toBe(200);
+      expect(r2.headers.get("x-routy-model")).not.toBe(preferred);
+      expect(r2.headers.get("x-routy-session-action")).toBe("forced_switch");
+      await readSse(r2);
+      await routingSettled(app, 2);
+      expect(app.routingMemory!.records[1]).toMatchObject({ sessionAction: "forced_switch", fallbackOccurred: true });
+    });
+
+    it("strict affinity (streaming): a fallback is reported as forced_switch", async () => {
+      const strict = { stream: true, routing: { session_affinity: "strict" } };
+      upstream.setHandlers((_r, res) => sendSse(res, textStream()));
+      await readSse(await post(app, agentTurn(strict), TEST_KEY, undefined, sess("hdr-strict")));
+      upstream.setHandlers(rateLimited, (_r, res) => sendSse(res, textStream()));
+      const r2 = await post(app, agentTurn(strict), TEST_KEY, undefined, sess("hdr-strict"));
+      expect(r2.headers.get("x-routy-session-action")).toBe("forced_switch");
+      await readSse(r2);
+      await routingSettled(app, 2);
+      expect(app.routingMemory!.records[1]).toMatchObject({ sessionAction: "forced_switch" });
+    });
+
+    it("affinity disabled: a fallback leaves the header at no_affinity and adopts nothing", async () => {
+      const off = { routing: { session_affinity: "disabled" } };
+      upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+      await post(app, agentTurn(off), TEST_KEY, undefined, sess("hdr-off"));
+      upstream.setHandlers(rateLimited, (_r, res) => sendJson(res, 200, completion({ content: "from fallback" })));
+      const r2 = await post(app, agentTurn(off), TEST_KEY, undefined, sess("hdr-off"));
+      expect(r2.status).toBe(200);
+      expect(r2.headers.get("x-routy-session-action")).toBe("no_affinity");
+      await routingSettled(app, 2);
+      expect(app.routingMemory!.records[1]).toMatchObject({ sessionAction: "no_affinity", fallbackOccurred: true });
+      expect(store.rows.get("hdr-off")).toMatchObject({ forcedSwitches: 0 });
+    });
+
+    it("a tool-less side request before the anchor stays no_anchor even after a fallback", async () => {
+      upstream.setHandlers(rateLimited, (_r, res) => sendJson(res, 200, completion({ content: "A title" })));
+      const title = await post(app, { model: "auto", messages: [{ role: "user", content: "Generate a title" }] }, TEST_KEY, undefined, sess("hdr-anchor"));
+      expect(title.status).toBe(200);
+      expect(title.headers.get("x-routy-session-action")).toBe("no_anchor");
+      await routingSettled(app, 1);
+      expect(store.rows.get("hdr-anchor")).toMatchObject({ currentModel: null, forcedSwitches: 0 });
+    });
+  });
+
   it("serializes concurrent requests of one session: one initial pick, the rest retain", async () => {
     upstream.setHandlers(async (_r, res) => {
       await sleep(20);

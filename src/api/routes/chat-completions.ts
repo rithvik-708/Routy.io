@@ -94,6 +94,7 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
     let routingInput: RoutingInput | null = null;
     let fixedPrepared: PreparedInference | null = null;
     let session: RequestSession | null = null;
+    let plan: IntelligentPlan | null = null;
     let attemptModels: ModelConfig[];
     const chain: FallbackStep[] = [];
     try {
@@ -131,7 +132,7 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
       }
 
       if (routing?.mode === "intelligent") {
-        const plan: IntelligentPlan = await deps.routing!.planIntelligent(routingInput!, routing, session);
+        plan = await deps.routing!.planIntelligent(routingInput!, routing, session);
         attemptModels = plan.models;
         tracker.metadata["routing"] = { decisionId: routing.decisionId, mode: routing.mode, strategy: routing.strategy };
         deps.routing!.attachIntelligent(tracker, routingInput!, routing, plan, () => chain, session);
@@ -175,6 +176,7 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
           },
           { signal: client.signal, enabled: fallbackEnabled, onFallback: (s) => (chain.push(s), onFallback(s)) },
         );
+        if (plan && routing) deps.routing!.noteFallbackForHeaders(session, routing, plan, chain, result.p.model.id);
         tracker.succeed(200);
         void reply.headers(routyHeaders(request.id, result.p, routing, session));
         return toChatCompletion(result.res, { id, created, model: result.p.model.id });
@@ -205,6 +207,7 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
       prepared = result.p;
       events = result.ev;
       first = result.first;
+      if (plan && routing) deps.routing!.noteFallbackForHeaders(session, routing, plan, chain, prepared.model.id);
     } catch (err) {
       const e = toRoutyError(err);
       tracker.fail(e, { clientDisconnected: client.signal.aborted });

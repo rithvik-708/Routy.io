@@ -337,6 +337,46 @@ export class RoutingService {
     }
   }
 
+  /**
+   * The session outcome implied by a pre-response fallback, or null. Pure: reads session state and
+   * changes nothing. A fallback that executed a model other than the session's preferred one is a
+   * forced switch (the executed model is adopted when the request finishes).
+   */
+  fallbackSessionOutcome(
+    session: RequestSession | null | undefined,
+    resolved: ResolvedRouting,
+    plan: IntelligentPlan,
+    steps: readonly FallbackStep[],
+    executedModel: string | null | undefined,
+  ): { action: "forced_switch"; reason: string } | null {
+    if (!session?.lease || !this.deps.sessions || steps.length === 0 || !executedModel) return null;
+    if (resolved.affinity === "disabled" || plan.decision?.session?.action === "no_anchor") return null;
+    const current = session.lease.state.currentModel;
+    if (current === null || current === executedModel) return null;
+    return {
+      action: "forced_switch",
+      reason: `fallback:${steps[steps.length - 1]!.errorCode}: preferred model failed before responding; ${executedModel} served the request and is now preferred`,
+    };
+  }
+
+  /**
+   * Make the session action reported in response headers match a pre-response fallback.
+   * Reporting only: the executed model is still adopted by the finish handler, as before.
+   */
+  noteFallbackForHeaders(
+    session: RequestSession | null,
+    resolved: ResolvedRouting,
+    plan: IntelligentPlan,
+    steps: readonly FallbackStep[],
+    executedModel: string,
+  ): void {
+    const outcome = this.fallbackSessionOutcome(session, resolved, plan, steps, executedModel);
+    if (outcome && session) {
+      session.action = outcome.action;
+      session.reason = outcome.reason;
+    }
+  }
+
   /** Record the routing row when the request finishes (actual usage, cost, fallback). */
   attachIntelligent(
     tracker: InferenceTracker,
@@ -350,13 +390,11 @@ export class RoutingService {
       this.observe(t, plan.decision?.taskCategory);
       const steps = chain();
       // Fallback served the request with another model: it becomes the session's preferred model.
-      if (session?.lease && this.deps.sessions && steps.length > 0 && t.resolvedModel && resolved.affinity !== "disabled" && plan.decision?.session?.action !== "no_anchor") {
-        const before = session.lease.state.currentModel;
+      const outcome = this.fallbackSessionOutcome(session, resolved, plan, steps, t.resolvedModel);
+      if (outcome && session?.lease && this.deps.sessions && t.resolvedModel) {
         this.deps.sessions.adoptExecutedModel(session.lease, t.resolvedModel, t.providerId);
-        if (before !== session.lease.state.currentModel) {
-          session.action = "forced_switch";
-          session.reason = `fallback:${steps[steps.length - 1]!.errorCode}: preferred model failed before responding; ${t.resolvedModel} served the request and is now preferred`;
-        }
+        session.action = outcome.action;
+        session.reason = outcome.reason;
       }
       // Failed attempts recovered by fallback have no telemetry row of their own.
       for (const s of steps) {
