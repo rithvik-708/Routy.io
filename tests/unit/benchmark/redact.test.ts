@@ -25,7 +25,7 @@ describe("redactLocalPaths", () => {
     expect(r(":/Users/Someone Else/AppData/Local/Temp/routy-bench-q/solution.mjs:4")).toBe("<home>/AppData/Local/Temp/routy-bench-q/solution.mjs:4");
     expect(r("D:\\Users\\bob\\proj\\a.js")).toBe("<home>\\proj\\a.js");
     expect(r("/Users/alice/dev/x.ts and /home/carol/y.ts")).toBe("<home>/dev/x.ts and <home>/y.ts");
-    expect(r("C:\\Users\\MANNER~9\\AppData\\x")).toBe("<home>\\AppData\\x");
+    expect(r("C:\\Users\\JANEDO~9\\AppData\\x")).toBe("<home>\\AppData\\x");
     expect(r("C:\\Users\\Jane Q Doe\\Documents\\notes.txt")).toBe("<home>\\Documents\\notes.txt");
   });
 
