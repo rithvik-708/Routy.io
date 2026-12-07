@@ -39,6 +39,7 @@ Phase 3 adds **session-aware routing** for coding agents:
 Docs:
 - [docs/API.md](docs/API.md): the HTTP API
 - [docs/OPENCODE.md](docs/OPENCODE.md): OpenCode integration
+- [docs/BETA_TESTING.md](docs/BETA_TESTING.md): quick-start and feedback template for beta testers
 - [docs/ROUTING_ARCHITECTURE.md](docs/ROUTING_ARCHITECTURE.md): how routing works
 - [docs/ROUTING_POLICIES.md](docs/ROUTING_POLICIES.md): strategies, constraints and config
 - [docs/SESSION_ROUTING.md](docs/SESSION_ROUTING.md): sessions, affinity, task phases, session analytics
