@@ -35,6 +35,15 @@ describe("redactLocalPaths", () => {
     expect(r("")).toBe("");
   });
 
+  it("redacts POSIX prefixes including the root slash, only at the start of a path (Linux CI)", () => {
+    const posix = (s: string) => redactLocalPaths(s, { prefixes: [{ path: "/tmp", label: "<tmp>" }, { path: "/home/runner", label: "<home>" }] });
+    expect(posix("/tmp/routy-bench-z/t.mjs")).toBe("<tmp>/routy-bench-z/t.mjs");
+    expect(posix("at fn (file:///tmp/routy-bench-z/t.mjs:1:1)")).toBe("at fn (file://<tmp>/routy-bench-z/t.mjs:1:1)");
+    expect(posix('"/tmp/x" and /home/runner/work/a.ts')).toBe('"<tmp>/x" and <home>/work/a.ts');
+    expect(posix("src/tmp/x.mjs and ./tmp/y")).toBe("src/tmp/x.mjs and ./tmp/y");
+    expect(posix("/tmpfile")).toBe("/tmpfile");
+  });
+
   it("defaults to this machine's temp and home directories", () => {
     const prefixes = defaultPrefixes();
     expect(prefixes.some((p) => p.label === "<tmp>")).toBe(true);

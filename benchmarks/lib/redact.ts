@@ -39,7 +39,10 @@ function prefixPattern(path: string): RegExp {
   const parts = path.split(/[\\/]+/).filter(Boolean);
   const sep = "(?:\\\\{1,2}|/)";
   const seg = (p: string) => `(?:${escapeRe(p)}|${escapeRe(p.replace(/ /g, "%20"))})`;
-  return new RegExp(parts.map(seg).join(sep) + `(?=${sep}|$|[\\s"'])`, "gi");
+  // A POSIX absolute path (/tmp): include the root "/" in the match, and only at the start
+  // of a path, so "src/tmp/x" is left alone and "/tmp/x" becomes "<tmp>/x".
+  const root = /^[\\/]/.test(path) && !/^[\\/]{2}/.test(path) ? `(?<![\\w.%~-])/` : "";
+  return new RegExp(root + parts.map(seg).join(sep) + `(?=${sep}|$|[\\s"'])`, "gi");
 }
 
 // <drive>:\Users\<name>, C:/Users/<name>, :/Users/<name> (truncated), /Users/<name>, /home/<name>; JSON-escaped too.
