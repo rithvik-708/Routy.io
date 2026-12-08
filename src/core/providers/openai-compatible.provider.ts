@@ -20,8 +20,10 @@ export interface OpenAICompatibleConfig {
   baseUrl: string;
   apiKey: string;
   /**
-   * Non-streaming: total request time. Streaming: time until response headers and
-   * the maximum idle gap between stream chunks.
+   * Default upstream timeout (REQUEST_TIMEOUT_MS), overridable per model through
+   * ProviderCallOptions.timeouts. Non-streaming: total request time. Streaming: time
+   * from sending the request until the first body byte, then the maximum idle gap
+   * between body chunks.
    */
   timeoutMs: number;
   /** Ask the upstream to append token usage to streams (stream_options.include_usage). */
@@ -206,12 +208,37 @@ function extractUpstreamMessage(body: string): string | null {
   return null;
 }
 
+type TimeoutPhase = "first_byte" | "idle" | "total";
+
 /** Abort reason used internally to distinguish provider timeouts from client cancellation. */
 class UpstreamTimeout extends Error {
-  constructor() {
-    super("upstream timeout");
+  constructor(
+    readonly phase: TimeoutPhase,
+    readonly limitMs: number,
+  ) {
+    super(`upstream timeout (${phase}, ${limitMs} ms)`);
     this.name = "UpstreamTimeout";
   }
+}
+
+const TIMEOUT_MESSAGES: Record<TimeoutPhase, string> = {
+  first_byte: "The upstream provider did not start responding within",
+  idle: "The upstream provider stopped sending data for longer than",
+  total: "The upstream provider did not respond within",
+};
+
+function formatLimit(ms: number): string {
+  return ms % 1000 === 0 ? `${ms / 1000} s` : `${ms} ms`;
+}
+
+/** The limits that apply to one call: per-model overrides, else the adapter default. */
+export function resolveTimeouts(defaultMs: number, overrides: ProviderCallOptions["timeouts"]): { firstByteMs: number; idleMs: number; totalMs: number } {
+  return {
+    firstByteMs: overrides?.firstByteMs ?? defaultMs,
+    idleMs: overrides?.idleMs ?? defaultMs,
+    // A non-streaming response only starts once generation is done, so it gets at least the first-byte allowance.
+    totalMs: overrides?.totalMs ?? Math.max(defaultMs, overrides?.firstByteMs ?? 0),
+  };
 }
 
 // ---- Adapter -------------------------------------------------------------------------
@@ -282,8 +309,9 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 
   async generate(req: NormalizedRequest, opts: ProviderCallOptions): Promise<NormalizedResponse> {
+    const { totalMs } = resolveTimeouts(this.cfg.timeoutMs, opts.timeouts);
     const timeout = new AbortController();
-    const timer = setTimeout(() => timeout.abort(new UpstreamTimeout()), this.cfg.timeoutMs);
+    const timer = setTimeout(() => timeout.abort(new UpstreamTimeout("total", totalMs)), totalMs);
     const signal = AbortSignal.any([opts.signal, timeout.signal]);
     try {
       const res = await this.post(req, false, signal);
@@ -334,22 +362,24 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 
   async *stream(req: NormalizedRequest, opts: ProviderCallOptions): AsyncGenerator<NormalizedStreamEvent> {
+    const limits = resolveTimeouts(this.cfg.timeoutMs, opts.timeouts);
     const idle = new AbortController();
     let timer: NodeJS.Timeout | undefined;
-    const arm = () => {
+    const arm = (phase: TimeoutPhase, ms: number) => {
       clearTimeout(timer);
-      timer = setTimeout(() => idle.abort(new UpstreamTimeout()), this.cfg.timeoutMs);
+      timer = setTimeout(() => idle.abort(new UpstreamTimeout(phase, ms)), ms);
     };
     const signal = AbortSignal.any([opts.signal, idle.signal]);
     let status: number | null = null;
-    arm();
+    // One first-byte deadline covers the response headers and the first body chunk;
+    // after that, each chunk re-arms the idle-gap deadline.
+    arm("first_byte", limits.firstByteMs);
     try {
       const res = await this.post(req, true, signal);
       status = res.status;
       if (!res.body) {
         throw new ProviderError({ kind: "bad_response", providerId: this.id, upstreamStatus: status, message: "Upstream stream had no body." });
       }
-      arm();
       yield { type: "start", upstreamStatus: res.status };
 
       const parser = new SseParser();
@@ -411,7 +441,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         while (!sawDone) {
           const { value, done } = await reader.read();
           if (done) break;
-          arm();
+          arm("idle", limits.idleMs);
           for (const ev of parser.push(decoder.decode(value, { stream: true }))) {
             yield* handle(ev.data);
             if (sawDone) break;
@@ -523,7 +553,9 @@ export class OpenAICompatibleProvider implements LLMProvider {
       return new ProviderError({ kind: "cancelled", providerId: this.id, upstreamStatus, cause: err });
     }
     if (timeoutSignal.aborted) {
-      return new ProviderError({ kind: "timeout", providerId: this.id, upstreamStatus, cause: err });
+      const reason: unknown = timeoutSignal.reason;
+      const message = reason instanceof UpstreamTimeout ? `${TIMEOUT_MESSAGES[reason.phase]} ${formatLimit(reason.limitMs)}.` : undefined;
+      return new ProviderError({ kind: "timeout", providerId: this.id, upstreamStatus, cause: err, ...(message ? { message } : {}) });
     }
     if (badResponseMessage) {
       return new ProviderError({ kind: "bad_response", providerId: this.id, upstreamStatus, message: badResponseMessage, cause: err });

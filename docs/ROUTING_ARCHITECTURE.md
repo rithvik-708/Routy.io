@@ -83,6 +83,7 @@ The optional research predictor is the only async step.
   - Retried error kinds: unavailable, timeout, rate_limit, network, model_not_found, bad_response, and auth when the next model is on another provider.
   - Fallback never happens after the first SSE byte, and never for invalid requests or cancellations.
   - The chain is recorded, and the request id stays the same.
+- **Per-model timeouts** (`timeouts` in `config/models.json`): a model can override `REQUEST_TIMEOUT_MS` with its own first-byte, idle-gap and non-streaming total limits. A first-byte timeout happens before any response bytes, so it is fallback-eligible like any `provider_timeout`: a shorter limit fails over sooner, a longer one waits longer before failing over.
 - **Per-model health**: a second health tracker keyed by model id.
   - A model is excluded while it is `down` and inside `health.cooldownMs`, then becomes half-open.
   - Provider-level health is only a penalty, so one slow model can't take every NIM model out of `auto`.

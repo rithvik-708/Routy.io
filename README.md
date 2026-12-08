@@ -112,7 +112,7 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `OPENAI_API_KEY` / `OPENAI_BASE_URL` | – / api.openai.com | Generic OpenAI-compatible provider (OpenAI, OpenRouter, vLLM, …) |
 | `OPENAI_MAX_TOKENS_FIELD` | `max_completion_tokens` | Use `max_tokens` for servers that do not know the newer field |
 | `MODELS_CONFIG_PATH` | `config/models.json` | Model registry file |
-| `REQUEST_TIMEOUT_MS` | `60000` | Non-streaming: total time. Streaming: time to first byte and max gap between chunks |
+| `REQUEST_TIMEOUT_MS` | `60000` | Default upstream timeout. Non-streaming: total time. Streaming: time to the first body byte (headers included), then the max gap between chunks. Models can override it (see Models) |
 | `MAX_RETRIES` | `0` | Retries (0–3) for non-streaming requests on 429/5xx/network errors |
 | `LOG_LEVEL`, `LOG_PRETTY` | `info`, `false` | Structured logging (pino) |
 | `LOG_REQUEST_CONTENT` | `false` | Debug only: log prompts at debug level. Never stored in the database |
@@ -146,6 +146,15 @@ All options are documented in [.env.example](.env.example). The important ones:
   using a price sheet you have verified. Routy never invents prices.
 - Capabilities are enforced: e.g. sending `tools` to a model with `toolCalling: false`
   returns `400 capability_not_supported`.
+- `timeouts` (optional) overrides `REQUEST_TIMEOUT_MS` for one model, in milliseconds
+  (1,000–900,000): `firstByteMs` (streaming: request sent to first body byte),
+  `idleMs` (streaming: longest gap between chunks after that) and `totalMs`
+  (non-streaming: whole response; defaults to the larger of `REQUEST_TIMEOUT_MS` and
+  `firstByteMs`). Omitted fields use `REQUEST_TIMEOUT_MS`. A timeout returns
+  `504 provider_timeout` with a message naming the limit, and automatic routing falls
+  back to the next model if nothing was sent yet. The shipped config gives
+  `nim-nemotron-ultra` and `nim-minimax-m3.1-flash` `firstByteMs: 120000`; the rest use
+  the default.
 
 The shipped NIM models were checked against the live NIM catalogue for tool calling.
 Two models that were overloaded or timed out are registered with `enabled: false`.
