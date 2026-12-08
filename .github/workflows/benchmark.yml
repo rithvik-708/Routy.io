@@ -1,0 +1,179 @@
+# Run the Routy benchmark on a GitHub runner instead of a laptop.
+#
+# Start it from the Actions tab (Run Routy Benchmark -> Run workflow) or:
+#   gh workflow run benchmark.yml --ref <branch> -f split=dev -f runs=1
+# Needs one repository secret: NVIDIA_NIM_API_KEY. The gateway key is generated per run.
+#
+# A job stops after 6 hours. A dev run takes about 2 hours; the v2 holdout took 11.
+# For a longer run, start the workflow again with resume_run_id set to the stopped
+# run's id: it downloads that run's results and continues with --resume (finished
+# non-error sessions are kept; error sessions are run again).
+#
+# The uploaded artifact is visible to anyone who can see the repository (it is public).
+# It holds benchmark results and the gateway log (LOG_REQUEST_CONTENT=false: no prompts).
+name: Run Routy Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      dataset:
+        description: "Dataset version (v1 | v2)"
+        default: "v2"
+      split:
+        description: "Split (dev | holdout | all). Holdout runs need committed config/source."
+        default: "dev"
+      strategies:
+        description: "Comma-separated strategies, e.g. fixed,auto:balanced,session:adaptive"
+        default: "fixed,auto:balanced,auto:cheapest,auto:quality_first,session:strict,session:adaptive"
+      runs:
+        description: "Runs per task"
+        default: "1"
+      tasks:
+        description: "Optional comma-separated task ids (subset)"
+        default: ""
+      on_truncation:
+        description: "end (default, the v2 holdout's behaviour) | continue"
+        default: "end"
+      extra_args:
+        description: "Extra flags for pnpm bench, e.g. --seed 20261206 --order interleaved"
+        default: ""
+      resume_run_id:
+        description: "Optional: id of an earlier run of this workflow to continue (--resume)"
+        default: ""
+
+# One benchmark at a time: every run shares one NIM free-tier key, and parallel runs
+# would rate-limit each other and distort latency and error results.
+concurrency:
+  group: routy-benchmark
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read # download-artifact from an earlier run (resume)
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: routy
+          POSTGRES_PASSWORD: routy
+          POSTGRES_DB: routy
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Same gateway settings as the laptop runs (.env), minus secrets.
+      NODE_ENV: development
+      HOST: 127.0.0.1
+      PORT: "4000"
+      TELEMETRY_SINK: postgres
+      DATABASE_URL: postgresql://routy:routy@127.0.0.1:5432/routy
+      NVIDIA_NIM_BASE_URL: https://integrate.api.nvidia.com/v1
+      NVIDIA_NIM_API_KEY: ${{ secrets.NVIDIA_NIM_API_KEY }}
+      MODELS_CONFIG_PATH: config/models.json
+      REQUEST_TIMEOUT_MS: "60000"
+      MAX_RETRIES: "0"
+      RETRY_BASE_DELAY_MS: "250"
+      LOG_LEVEL: info
+      LOG_PRETTY: "false"
+      LOG_REQUEST_CONTENT: "false"
+      # Inputs reach the shell only through env vars (no ${{ }} inside run: scripts).
+      IN_DATASET: ${{ inputs.dataset }}
+      IN_SPLIT: ${{ inputs.split }}
+      IN_STRATEGIES: ${{ inputs.strategies }}
+      IN_RUNS: ${{ inputs.runs }}
+      IN_TASKS: ${{ inputs.tasks }}
+      IN_ON_TRUNCATION: ${{ inputs.on_truncation }}
+      IN_EXTRA_ARGS: ${{ inputs.extra_args }}
+      IN_RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+    steps:
+      - name: Check the NIM key is configured
+        run: |
+          if [ -z "$NVIDIA_NIM_API_KEY" ]; then
+            echo "::error::Add the NVIDIA_NIM_API_KEY repository secret (Settings -> Secrets and variables -> Actions)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Generate a per-run gateway key
+        run: |
+          key="routy-ci-$(openssl rand -hex 24)"
+          echo "::add-mask::$key"
+          echo "ROUTY_API_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: Download the run to resume
+        if: inputs.resume_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ github.token }}
+          path: resume-artifact
+
+      - name: Migrate the database
+        run: pnpm db:migrate
+
+      - name: Start the Routy gateway
+        run: |
+          pnpm start > routy.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:4000/health > /dev/null && { echo "gateway up"; exit 0; }
+            sleep 1
+          done
+          echo "::error::gateway did not become healthy"; cat routy.log; exit 1
+
+      - name: Run the benchmark
+        # Stops before the job limit so the results are still uploaded.
+        timeout-minutes: 340
+        run: |
+          set -f # no globbing when splitting extra_args
+          args=(--dataset "$IN_DATASET" --split "$IN_SPLIT" --strategies "$IN_STRATEGIES" --runs "$IN_RUNS" --on-truncation "$IN_ON_TRUNCATION")
+          [ -n "$IN_TASKS" ] && args+=(--tasks "$IN_TASKS")
+          if [ -n "$IN_RESUME_RUN_ID" ]; then
+            jsonl=$(find resume-artifact -name runs.jsonl | head -n 1)
+            [ -n "$jsonl" ] || { echo "::error::no runs.jsonl in run $IN_RESUME_RUN_ID's artifact"; exit 1; }
+            dir="benchmarks/results/$(basename "$(dirname "$jsonl")")"
+            mkdir -p benchmarks/results && cp -r "$(dirname "$jsonl")" "$dir"
+            args+=(--resume "$dir")
+            echo "resuming $dir ($(wc -l < "$jsonl") sessions already recorded)"
+          fi
+          # shellcheck disable=SC2206
+          extra=($IN_EXTRA_ARGS)
+          echo "pnpm bench -- ${args[*]} ${extra[*]}"
+          pnpm bench -- "${args[@]}" "${extra[@]}"
+
+      # Only this run's result directory (untracked); committed results stay out of the artifact.
+      - name: Collect this run's results
+        if: always()
+        run: |
+          mkdir -p bench-out
+          git ls-files --others --exclude-standard --directory benchmarks/results | while read -r d; do
+            cp -r "$d" bench-out/
+          done
+          cp routy.log bench-out/ 2>/dev/null || true
+          ls -la bench-out
+
+      - name: Upload results and gateway log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ inputs.dataset }}-${{ inputs.split }}-${{ github.run_id }}
+          path: bench-out/
+          if-no-files-found: warn
+          retention-days: 90
