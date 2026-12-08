@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join, relative } from "node:path";
 import type { ChatResult, RoutyClient, ToolCall } from "./client.js";
 import { resolveInside, runNodeTests } from "./sandbox.js";
-import type { BenchTask } from "./tasks.js";
+import { agentMaxTurns, type BenchTask } from "./tasks.js";
 
 /**
  * Minimal coding-agent loop driven through Routy's tool calling. The model can only
@@ -52,6 +52,47 @@ export const AGENT_SYSTEM_PROMPT = [
   "Do not modify test files. When the task is done, reply with a short summary and no tool calls.",
 ].join(" ");
 
+/**
+ * v2 tool set (dataset v2 only; v1 keeps AGENT_TOOLS byte-for-byte): adds a literal
+ * search tool and lets run_tests target specific files.
+ */
+export const AGENT_TOOLS_V2 = [
+  AGENT_TOOLS[0],
+  AGENT_TOOLS[1],
+  AGENT_TOOLS[2],
+  {
+    type: "function",
+    function: {
+      name: "search_files",
+      description: "Search workspace files for a literal text (not a regex). Returns matching lines as path:line: text.",
+      parameters: {
+        type: "object",
+        properties: {
+          pattern: { type: "string", description: "Literal text to find." },
+          path: { type: "string", description: "Directory to search, relative to the workspace root. Default '.'" },
+          ignore_case: { type: "boolean" },
+        },
+        required: ["pattern"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "run_tests",
+      description: "Run tests with node --test and return the output. Without `files`, runs every *.test.mjs file in the workspace.",
+      parameters: { type: "object", properties: { files: { type: "array", items: { type: "string" }, description: "Test files to run (workspace-relative)." } } },
+    },
+  },
+] as const;
+
+export const AGENT_SYSTEM_PROMPT_V2 = [
+  "You are a coding agent working in a small JavaScript (ES modules, Node 24) repository.",
+  "You can only act through the provided tools: list_files, read_file, write_file, search_files, run_tests.",
+  "Explore the repository as needed, make the requested change, and run the tests to verify your work.",
+  "Do not modify existing test files unless the task asks you to write tests. When the task is done, reply with a short summary and no tool calls.",
+].join(" ");
+
 export interface AgentTurn {
   ttftMs: number | null;
   latencyMs: number;
@@ -63,12 +104,22 @@ export interface AgentTurn {
   finishReason: string | null;
   toolCalls: string[];
   retries: number;
+  provider?: string | null;
+  routingMode?: string | null;
+  sessionAction?: string | null;
+  reasoningTokens?: number | null;
+  /** Time spent executing this turn's tool calls (ms). */
+  toolMs?: number;
 }
 
 export interface AgentOutcome {
   turns: AgentTurn[];
   toolCallCount: number;
-  endedBy: "final_answer" | "max_turns" | "error" | "truncated";
+  endedBy: "final_answer" | "max_turns" | "error" | "truncated" | "timeout";
+  /** Turns whose reply was cut at max_tokens (finish_reason=length), including ones that still carried tool calls. */
+  lengthTruncations?: number;
+  /** End-to-end wall time including tool execution (ms). */
+  wallMs?: number;
   error?: { code: string; message: string; httpStatus: number };
   finalContent: string;
 }
@@ -92,6 +143,50 @@ function listFiles(root: string, rel: string): string {
   };
   walk(start);
   return out.join("\n") || "(empty)";
+}
+
+const MAX_SEARCH_FILE = 200_000;
+const MAX_MATCHES = 100;
+
+function walkFiles(start: string, max = 500): string[] {
+  const out: string[] = [];
+  const walk = (d: string) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      if (out.length >= max) return;
+      if (e.name === "node_modules" || e.name.startsWith(".")) continue;
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) out.push(p);
+    }
+  };
+  walk(start);
+  return out;
+}
+
+/** Literal (never regex: a model-supplied pattern runs in the runner process) line search. */
+export function searchFiles(root: string, pattern: string, rel: string, ignoreCase: boolean): string {
+  if (!pattern || pattern.length > 200) return "error: pattern must be 1-200 characters";
+  const start = resolveInside(root, rel || ".");
+  if (!existsSync(start) || !statSync(start).isDirectory()) return `error: not a directory: ${rel}`;
+  const needle = ignoreCase ? pattern.toLowerCase() : pattern;
+  const hits: string[] = [];
+  for (const f of walkFiles(start)) {
+    if (statSync(f).size > MAX_SEARCH_FILE) continue;
+    const lines = readFileSync(f, "utf8").split(/\r?\n/);
+    for (let i = 0; i < lines.length && hits.length < MAX_MATCHES; i++) {
+      const line = lines[i]!;
+      if ((ignoreCase ? line.toLowerCase() : line).includes(needle)) hits.push(`${relative(root, f).replace(/\\/g, "/")}:${i + 1}: ${line.trim().slice(0, 200)}`);
+    }
+    if (hits.length >= MAX_MATCHES) break;
+  }
+  return hits.length ? hits.join("\n") + (hits.length >= MAX_MATCHES ? "\n…(more matches truncated)" : "") : "no matches";
+}
+
+export function findTestFiles(root: string): string[] {
+  return walkFiles(root)
+    .filter((p) => p.endsWith(".test.mjs"))
+    .map((p) => relative(root, p).replace(/\\/g, "/"))
+    .sort();
 }
 
 export async function executeTool(task: BenchTask, root: string, call: ToolCall): Promise<string> {
@@ -120,9 +215,28 @@ export async function executeTool(task: BenchTask, root: string, call: ToolCall)
         writeFileSync(p, content);
         return `wrote ${content.length} chars to ${String(args["path"])}`;
       }
+      case "search_files":
+        if (!task.taskType) return `error: unknown tool ${call.function.name}`;
+        return searchFiles(root, String(args["pattern"] ?? ""), typeof args["path"] === "string" ? args["path"] : ".", args["ignore_case"] === true);
       case "run_tests": {
-        if (task.evaluator.type !== "agent_tests") return "error: no tests";
-        const r = await runNodeTests(root, task.evaluator.tests);
+        let files: string[];
+        if (task.taskType) {
+          // v2: explicit files (validated, confined) or every *.test.mjs in the workspace.
+          const req = Array.isArray(args["files"]) ? args["files"].filter((f): f is string => typeof f === "string") : [];
+          if (req.length) {
+            for (const f of req) {
+              const p = resolveInside(root, f);
+              if (!/\.test\.mjs$/.test(f)) return `error: not a test file: ${f}`;
+              if (!existsSync(p)) return `error: no such file: ${f}`;
+            }
+            files = req;
+          } else files = findTestFiles(root);
+          if (!files.length) return "error: no test files found";
+        } else {
+          if (task.evaluator.type !== "agent_tests") return "error: no tests";
+          files = task.evaluator.tests;
+        }
+        const r = await runNodeTests(root, files);
         const head = r.timedOut ? "TIMED OUT\n" : r.passed ? "ALL TESTS PASSED\n" : `TESTS FAILED (exit ${r.exitCode})\n`;
         const body = r.output.length > MAX_TOOL_RESULT ? `…${r.output.slice(-MAX_TOOL_RESULT)}` : r.output;
         return head + body;
@@ -135,17 +249,41 @@ export async function executeTool(task: BenchTask, root: string, call: ToolCall)
   }
 }
 
-export async function runAgent(client: RoutyClient, task: BenchTask, workspace: string, requestBase: Record<string, unknown>): Promise<AgentOutcome> {
-  if (task.evaluator.type !== "agent_tests") throw new Error("not an agent task");
+export interface AgentOptions {
+  tools?: readonly unknown[];
+  system?: string;
+  /** Extra request headers for every turn (e.g. X-Routy-Session-ID). */
+  headers?: Record<string, string>;
+  now?: () => number;
+  /**
+   * What to do when a reply is cut off at max_tokens with no tool calls:
+   * "end" (default; the v2 holdout's behaviour) ends the session as `truncated`;
+   * "continue" asks the model to carry on, as an interactive agent client would,
+   * and counts the turn against maxTurns.
+   */
+  onTruncation?: "end" | "continue";
+}
+
+export const TRUNCATION_CONTINUE_PROMPT =
+  "Your previous reply was cut off at the output token limit before you called a tool or gave a final answer. Continue the task: keep your reasoning brief and make the next tool call.";
+
+export async function runAgent(client: RoutyClient, task: BenchTask, workspace: string, requestBase: Record<string, unknown>, opts: AgentOptions = {}): Promise<AgentOutcome> {
+  if (task.kind !== "agent") throw new Error("not an agent task");
+  const now = opts.now ?? (() => performance.now());
+  const started = now();
   const messages: Record<string, unknown>[] = [
-    { role: "system", content: task.system ?? AGENT_SYSTEM_PROMPT },
+    { role: "system", content: task.system ?? opts.system ?? AGENT_SYSTEM_PROMPT },
     { role: "user", content: task.renderedPrompt },
   ];
   const turns: AgentTurn[] = [];
   let toolCallCount = 0;
-  for (let i = 0; i < task.evaluator.maxTurns; i++) {
-    const r: ChatResult = await client.chat({ ...requestBase, messages, tools: AGENT_TOOLS, tool_choice: "auto", max_tokens: task.maxTokens });
-    turns.push({
+  let lengthTruncations = 0;
+  const done = (o: Omit<AgentOutcome, "turns" | "toolCallCount" | "lengthTruncations" | "wallMs">): AgentOutcome => ({ ...o, turns, toolCallCount, lengthTruncations, wallMs: now() - started });
+  const maxTurns = agentMaxTurns(task);
+  for (let i = 0; i < maxTurns; i++) {
+    if (task.timeoutMs !== undefined && now() - started > task.timeoutMs) return done({ endedBy: "timeout", finalContent: "" });
+    const r: ChatResult = await client.chat({ ...requestBase, messages, tools: opts.tools ?? AGENT_TOOLS, tool_choice: "auto", max_tokens: task.maxTokens }, opts.headers ?? {});
+    const turn: AgentTurn = {
       ttftMs: r.ttftMs,
       latencyMs: r.latencyMs,
       promptTokens: r.usage?.prompt_tokens ?? null,
@@ -156,18 +294,32 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
       finishReason: r.finishReason,
       toolCalls: r.toolCalls.map((c) => c.function.name),
       retries: r.retries,
-    });
+      provider: r.provider,
+      routingMode: r.routingMode,
+      sessionAction: r.sessionAction,
+      reasoningTokens: r.usage?.reasoning_tokens ?? null,
+    };
+    turns.push(turn);
+    if (r.finishReason === "length") lengthTruncations++;
     if (!r.ok) {
-      return { turns, toolCallCount, endedBy: "error", error: { code: r.errorCode ?? "error", message: r.errorMessage ?? "", httpStatus: r.httpStatus }, finalContent: "" };
+      return done({ endedBy: "error", error: { code: r.errorCode ?? "error", message: r.errorMessage ?? "", httpStatus: r.httpStatus }, finalContent: "" });
     }
     if (r.toolCalls.length === 0) {
-      return { turns, toolCallCount, endedBy: r.finishReason === "length" ? "truncated" : "final_answer", finalContent: r.content };
+      if (r.finishReason === "length" && opts.onTruncation === "continue") {
+        // An assistant message with neither content nor tool calls is rejected by providers: skip it when empty.
+        if (r.content) messages.push({ role: "assistant", content: r.content });
+        messages.push({ role: "user", content: TRUNCATION_CONTINUE_PROMPT });
+        continue;
+      }
+      return done({ endedBy: r.finishReason === "length" ? "truncated" : "final_answer", finalContent: r.content });
     }
     messages.push({ role: "assistant", content: r.content || null, tool_calls: r.toolCalls });
+    const t0 = now();
     for (const call of r.toolCalls) {
       toolCallCount++;
       messages.push({ role: "tool", tool_call_id: call.id, content: await executeTool(task, workspace, call) });
     }
+    turn.toolMs = now() - t0;
   }
-  return { turns, toolCallCount, endedBy: "max_turns", finalContent: "" };
+  return done({ endedBy: "max_turns", finalContent: "" });
 }

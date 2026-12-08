@@ -1,0 +1,28 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "d02-cart-discounts",
+  "split": "dev",
+  "category": "code_debugging",
+  "taskType": "bug_fix",
+  "complexity": "moderate",
+  "description": "Fix several pricing bugs across modules so checkout follows README.md; hidden tests check every rule.",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "Customers report wrong checkout totals when discount codes are used. README.md documents the pricing rules. Fix the code in src/ so that it follows README.md exactly. The visible test suite (test/cart.test.mjs) covers only some of the rules, so read the README carefully.",
+  "timeoutMs": 900000,
+  "maxTurns": 20,
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/cart.test.mjs"
+    ],
+    "hiddenTests": [
+      "test/cart.hidden.test.mjs"
+    ],
+    "maxTurns": 20
+  }
+}

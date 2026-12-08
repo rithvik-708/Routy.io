@@ -1,0 +1,107 @@
+import type { SessionLease } from "../../sessions/session-manager.js";
+import type { SessionAffinityMode, TaskPhase } from "../routing.config.js";
+import type { ComplexityLevel } from "../routing.types.js";
+
+/**
+ * Structured session context handed to the routing engine. Derived from session
+ * telemetry only (counts, model ids, enum codes); never conversation content.
+ */
+export interface SessionRoutingContext {
+  sessionId: string;
+  affinity: SessionAffinityMode;
+  /** This request's number within the session (1-based). */
+  requestNumber: number;
+  /** Finished requests so far. */
+  completedRequests: number;
+  currentModel: string | null;
+  /** Requests routed since the current preferred model was chosen (excluding this one). */
+  turnsOnCurrentModel: number;
+  /** Requests since the last switch (excluding this one); null if never switched. */
+  turnsSinceSwitch: number | null;
+  /** Consecutive most-recent failures of the current model in this session (disconnects excluded). */
+  consecutiveFailuresCurrent: number;
+  /** Latencies (ms) of the most recent finished turns on the current model, oldest first. */
+  recentLatenciesCurrentMs: number[];
+  recentLatencyP50Ms: number | null;
+  avgOutputTokens: number | null;
+  /** Tool calls per finished request. */
+  toolCallRate: number;
+  modelSwitches: number;
+  previousPhase: TaskPhase | null;
+  /** Complexity level when the current model was chosen. */
+  anchorComplexity: ComplexityLevel | null;
+  /** Session-level per-turn latency limit (config), when set. */
+  maxTurnLatencyMs?: number;
+  /**
+   * The session's most recent finished turn (disconnects excluded) ran on the current
+   * preferred model and was cut off at max_tokens with no tool calls.
+   */
+  lastTurnTruncated?: boolean;
+  /** Models with a cut-off agent turn in the recent window (not switch targets). */
+  truncatedModels?: string[];
+}
+
+const median = (xs: number[]) => {
+  if (xs.length === 0) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+};
+
+export function buildSessionContext(lease: SessionLease, affinity: SessionAffinityMode, maxTurnLatencyMs?: number): SessionRoutingContext {
+  const s = lease.state;
+  const recent = s.recent;
+  const current = s.currentModel;
+  let consecutive = 0;
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const t = recent[i]!;
+    if (t.disconnected || t.model !== current) continue;
+    if (t.ok) break;
+    consecutive++;
+  }
+  const latencies = recent.filter((t) => t.model === current && !t.disconnected && current !== null).map((t) => t.latencyMs);
+  const outs = recent.map((t) => t.outputTokens).filter((x): x is number => x !== null);
+  const last = [...recent].reverse().find((t) => !t.disconnected);
+  const lastTurnTruncated = current !== null && last !== undefined && last.model === current && last.truncated === true;
+  const truncatedModels = [...new Set(recent.filter((t) => t.truncated === true && t.model !== null).map((t) => t.model!))];
+  return {
+    sessionId: s.sessionId,
+    affinity,
+    requestNumber: lease.requestNumber,
+    completedRequests: s.completedCount,
+    currentModel: current,
+    turnsOnCurrentModel: s.currentModelSince === null ? 0 : Math.max(0, lease.requestNumber - s.currentModelSince),
+    turnsSinceSwitch: s.affinity.lastSwitchAt === null ? null : Math.max(0, lease.requestNumber - s.affinity.lastSwitchAt),
+    consecutiveFailuresCurrent: consecutive,
+    recentLatenciesCurrentMs: latencies,
+    recentLatencyP50Ms: median(latencies),
+    avgOutputTokens: outs.length ? Math.round(outs.reduce((a, b) => a + b, 0) / outs.length) : null,
+    toolCallRate: s.completedCount ? Math.round((s.toolCallCount / s.completedCount) * 1000) / 1000 : 0,
+    modelSwitches: s.modelSwitches,
+    previousPhase: s.currentPhase,
+    anchorComplexity: s.affinity.anchorComplexity,
+    ...(maxTurnLatencyMs !== undefined ? { maxTurnLatencyMs } : {}),
+    lastTurnTruncated,
+    truncatedModels,
+  };
+}
+
+/** Compact, persistable view of the context (routing_decisions.session_context). */
+export function summarizeContext(c: SessionRoutingContext): Record<string, unknown> {
+  return {
+    requestNumber: c.requestNumber,
+    completedRequests: c.completedRequests,
+    currentModel: c.currentModel,
+    turnsOnCurrentModel: c.turnsOnCurrentModel,
+    turnsSinceSwitch: c.turnsSinceSwitch,
+    consecutiveFailuresCurrent: c.consecutiveFailuresCurrent,
+    recentLatencyP50Ms: c.recentLatencyP50Ms,
+    avgOutputTokens: c.avgOutputTokens,
+    toolCallRate: c.toolCallRate,
+    modelSwitches: c.modelSwitches,
+    previousPhase: c.previousPhase,
+    anchorComplexity: c.anchorComplexity,
+    lastTurnTruncated: c.lastTurnTruncated ?? false,
+    truncatedModels: c.truncatedModels ?? [],
+  };
+}

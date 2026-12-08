@@ -1,0 +1,45 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "d07-dependency-graph",
+  "split": "dev",
+  "category": "tool_orchestration",
+  "taskType": "dependency_analysis",
+  "complexity": "moderate",
+  "description": "Trace a module import graph: find the cycle, transitive dependents and unused modules.",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "search_files",
+    "write_file"
+  ],
+  "prompt": "Analyse the import graph of the modules in src/ (static `import ... from` statements; src/main.mjs is the only entry point). Write `deps.json` at the repository root with exactly these keys, using file names relative to src/ (for example \"a/b.mjs\"):\n\n- \"cycle\": the files that form the single import cycle in the project, sorted alphabetically.\n- \"dependsOnDb\": every file that imports db.mjs directly or indirectly (not db.mjs itself), sorted alphabetically.\n- \"unreachable\": files that cannot be reached from main.mjs by following imports, sorted alphabetically.\n\nDo not modify the source files.",
+  "timeoutMs": 600000,
+  "maxTurns": 18,
+  "evaluator": {
+    "type": "agent_file_json",
+    "file": "deps.json",
+    "expected": {
+      "cycle": [
+        "orders/service.mjs",
+        "orders/validate.mjs",
+        "pricing.mjs"
+      ],
+      "dependsOnDb": [
+        "api/routes.mjs",
+        "legacy/export.mjs",
+        "main.mjs",
+        "orders/repo.mjs",
+        "orders/service.mjs",
+        "orders/validate.mjs",
+        "pricing.mjs",
+        "users/repo.mjs"
+      ],
+      "unreachable": [
+        "legacy/export.mjs",
+        "users/avatar.mjs"
+      ]
+    },
+    "allowExtraKeys": false
+  }
+}

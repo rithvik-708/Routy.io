@@ -7,6 +7,11 @@ import { registerHealthRoutes } from "./api/routes/health.js";
 import { registerModelsRoutes } from "./api/routes/models.js";
 import { registerRoutingAnalyticsRoutes } from "./api/routes/routing-analytics.js";
 import { registerRoutingExplainRoute, registerRoutingInfoRoutes } from "./api/routes/routing.js";
+import { registerSessionLifecycleRoutes } from "./api/routes/sessions.js";
+import { registerSessionAnalyticsRoutes, registerSessionExplainRoute } from "./api/routes/session-analytics.js";
+import type { SessionAnalyticsService } from "./analytics/session-analytics.service.js";
+import { SessionManager } from "./core/sessions/session-manager.js";
+import { InMemorySessionStore, type SessionStore } from "./core/sessions/session-store.js";
 import type { RoutingAnalyticsService } from "./analytics/routing-analytics.service.js";
 import { DisabledResearchPredictor } from "./core/routing/prediction/research-model.adapter.js";
 import type { RoutingPredictor } from "./core/routing/prediction/prediction.types.js";
@@ -51,6 +56,11 @@ export interface AppOptions {
   /** Required for /v1/routing/explain and analytics when set; otherwise ROUTY_API_KEY is used. */
   adminApiKey?: string;
   analytics?: RoutingAnalyticsService | null;
+
+  // ---- Phase 3: sessions ----
+  /** Session persistence (Postgres in production). Defaults to an in-memory store. */
+  sessionStore?: SessionStore;
+  sessionAnalytics?: SessionAnalyticsService | null;
 }
 
 export interface RoutyApp {
@@ -62,6 +72,7 @@ export interface RoutyApp {
   routing: RoutingService;
   routingTelemetry: RoutingTelemetryService;
   routingStats: RoutingStatsSource;
+  sessions: SessionManager;
 }
 
 /** Startup checks that tie routing config to the model registry. Throws on misconfiguration. */
@@ -122,8 +133,10 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     predictor,
     isProviderAvailable: (id) => opts.providers.has(id),
   });
-  const routing = new RoutingService({ engine, models, telemetry: routingTelemetry, stats: routingStats, logger: opts.logger });
+  const sessions = new SessionManager({ store: opts.sessionStore ?? new InMemorySessionStore(), config: routingConfig.session, logger: opts.logger });
+  const routing = new RoutingService({ engine, models, telemetry: routingTelemetry, stats: routingStats, logger: opts.logger, sessions });
   routingStats.start();
+  sessions.start();
 
   for (const m of models.listAll()) {
     if (!models.isServable(m)) {
@@ -159,6 +172,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
       routing,
     });
     registerRoutingInfoRoutes(v1, { routing, models, quality, stats: routingStats, modelHealth });
+    registerSessionLifecycleRoutes(v1, { sessions: routingConfig.session.enabled ? sessions : null });
   });
 
   // Internal endpoints: admin key when configured.
@@ -166,13 +180,16 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     admin.addHook("preHandler", adminAuthenticate);
     registerRoutingExplainRoute(admin, { routing, models, quality, stats: routingStats, modelHealth });
     registerRoutingAnalyticsRoutes(admin, { analytics: opts.analytics ?? null });
+    registerSessionAnalyticsRoutes(admin, { analytics: opts.sessionAnalytics ?? null });
+    registerSessionExplainRoute(admin, { routing });
   });
 
   app.addHook("onClose", async () => {
     await routingStats.stop();
     await telemetry.flush();
     await routingTelemetry.flush();
+    await sessions.stop();
   });
 
-  return { app, telemetry, health, models, modelHealth, routing, routingTelemetry, routingStats };
+  return { app, telemetry, health, models, modelHealth, routing, routingTelemetry, routingStats, sessions };
 }

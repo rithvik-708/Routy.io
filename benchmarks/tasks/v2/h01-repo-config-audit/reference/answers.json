@@ -1,0 +1,14 @@
+{
+  "defaultPort": 8080,
+  "routeCount": 6,
+  "oldAuthCallers": [
+    "routes/admin.mjs",
+    "server/app.mjs"
+  ],
+  "envVars": [
+    "LOG_LEVEL",
+    "NODE_ENV",
+    "PORT",
+    "SECRET_KEY"
+  ]
+}

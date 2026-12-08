@@ -1,0 +1,82 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "h05-refactor-rename",
+  "split": "holdout",
+  "category": "code_generation",
+  "taskType": "refactoring",
+  "complexity": "moderate",
+  "description": "Rename a function across a codebase, keeping a documented deprecated alias.",
+  "expectedTools": [
+    "search_files",
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "Rename the function getUserName to displayName throughout src/: its definition and every place that uses or re-exports it. Keep backwards compatibility with a deprecated alias: src/users/names.mjs must still export getUserName, implemented by calling displayName, and marked with a @deprecated JSDoc comment. Keep displayName an `export function` declaration, and declare the alias inline (`export function getUserName` or `export const getUserName`). No other file in src/ may refer to getUserName after the change. Behaviour must not change; the existing tests must keep passing.",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "evaluator": {
+    "type": "all",
+    "evaluators": [
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/names.test.mjs"
+        ],
+        "hiddenTests": [
+          "test/names.hidden.test.mjs"
+        ]
+      },
+      {
+        "type": "agent_files_regex",
+        "files": [
+          {
+            "path": "src/users/names.mjs",
+            "required": [
+              "export\\s+function\\s+displayName\\s*\\(",
+              "@deprecated",
+              "export\\s+(?:function|const)\\s+getUserName\\b"
+            ]
+          },
+          {
+            "path": "src/report.mjs",
+            "forbidden": [
+              "getUserName"
+            ],
+            "required": [
+              "displayName"
+            ]
+          },
+          {
+            "path": "src/email.mjs",
+            "forbidden": [
+              "getUserName"
+            ],
+            "required": [
+              "displayName"
+            ]
+          },
+          {
+            "path": "src/admin/list.mjs",
+            "forbidden": [
+              "getUserName"
+            ],
+            "required": [
+              "displayName"
+            ]
+          },
+          {
+            "path": "src/index.mjs",
+            "forbidden": [
+              "getUserName"
+            ],
+            "required": [
+              "displayName"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

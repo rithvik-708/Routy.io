@@ -1,0 +1,123 @@
+/**
+ * Agent-session state kept by Routy. Structured telemetry only: ids, counts,
+ * model names, enum codes and bounded client labels. Never prompts, code,
+ * completions or tool arguments.
+ */
+import type { SessionAffinityMode, TaskPhase } from "../routing/routing.config.js";
+import type { ComplexityLevel } from "../routing/routing.types.js";
+
+export type { SessionAffinityMode } from "../routing/routing.config.js";
+
+export type SessionStatus = "active" | "expired" | "terminated";
+
+/** Where the session id came from. */
+export type SessionSource = "routy_body" | "routy_header" | `client_header:${string}`;
+
+export interface SessionRef {
+  id: string;
+  source: SessionSource;
+}
+
+/**
+ * What session-aware routing did for one request:
+ * - initial: first preferred model chosen for the session
+ * - retain: the preferred model was kept
+ * - switch: adaptive affinity switched for a stated benefit
+ * - forced_switch: the preferred model could not be used (health, hard constraint, fallback),
+ *   or its previous agent turn was cut off at max_tokens (reason length_truncation)
+ * - no_affinity: affinity disabled, or the request is not auto-routed
+ * - no_anchor: the request may not set the session's first model (see anchorRequiresTools)
+ * - unavailable: the session subsystem could not be used; request-level routing applied
+ */
+export type SessionAction = "initial" | "retain" | "switch" | "forced_switch" | "no_affinity" | "no_anchor" | "unavailable";
+
+export interface SessionTurn {
+  requestNumber: number;
+  mode: "fixed" | "intelligent" | "shadow";
+  model: string | null;
+  ok: boolean;
+  errorCode: string | null;
+  /** Client went away; never counted as a model failure. */
+  disconnected: boolean;
+  latencyMs: number;
+  outputTokens: number | null;
+  toolCalls: number;
+  phase: TaskPhase | null;
+  action: SessionAction | null;
+  /**
+   * An agent turn (the request carried tools) whose reply was cut off at max_tokens
+   * with no tool calls. Optional: absent in rows written before this field existed.
+   */
+  truncated?: boolean;
+}
+
+export interface ModelSegment {
+  model: string;
+  provider: string | null;
+  fromRequest: number;
+  toRequest: number;
+  requests: number;
+  errors: number;
+}
+
+/** Internal affinity bookkeeping (persisted as jsonb). */
+export interface AffinityState {
+  /** Complexity level when the current preferred model was chosen. */
+  anchorComplexity: ComplexityLevel | null;
+  /** Request number of the last switch (any kind). */
+  lastSwitchAt: number | null;
+}
+
+export interface InitialRouting {
+  strategy: string | null;
+  affinity: SessionAffinityMode | null;
+  /** Names of the constraints set on the first request (values are not needed for analytics). */
+  constraints: string[];
+}
+
+export interface SessionState {
+  sessionId: string;
+  source: SessionSource;
+  status: SessionStatus;
+  /** Incremented when an expired/terminated session id is used again. */
+  generation: number;
+  createdAt: Date;
+  lastActivityAt: Date;
+  expiresAt: Date;
+  endedAt: Date | null;
+  endReason: string | null;
+
+  initialRouting: InitialRouting | null;
+  currentStrategy: string | null;
+  affinityMode: SessionAffinityMode | null;
+
+  currentModel: string | null;
+  currentProvider: string | null;
+  /** Request number at which the current preferred model was chosen. */
+  currentModelSince: number | null;
+  currentPhase: TaskPhase | null;
+  affinity: AffinityState;
+
+  /** Requests started in this session (assigns request numbers). */
+  requestCount: number;
+  /** Requests finished (all aggregates below count finished requests). */
+  completedCount: number;
+  autoRequestCount: number;
+  modelSwitches: number;
+  forcedSwitches: number;
+  errorCount: number;
+  fallbackCount: number;
+  toolCallCount: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalReasoningTokens: number;
+  totalLatencyMs: number;
+
+  modelHistory: ModelSegment[];
+  recent: SessionTurn[];
+  taskMetadata: Record<string, string> | null;
+  /** Bumped on every persisted change. */
+  version: number;
+}
+
+export const MAX_MODEL_SEGMENTS = 50;

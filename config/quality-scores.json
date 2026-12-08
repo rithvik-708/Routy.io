@@ -1,16 +1,16 @@
 {
   "version": "1",
-  "generatedAt": "2026-12-06T14:12:38.596Z",
+  "generatedAt": "2026-12-07T04:28:51.371Z",
   "source": "benchmark_dev",
-  "datasetVersion": "v1",
+  "datasetVersion": "v1+v2",
   "split": "dev",
-  "gitSha": "1af6387ac9f2e69b771cb4af52a04d2e2625d567",
-  "note": "Pass counts from the DEV split only (fixed-model runs, first run, infrastructure errors excluded). Categories are Routy's classifier output for each task. Regenerate with `pnpm bench --split dev --strategies fixed --write-quality-scores`.",
+  "gitSha": "381c71eae938205a87e2645cadccb28d65661a7e",
+  "note": "Pass counts from the DEV split only (fixed-model runs, first run, infrastructure/evaluator errors excluded), summed over the datasets listed in `datasets`. Categories are Routy's classifier output for each task. Regenerate with `pnpm bench --split dev --strategies fixed --write-quality-scores [--dataset v2 --merge]`.",
   "models": {
     "nim-laguna-xs": {
       "overall": {
-        "passed": 10,
-        "total": 12
+        "passed": 15,
+        "total": 20
       },
       "categories": {
         "simple_qa": {
@@ -26,23 +26,27 @@
           "total": 2
         },
         "code_generation": {
-          "passed": 3,
-          "total": 3
+          "passed": 7,
+          "total": 8
         },
         "code_debugging": {
-          "passed": 3,
-          "total": 4
+          "passed": 4,
+          "total": 6
         },
         "data_extraction": {
           "passed": 1,
+          "total": 1
+        },
+        "general_reasoning": {
+          "passed": 0,
           "total": 1
         }
       }
     },
     "nim-nemotron-lightning": {
       "overall": {
-        "passed": 11,
-        "total": 12
+        "passed": 14,
+        "total": 20
       },
       "categories": {
         "simple_qa": {
@@ -58,23 +62,27 @@
           "total": 2
         },
         "code_generation": {
-          "passed": 3,
-          "total": 3
+          "passed": 5,
+          "total": 8
         },
         "code_debugging": {
-          "passed": 3,
-          "total": 4
+          "passed": 4,
+          "total": 6
         },
         "data_extraction": {
           "passed": 1,
+          "total": 1
+        },
+        "general_reasoning": {
+          "passed": 0,
           "total": 1
         }
       }
     },
     "nim-minimax-m3.1-flash": {
       "overall": {
-        "passed": 11,
-        "total": 11
+        "passed": 19,
+        "total": 19
       },
       "categories": {
         "simple_qa": {
@@ -90,14 +98,18 @@
           "total": 2
         },
         "code_generation": {
-          "passed": 2,
-          "total": 2
+          "passed": 7,
+          "total": 7
         },
         "code_debugging": {
-          "passed": 4,
-          "total": 4
+          "passed": 6,
+          "total": 6
         },
         "data_extraction": {
+          "passed": 1,
+          "total": 1
+        },
+        "general_reasoning": {
           "passed": 1,
           "total": 1
         }
@@ -105,8 +117,8 @@
     },
     "nim-nemotron-ultra": {
       "overall": {
-        "passed": 11,
-        "total": 12
+        "passed": 17,
+        "total": 20
       },
       "categories": {
         "simple_qa": {
@@ -122,16 +134,240 @@
           "total": 2
         },
         "code_generation": {
-          "passed": 3,
-          "total": 3
+          "passed": 7,
+          "total": 8
         },
         "code_debugging": {
-          "passed": 3,
-          "total": 4
+          "passed": 5,
+          "total": 6
         },
         "data_extraction": {
           "passed": 1,
           "total": 1
+        },
+        "general_reasoning": {
+          "passed": 0,
+          "total": 1
+        }
+      }
+    }
+  },
+  "datasets": {
+    "v1": {
+      "gitSha": "1af6387ac9f2e69b771cb4af52a04d2e2625d567",
+      "models": {
+        "nim-laguna-xs": {
+          "overall": {
+            "passed": 10,
+            "total": 12
+          },
+          "categories": {
+            "simple_qa": {
+              "passed": 1,
+              "total": 1
+            },
+            "unknown": {
+              "passed": 1,
+              "total": 1
+            },
+            "mathematics": {
+              "passed": 1,
+              "total": 2
+            },
+            "code_generation": {
+              "passed": 3,
+              "total": 3
+            },
+            "code_debugging": {
+              "passed": 3,
+              "total": 4
+            },
+            "data_extraction": {
+              "passed": 1,
+              "total": 1
+            }
+          }
+        },
+        "nim-nemotron-lightning": {
+          "overall": {
+            "passed": 11,
+            "total": 12
+          },
+          "categories": {
+            "simple_qa": {
+              "passed": 1,
+              "total": 1
+            },
+            "unknown": {
+              "passed": 1,
+              "total": 1
+            },
+            "mathematics": {
+              "passed": 2,
+              "total": 2
+            },
+            "code_generation": {
+              "passed": 3,
+              "total": 3
+            },
+            "code_debugging": {
+              "passed": 3,
+              "total": 4
+            },
+            "data_extraction": {
+              "passed": 1,
+              "total": 1
+            }
+          }
+        },
+        "nim-minimax-m3.1-flash": {
+          "overall": {
+            "passed": 11,
+            "total": 11
+          },
+          "categories": {
+            "simple_qa": {
+              "passed": 1,
+              "total": 1
+            },
+            "unknown": {
+              "passed": 1,
+              "total": 1
+            },
+            "mathematics": {
+              "passed": 2,
+              "total": 2
+            },
+            "code_generation": {
+              "passed": 2,
+              "total": 2
+            },
+            "code_debugging": {
+              "passed": 4,
+              "total": 4
+            },
+            "data_extraction": {
+              "passed": 1,
+              "total": 1
+            }
+          }
+        },
+        "nim-nemotron-ultra": {
+          "overall": {
+            "passed": 11,
+            "total": 12
+          },
+          "categories": {
+            "simple_qa": {
+              "passed": 1,
+              "total": 1
+            },
+            "unknown": {
+              "passed": 1,
+              "total": 1
+            },
+            "mathematics": {
+              "passed": 2,
+              "total": 2
+            },
+            "code_generation": {
+              "passed": 3,
+              "total": 3
+            },
+            "code_debugging": {
+              "passed": 3,
+              "total": 4
+            },
+            "data_extraction": {
+              "passed": 1,
+              "total": 1
+            }
+          }
+        }
+      }
+    },
+    "v2": {
+      "gitSha": "381c71eae938205a87e2645cadccb28d65661a7e",
+      "models": {
+        "nim-minimax-m3.1-flash": {
+          "overall": {
+            "passed": 8,
+            "total": 8
+          },
+          "categories": {
+            "code_generation": {
+              "passed": 5,
+              "total": 5
+            },
+            "code_debugging": {
+              "passed": 2,
+              "total": 2
+            },
+            "general_reasoning": {
+              "passed": 1,
+              "total": 1
+            }
+          }
+        },
+        "nim-nemotron-lightning": {
+          "overall": {
+            "passed": 3,
+            "total": 8
+          },
+          "categories": {
+            "code_generation": {
+              "passed": 2,
+              "total": 5
+            },
+            "code_debugging": {
+              "passed": 1,
+              "total": 2
+            },
+            "general_reasoning": {
+              "passed": 0,
+              "total": 1
+            }
+          }
+        },
+        "nim-nemotron-ultra": {
+          "overall": {
+            "passed": 6,
+            "total": 8
+          },
+          "categories": {
+            "code_generation": {
+              "passed": 4,
+              "total": 5
+            },
+            "code_debugging": {
+              "passed": 2,
+              "total": 2
+            },
+            "general_reasoning": {
+              "passed": 0,
+              "total": 1
+            }
+          }
+        },
+        "nim-laguna-xs": {
+          "overall": {
+            "passed": 5,
+            "total": 8
+          },
+          "categories": {
+            "code_generation": {
+              "passed": 4,
+              "total": 5
+            },
+            "code_debugging": {
+              "passed": 1,
+              "total": 2
+            },
+            "general_reasoning": {
+              "passed": 0,
+              "total": 1
+            }
+          }
         }
       }
     }

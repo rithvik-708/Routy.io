@@ -7,6 +7,10 @@ import type { ChatMessage, ToolChoice, ToolDefinition } from "../inference/infer
 import type { CapabilityRequirements } from "../models/capabilities.js";
 import type { ModelConfig, ModelPricing } from "../models/model.types.js";
 import type { RequestFeatures } from "./features/feature.types.js";
+import type { TaskPhaseResult } from "./lifecycle/task-phase-classifier.js";
+import type { SessionRoutingContext } from "./session/session-context.js";
+import type { SessionRoutingOutcome } from "./session/session-affinity.js";
+import type { SessionAffinityMode } from "./routing.config.js";
 
 export type RoutingMode = "fixed" | "intelligent" | "shadow";
 
@@ -52,6 +56,8 @@ export interface ClientRoutingControls {
   preferredProviders?: string[];
   excludedProviders?: string[];
   excludedModels?: string[];
+  /** Phase 3: session affinity for this request (sessions only). */
+  sessionAffinity?: SessionAffinityMode;
 }
 
 export interface RoutingRequest {
@@ -66,6 +72,8 @@ export interface RoutingRequest {
   maxTokens?: number;
   constraints: RoutingConstraints;
   metadata?: Record<string, unknown>;
+  /** Phase 3: structured session context (no conversation content). Absent = request-level routing. */
+  session?: SessionRoutingContext;
 }
 
 // ---- Analysis results ----------------------------------------------------------------
@@ -99,6 +107,8 @@ export interface AnalyzedRoutingRequest extends RoutingRequest {
     classification: ClassificationResult;
     complexity: ComplexityResult;
     requirements: CapabilityRequirements;
+    /** Phase 3: agent task phase (heuristic) and its configured quality multiplier. */
+    phase?: TaskPhaseResult & { qualityMultiplier: number };
   };
 }
 
@@ -256,4 +266,8 @@ export interface RoutingDecision {
   qualitySource?: QualityEstimate["source"];
   prediction?: PredictionSummary;
   decisionLatencyMs: number;
+  /** Phase 3: agent task phase (heuristic, not calibrated). */
+  taskPhase?: TaskPhaseResult;
+  /** Phase 3: what session affinity did (absent for request-level routing). */
+  session?: SessionRoutingOutcome;
 }

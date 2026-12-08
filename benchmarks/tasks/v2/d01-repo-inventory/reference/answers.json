@@ -1,0 +1,9 @@
+{
+  "retries": 4,
+  "legacyFormatCallSites": 3,
+  "unusedUtilExports": [
+    "slugify",
+    "truncate"
+  ],
+  "indexImportCount": 3
+}

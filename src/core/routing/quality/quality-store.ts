@@ -6,6 +6,7 @@ import type { RoutingConfig } from "../routing.config.js";
 import type { QualityEstimate, TaskCategory } from "../routing.types.js";
 
 const passCount = z.object({ passed: z.number().int().nonnegative(), total: z.number().int().positive() }).strict();
+const modelCounts = z.object({ overall: passCount, categories: z.record(z.string(), passCount).default({}) }).strict();
 
 /**
  * Measured quality: pass counts from the benchmark's DEVELOPMENT split only
@@ -20,10 +21,9 @@ export const qualityScoresFileSchema = z
     split: z.literal("dev"),
     gitSha: z.string().optional(),
     note: z.string().optional(),
-    models: z.record(
-      z.string(),
-      z.object({ overall: passCount, categories: z.record(z.string(), passCount).default({}) }).strict(),
-    ),
+    models: z.record(z.string(), modelCounts),
+    /** Per-dataset counts when several dev datasets are merged (datasetVersion is then "v1+v2"); `models` is their sum. */
+    datasets: z.record(z.string(), z.object({ gitSha: z.string(), models: z.record(z.string(), modelCounts) }).strict()).optional(),
   })
   .strict();
 

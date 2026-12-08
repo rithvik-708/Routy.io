@@ -1,0 +1,348 @@
+[
+  {
+    "strategy": "fixed:nim-laguna-xs",
+    "runs": 8,
+    "passed": 5,
+    "passRate": 0.625,
+    "wilson95": [
+      0.30573785458380187,
+      0.863158240538479
+    ],
+    "passRateExclInfra": 0.625,
+    "tasks": 8,
+    "tasksPassedAllRuns": 5,
+    "tasksPassedAnyRun": 5,
+    "taxonomy": {
+      "passed": 5,
+      "incomplete_turns": 2,
+      "failed": 1
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 35266.230237499985,
+    "wallMedianMs": 17681.902299999725,
+    "wallP95Ms": 108795.74023000016,
+    "inputTokens": 364021,
+    "outputTokens": 26622,
+    "reasoningTokens": 0,
+    "tokensPerSuccess": 78128.6,
+    "toolCalls": 100,
+    "avgTurns": 13.25,
+    "failedRequests": 0,
+    "fallbacks": null,
+    "avgModelSwitches": 0,
+    "sessionsWithSwitch": 0,
+    "maxSwitches": 0,
+    "sessionActions": {
+      "no_affinity": 106
+    },
+    "firstTurnModels": {
+      "nim-laguna-xs": 8
+    },
+    "phases": {},
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 8/8 runs used models without pricing (never treated as zero)"
+    }
+  },
+  {
+    "strategy": "fixed:nim-nemotron-lightning",
+    "runs": 8,
+    "passed": 3,
+    "passRate": 0.375,
+    "wilson95": [
+      0.13684175946152105,
+      0.6942621454161981
+    ],
+    "passRateExclInfra": 0.375,
+    "tasks": 8,
+    "tasksPassedAllRuns": 3,
+    "tasksPassedAnyRun": 3,
+    "taxonomy": {
+      "failed": 3,
+      "incomplete_turns": 2,
+      "passed": 3
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 49199.488212499884,
+    "wallMedianMs": 25595.84360000003,
+    "wallP95Ms": 143400.254905,
+    "inputTokens": 320081,
+    "outputTokens": 53314,
+    "reasoningTokens": 35348,
+    "tokensPerSuccess": 124465,
+    "toolCalls": 117,
+    "avgTurns": 11.25,
+    "failedRequests": 0,
+    "fallbacks": null,
+    "avgModelSwitches": 0,
+    "sessionsWithSwitch": 0,
+    "maxSwitches": 0,
+    "sessionActions": {
+      "no_affinity": 90
+    },
+    "firstTurnModels": {
+      "nim-nemotron-lightning": 8
+    },
+    "phases": {},
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 8/8 runs used models without pricing (never treated as zero)"
+    }
+  },
+  {
+    "strategy": "fixed:nim-minimax-m3.1-flash",
+    "runs": 8,
+    "passed": 8,
+    "passRate": 1,
+    "wilson95": [
+      0.6755843804891231,
+      1
+    ],
+    "passRateExclInfra": 1,
+    "tasks": 8,
+    "tasksPassedAllRuns": 8,
+    "tasksPassedAnyRun": 8,
+    "taxonomy": {
+      "passed": 8
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 276618.53101250005,
+    "wallMedianMs": 48623.52915000015,
+    "wallP95Ms": 907353.8803999999,
+    "inputTokens": 303150,
+    "outputTokens": 99072,
+    "reasoningTokens": 76953,
+    "tokensPerSuccess": 50277.75,
+    "toolCalls": 121,
+    "avgTurns": 8.875,
+    "failedRequests": 0,
+    "fallbacks": null,
+    "avgModelSwitches": 0,
+    "sessionsWithSwitch": 0,
+    "maxSwitches": 0,
+    "sessionActions": {
+      "no_affinity": 71
+    },
+    "firstTurnModels": {
+      "nim-minimax-m3.1-flash": 8
+    },
+    "phases": {},
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 8/8 runs used models without pricing (never treated as zero)"
+    }
+  },
+  {
+    "strategy": "fixed:nim-nemotron-ultra",
+    "runs": 8,
+    "passed": 6,
+    "passRate": 0.75,
+    "wilson95": [
+      0.40926987910258916,
+      0.9285223111419724
+    ],
+    "passRateExclInfra": 0.75,
+    "tasks": 8,
+    "tasksPassedAllRuns": 6,
+    "tasksPassedAnyRun": 6,
+    "taxonomy": {
+      "passed": 6,
+      "incomplete_turns": 1,
+      "failed": 1
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 54324.9661125001,
+    "wallMedianMs": 46378.71510000009,
+    "wallP95Ms": 87824.85346500005,
+    "inputTokens": 240622,
+    "outputTokens": 16361,
+    "reasoningTokens": 6679,
+    "tokensPerSuccess": 42830.5,
+    "toolCalls": 101,
+    "avgTurns": 13.125,
+    "failedRequests": 0,
+    "fallbacks": null,
+    "avgModelSwitches": 0,
+    "sessionsWithSwitch": 0,
+    "maxSwitches": 0,
+    "sessionActions": {
+      "no_affinity": 105
+    },
+    "firstTurnModels": {
+      "nim-nemotron-ultra": 8
+    },
+    "phases": {},
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 8/8 runs used models without pricing (never treated as zero)"
+    }
+  },
+  {
+    "strategy": "auto:balanced",
+    "runs": 8,
+    "passed": 8,
+    "passRate": 1,
+    "wilson95": [
+      0.6755843804891231,
+      1
+    ],
+    "passRateExclInfra": 1,
+    "tasks": 8,
+    "tasksPassedAllRuns": 8,
+    "tasksPassedAnyRun": 8,
+    "taxonomy": {
+      "passed": 8
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 303585.12512499996,
+    "wallMedianMs": 100335.55330000003,
+    "wallP95Ms": 872461.8066249997,
+    "inputTokens": 327928,
+    "outputTokens": 93956,
+    "reasoningTokens": 70325,
+    "tokensPerSuccess": 52735.5,
+    "toolCalls": 132,
+    "avgTurns": 10,
+    "failedRequests": 0,
+    "fallbacks": 1,
+    "avgModelSwitches": 0.25,
+    "sessionsWithSwitch": 1,
+    "maxSwitches": 2,
+    "sessionActions": {
+      "no_affinity": 80
+    },
+    "firstTurnModels": {
+      "nim-minimax-m3.1-flash": 8
+    },
+    "phases": {
+      "planning": 5,
+      "repository_exploration": 13,
+      "code_analysis": 9,
+      "implementation": 28,
+      "debugging": 8,
+      "completion": 17
+    },
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 8/8 runs used models without pricing (never treated as zero)"
+    }
+  },
+  {
+    "strategy": "session:strict/balanced",
+    "runs": 8,
+    "passed": 8,
+    "passRate": 1,
+    "wilson95": [
+      0.6755843804891231,
+      1
+    ],
+    "passRateExclInfra": 1,
+    "tasks": 8,
+    "tasksPassedAllRuns": 8,
+    "tasksPassedAnyRun": 8,
+    "taxonomy": {
+      "passed": 8
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 136373.44381250016,
+    "wallMedianMs": 35984.52615000009,
+    "wallP95Ms": 491268.4541850005,
+    "inputTokens": 207245,
+    "outputTokens": 44409,
+    "reasoningTokens": 28330,
+    "tokensPerSuccess": 31456.75,
+    "toolCalls": 102,
+    "avgTurns": 7.875,
+    "failedRequests": 0,
+    "fallbacks": 1,
+    "avgModelSwitches": 0.125,
+    "sessionsWithSwitch": 1,
+    "maxSwitches": 1,
+    "sessionActions": {
+      "initial": 8,
+      "retain": 55
+    },
+    "firstTurnModels": {
+      "nim-minimax-m3.1-flash": 8
+    },
+    "phases": {
+      "planning": 5,
+      "repository_exploration": 11,
+      "code_analysis": 8,
+      "implementation": 19,
+      "debugging": 8,
+      "completion": 12
+    },
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 8/8 runs used models without pricing (never treated as zero)"
+    }
+  },
+  {
+    "strategy": "session:adaptive/balanced",
+    "runs": 8,
+    "passed": 7,
+    "passRate": 0.875,
+    "wilson95": [
+      0.5291051942301386,
+      0.9775830911367038
+    ],
+    "passRateExclInfra": 1,
+    "tasks": 8,
+    "tasksPassedAllRuns": 7,
+    "tasksPassedAnyRun": 7,
+    "taxonomy": {
+      "passed": 7,
+      "error_infra": 1
+    },
+    "evalErrors": 0,
+    "wallMeanMs": 90135.76735714306,
+    "wallMedianMs": 46215.05670000054,
+    "wallP95Ms": 260355.9327600002,
+    "inputTokens": null,
+    "outputTokens": null,
+    "reasoningTokens": 10550,
+    "tokensPerSuccess": null,
+    "toolCalls": 99,
+    "avgTurns": 6.875,
+    "failedRequests": 1,
+    "fallbacks": 3,
+    "avgModelSwitches": 0.625,
+    "sessionsWithSwitch": 3,
+    "maxSwitches": 2,
+    "sessionActions": {
+      "initial": 8,
+      "retain": 45,
+      "switch": 2
+    },
+    "firstTurnModels": {
+      "nim-minimax-m3.1-flash": 8
+    },
+    "phases": {
+      "planning": 5,
+      "repository_exploration": 9,
+      "code_analysis": 10,
+      "implementation": 13,
+      "debugging": 9,
+      "completion": 9
+    },
+    "cost": {
+      "known": false,
+      "totalUsd": null,
+      "perSuccessUsd": null,
+      "note": "unavailable: 8/8 runs used models without pricing (never treated as zero)"
+    }
+  }
+]

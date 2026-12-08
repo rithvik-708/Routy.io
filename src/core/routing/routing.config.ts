@@ -52,6 +52,124 @@ const modelRoutingSchema = z
   })
   .strict();
 
+export const SESSION_AFFINITY_MODES = ["strict", "adaptive", "disabled"] as const;
+export type SessionAffinityMode = (typeof SESSION_AFFINITY_MODES)[number];
+
+export const TASK_PHASES = [
+  "planning",
+  "repository_exploration",
+  "code_analysis",
+  "implementation",
+  "debugging",
+  "testing",
+  "review",
+  "completion",
+  "unknown",
+] as const;
+export type TaskPhase = (typeof TASK_PHASES)[number];
+
+/**
+ * Session-aware routing. Thresholds are set from first principles (documented in
+ * docs/SESSION_ROUTING.md), not tuned on benchmark holdout data.
+ */
+const sessionConfigSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    /**
+     * Client headers accepted as a session id after routing.session_id and
+     * X-Routy-Session-ID, in order. Lower-case names. Only headers known to carry a
+     * stable per-conversation id belong here (OpenCode sends x-opencode-session-id).
+     */
+    clientHeaders: z.array(z.string().regex(/^[a-z0-9-]{1,64}$/)).max(8).default(["x-opencode-session-id"]),
+    defaultAffinity: z.enum(SESSION_AFFINITY_MODES).default("adaptive"),
+    /**
+     * Only a request that carries tool definitions (an agent turn) may set a
+     * session's first preferred model. Side requests (e.g. a client's title
+     * generation sharing the session id) are routed per request until then.
+     */
+    anchorRequiresTools: z.boolean().default(true),
+    idleTimeoutMs: z.number().int().positive().default(30 * 60_000),
+    maxLifetimeMs: z.number().int().positive().default(24 * 3_600_000),
+    /** Bound on a session lookup that misses the in-process cache (DB read). */
+    lookupTimeoutMs: z.number().int().positive().default(50),
+    cacheMaxEntries: z.number().int().positive().default(10_000),
+    /** Beyond this many cached active sessions, new sessions are routed per request. */
+    maxActiveSessions: z.number().int().positive().default(10_000),
+    sweepIntervalMs: z.number().int().nonnegative().default(60_000),
+    retentionDays: z.number().int().positive().default(30),
+    /** Turns kept in the per-session ring buffer (structured telemetry only). */
+    recentWindow: z.number().int().min(2).max(50).default(8),
+    /** After this many consecutive store failures, skip store reads for breakerCooldownMs. */
+    breakerFailures: z.number().int().positive().default(3),
+    breakerCooldownMs: z.number().int().nonnegative().default(30_000),
+    switching: z
+      .object({
+        /** Minimum advantage of the best alternative over the current model, per strategy (strategy utility units). */
+        margins: z
+          .object({
+            balanced: z.number().nonnegative().default(0.15),
+            quality_first: z.number().nonnegative().default(0.05),
+            /** Relative known-cost saving (0.2 = 20% cheaper). */
+            cheapest: z.number().nonnegative().default(0.2),
+            research: z.number().nonnegative().default(0.1),
+          })
+          .strict()
+          .prefault({}),
+        /** Turns on the current model before a non-forced switch is considered. */
+        minDwellTurns: z.number().int().nonnegative().default(2),
+        /** Turns after a switch during which no further non-forced switch happens. */
+        cooldownTurns: z.number().int().nonnegative().default(3),
+        /** Consecutive in-session failures of the current model that justify switching (adaptive). */
+        maxConsecutiveFailures: z.number().int().positive().default(2),
+        /**
+         * When the session's previous agent turn on the preferred model was cut off at
+         * max_tokens (finish_reason=length, no tool calls), move to another eligible model
+         * on the next turn as a forced switch (strict and adaptive), and don't switch back
+         * to a model that was cut off while it is in the recent window. Boolean on purpose:
+         * no tuned threshold.
+         */
+        switchOnTruncation: z.boolean().default(true),
+        /** Consecutive turns above the latency limit that justify switching (adaptive). */
+        latencyBreachTurns: z.number().int().positive().default(2),
+        /** Session-level per-turn latency limit; the request's max_latency_ms takes precedence. */
+        maxTurnLatencyMs: z.number().int().positive().optional(),
+        /** A complexity change of at least this many levels counts as a task change. */
+        complexityJumpLevels: z.number().int().positive().default(2),
+        /** Margin multiplier when the task phase or complexity changes meaningfully. */
+        phaseChangeMarginFactor: z.number().min(0).max(1).default(0.5),
+        /** Minimum heuristic phase confidence for a phase change to count. */
+        phaseChangeMinConfidence: z.number().min(0).max(1).default(0.5),
+      })
+      .strict()
+      .prefault({}),
+  })
+  .strict()
+  .prefault({});
+
+/** Deterministic agent task-phase classification (no model calls). */
+const lifecycleConfigSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    /** Tool-name patterns (case-insensitive substrings or exact names) per tool kind. */
+    toolKinds: z
+      .object({
+        search: z.array(z.string().min(1)).default(["glob", "grep", "list", "ls", "find", "search", "list_files", "codesearch"]),
+        read: z.array(z.string().min(1)).default(["read", "read_file", "view", "cat", "open"]),
+        write: z.array(z.string().min(1)).default(["write", "edit", "patch", "apply_patch", "multiedit", "write_file", "replace", "create_file"]),
+        exec: z.array(z.string().min(1)).default(["bash", "shell", "run", "run_tests", "exec", "terminal", "command"]),
+        plan: z.array(z.string().min(1)).default(["todowrite", "todoread", "todo", "plan", "task"]),
+      })
+      .strict()
+      .prefault({}),
+    /**
+     * Per-phase multiplier on the quality term of balanced routing. Ships neutral
+     * (1.0 everywhere): "phase X favours model Y" is a hypothesis to evaluate, not a fact.
+     */
+    phaseQualityMultiplier: z.partialRecord(z.enum(TASK_PHASES), z.number().min(0).max(4)).default({}),
+  })
+  .strict()
+  .prefault({});
+
 export const routingConfigSchema = z
   .object({
     enabled: z.boolean().default(true),
@@ -68,6 +186,8 @@ export const routingConfigSchema = z
         allowedStrategies: z.array(z.enum(["balanced", "cheapest", "quality_first", "research"])).default(["balanced", "cheapest", "quality_first"]),
         allowClientConstraints: z.boolean().default(true),
         allowClientShadow: z.boolean().default(true),
+        /** Clients may set routing.session_affinity. */
+        allowClientAffinity: z.boolean().default(true),
         /** Administrator limits. Client constraints can only tighten these. */
         hardLimits: z
           .object({
@@ -184,8 +304,15 @@ export const routingConfigSchema = z
 
     defaultFallbackLatencyMs: z.number().positive().default(8_000),
     models: z.record(z.string(), modelRoutingSchema).default({}),
+
+    // ---- Phase 3: session-aware routing ----
+    session: sessionConfigSchema,
+    lifecycle: lifecycleConfigSchema,
   })
   .strict();
+
+export type SessionConfig = RoutingConfig["session"];
+export type LifecycleConfig = RoutingConfig["lifecycle"];
 
 export type RoutingConfig = z.infer<typeof routingConfigSchema>;
 export type RoutingConfigInput = z.input<typeof routingConfigSchema>;

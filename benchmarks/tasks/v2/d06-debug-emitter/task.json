@@ -1,0 +1,28 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "d06-debug-emitter",
+  "split": "dev",
+  "category": "code_debugging",
+  "taskType": "debugging",
+  "complexity": "moderate",
+  "description": "Diagnose why once() listeners misbehave in an event emitter and fix the root cause; hidden tests probe related cases.",
+  "expectedTools": [
+    "read_file",
+    "run_tests",
+    "write_file"
+  ],
+  "prompt": "A user reports that with our event emitter (src/emitter.mjs), some listeners are skipped when several once() listeners are registered for the same event. One failing test in test/emitter.test.mjs reproduces it. Find the root cause and fix it properly (removing listeners while an event is being emitted must be safe in general: a listener removed during an emit still receives that emit, and a listener added during an emit does not), without changing the public API.",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/emitter.test.mjs"
+    ],
+    "hiddenTests": [
+      "test/emitter.hidden.test.mjs"
+    ],
+    "maxTurns": 16
+  }
+}

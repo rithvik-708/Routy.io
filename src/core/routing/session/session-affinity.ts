@@ -1,0 +1,266 @@
+import type { SessionConfig, TaskPhase } from "../routing.config.js";
+import {
+  COMPLEXITY_LEVELS,
+  type AnalyzedRoutingRequest,
+  type CandidateEvaluation,
+  type ModelCandidate,
+  type RankedCandidate,
+  type StrategySelection,
+} from "../routing.types.js";
+import type { SessionAction } from "../../sessions/session.types.js";
+import type { SessionRoutingContext } from "./session-context.js";
+
+/** Explanation of what session affinity did for one decision (persisted, shown in explain). */
+export interface SessionRoutingOutcome {
+  action: SessionAction;
+  affinity: SessionRoutingContext["affinity"];
+  previousModel: string | null;
+  /** The model the strategy alone ranked first. */
+  strategyTopModel: string;
+  selectedModel: string;
+  /** Machine-readable reason (e.g. retain_within_margin, repeated_failures, model_down). */
+  reasonCode: string;
+  explanation: string;
+  /** Strategy-utility advantage of the best alternative over the current model, when comparable. */
+  advantage: number | null;
+  /** Margin the advantage had to exceed (after phase/complexity adjustment). */
+  threshold: number | null;
+  /** Whether the result should be committed as the session's preferred model. */
+  commit: boolean;
+}
+
+export interface AffinityInput {
+  selection: StrategySelection;
+  candidates: ModelCandidate[];
+  evaluations: CandidateEvaluation[];
+  request: AnalyzedRoutingRequest;
+  ctx: SessionRoutingContext;
+  cfg: SessionConfig;
+  /** Requested strategy name (balanced, cheapest, quality_first, research). */
+  strategy: string;
+  phase?: { phase: TaskPhase; confidence: number } | undefined;
+}
+
+const levelIndex = (l: string | null) => (l === null ? -1 : (COMPLEXITY_LEVELS as readonly string[]).indexOf(l));
+
+/**
+ * Strategy-specific advantage of `alt` over `cur`, in the strategy's own units:
+ * balanced/research use their utility; quality_first the quality estimate;
+ * cheapest the relative known-cost saving. Null when not comparable (e.g. unknown
+ * cost, safe-order fallback without utilities): no quality-driven switch then.
+ */
+export function strategyAdvantage(strategy: string, alt: RankedCandidate, cur: RankedCandidate, cands: Map<string, ModelCandidate>): number | null {
+  if (strategy === "quality_first") {
+    const a = cands.get(alt.modelId)?.quality?.score;
+    const c = cands.get(cur.modelId)?.quality?.score;
+    return a !== undefined && c !== undefined ? round(a - c) : null;
+  }
+  if (strategy === "cheapest") {
+    const a = cands.get(alt.modelId)?.cost;
+    const c = cands.get(cur.modelId)?.cost;
+    if (!a?.known || !c?.known || a.expectedUsd === undefined || c.expectedUsd === undefined || c.expectedUsd <= 0) return null;
+    return round((c.expectedUsd - a.expectedUsd) / c.expectedUsd);
+  }
+  if (alt.utility !== undefined && cur.utility !== undefined) return round(alt.utility - cur.utility);
+  return null;
+}
+
+const round = (n: number) => Math.round(n * 1e6) / 1e6;
+
+function moveToFront(ranking: RankedCandidate[], modelId: string): RankedCandidate[] {
+  const i = ranking.findIndex((r) => r.modelId === modelId);
+  if (i <= 0) return ranking;
+  return [ranking[i]!, ...ranking.slice(0, i), ...ranking.slice(i + 1)];
+}
+
+/**
+ * Apply session affinity to a strategy's ranking. Only re-orders the ELIGIBLE
+ * ranking, so hard constraints (capabilities, exclusions, cost/latency/quality
+ * limits, health) can never be overridden: a current model that is no longer
+ * eligible always yields a forced switch.
+ */
+export function applySessionAffinity(input: AffinityInput): { ranking: RankedCandidate[]; outcome: SessionRoutingOutcome } {
+  const { selection, ctx, cfg } = input;
+  const ranking = selection.ranking;
+  const top = ranking[0]!;
+  const base: Pick<SessionRoutingOutcome, "affinity" | "previousModel" | "strategyTopModel" | "advantage" | "threshold"> = {
+    affinity: ctx.affinity,
+    previousModel: ctx.currentModel,
+    strategyTopModel: top.modelId,
+    advantage: null,
+    threshold: null,
+  };
+  type Base = typeof base;
+  const out = (o: Omit<SessionRoutingOutcome, keyof Base> & Partial<Base>, r = ranking) => ({
+    ranking: r,
+    outcome: { ...base, ...o } as SessionRoutingOutcome,
+  });
+
+  if (ctx.affinity === "disabled") {
+    return out({ action: "no_affinity", selectedModel: top.modelId, reasonCode: "affinity_disabled", explanation: "session affinity disabled: request-level routing", commit: false });
+  }
+
+  if (ctx.currentModel === null) {
+    if (cfg.anchorRequiresTools && !(input.request.tools && input.request.tools.length > 0)) {
+      return out({
+        action: "no_anchor",
+        selectedModel: top.modelId,
+        reasonCode: "anchor_requires_tools",
+        explanation: "no preferred model yet and this request carries no tools (side request): routed per request, not anchoring the session",
+        commit: false,
+      });
+    }
+    return out({ action: "initial", selectedModel: top.modelId, reasonCode: "initial_selection", explanation: `session's first preferred model: ${top.modelId} (strategy choice)`, commit: true });
+  }
+
+  const cur = ctx.currentModel;
+  const curRanked = ranking.find((r) => r.modelId === cur);
+  if (!curRanked) {
+    const ev = input.evaluations.find((e) => e.modelId === cur);
+    let reasonCode = "model_unavailable";
+    if (ev && ev.rejectionReasons.length > 0) {
+      reasonCode = ev.rejectionReasons.includes("model_down") ? "model_down" : `hard_constraint:${ev.rejectionReasons.join("+")}`;
+    }
+    return out({
+      action: "forced_switch",
+      selectedModel: top.modelId,
+      reasonCode,
+      explanation: `preferred model ${cur} cannot serve this request (${reasonCode}); switched to ${top.modelId}`,
+      commit: true,
+    });
+  }
+
+  const retained = moveToFront(ranking, cur);
+  const truncatedModels = new Set(ctx.truncatedModels ?? []);
+
+  // The current model's previous agent turn was cut off at max_tokens: the reply was
+  // already streamed, so the only recovery is a different model on this turn. Applies
+  // to strict too (a forced switch, like a fallback). Never to a model that was itself
+  // cut off in the recent window.
+  if (cfg.switching.switchOnTruncation && ctx.lastTurnTruncated) {
+    const target = ranking.find((r) => r.modelId !== cur && !truncatedModels.has(r.modelId));
+    if (target) {
+      return out(
+        {
+          action: "forced_switch",
+          selectedModel: target.modelId,
+          reasonCode: "length_truncation",
+          explanation: `${cur}'s previous turn in this session was cut off at max_tokens with no tool calls; switched to ${target.modelId}`,
+          commit: true,
+        },
+        moveToFront(ranking, target.modelId),
+      );
+    }
+    return out(
+      {
+        action: "retain",
+        selectedModel: cur,
+        reasonCode: "length_truncation_no_alternative",
+        explanation: `${cur}'s previous turn was cut off at max_tokens, but no other eligible model that wasn't also cut off in this session; keeping ${cur}`,
+        commit: false,
+      },
+      retained,
+    );
+  }
+
+  if (ctx.affinity === "strict") {
+    return out(
+      { action: "retain", selectedModel: cur, reasonCode: "strict_affinity", explanation: `strict affinity: keeping ${cur} (eligible)${top.modelId !== cur ? `; strategy preferred ${top.modelId}` : ""}`, commit: false },
+      retained,
+    );
+  }
+
+  // ---- adaptive ----
+  const sw = cfg.switching;
+  const alternatives = ranking.filter((r) => r.modelId !== cur);
+  const bestAlt = alternatives[0];
+  if (!bestAlt) {
+    return out({ action: "retain", selectedModel: cur, reasonCode: "no_alternative", explanation: `keeping ${cur}: no other eligible model`, commit: false }, retained);
+  }
+  const cands = new Map(input.candidates.map((c) => [c.modelId, c]));
+
+  if (ctx.consecutiveFailuresCurrent >= sw.maxConsecutiveFailures) {
+    return out(
+      {
+        action: "switch",
+        selectedModel: bestAlt.modelId,
+        reasonCode: "repeated_failures",
+        explanation: `${cur} failed ${ctx.consecutiveFailuresCurrent} consecutive turns in this session (limit ${sw.maxConsecutiveFailures}); switched to ${bestAlt.modelId}`,
+        commit: true,
+      },
+      moveToFront(ranking, bestAlt.modelId),
+    );
+  }
+
+  const latencyLimit = input.request.constraints.maxLatencyMs ?? ctx.maxTurnLatencyMs ?? sw.maxTurnLatencyMs;
+  if (latencyLimit !== undefined && ctx.recentLatenciesCurrentMs.length >= sw.latencyBreachTurns) {
+    const lastN = ctx.recentLatenciesCurrentMs.slice(-sw.latencyBreachTurns);
+    const altEst = cands.get(bestAlt.modelId)?.latency.expectedMs;
+    const curEst = cands.get(cur)?.latency.expectedMs;
+    const fasterAlt = alternatives.find((a) => {
+      const e = cands.get(a.modelId)?.latency.expectedMs;
+      return e !== undefined && curEst !== undefined && e < curEst;
+    });
+    if (lastN.every((l) => l > latencyLimit) && fasterAlt) {
+      return out(
+        {
+          action: "switch",
+          selectedModel: fasterAlt.modelId,
+          reasonCode: "latency_exceeded",
+          explanation: `${cur} exceeded the ${latencyLimit} ms turn latency limit on its last ${sw.latencyBreachTurns} turns (${lastN.join(", ")} ms); switched to ${fasterAlt.modelId} (estimated ${cands.get(fasterAlt.modelId)?.latency.expectedMs} ms vs ${curEst ?? altEst} ms)`,
+          commit: true,
+        },
+        moveToFront(ranking, fasterAlt.modelId),
+      );
+    }
+  }
+
+  if (top.modelId === cur) {
+    return out({ action: "retain", selectedModel: cur, reasonCode: "strategy_agrees", explanation: `keeping ${cur}: strategy also ranks it first`, commit: false }, retained);
+  }
+
+  const advantage = strategyAdvantage(input.strategy, top, curRanked, cands);
+  let threshold = sw.margins[input.strategy as keyof typeof sw.margins] ?? sw.margins.balanced;
+  const adjust: string[] = [];
+  const ph = input.phase;
+  if (ph && ctx.previousPhase && ph.phase !== "unknown" && ctx.previousPhase !== "unknown" && ph.phase !== ctx.previousPhase && ph.confidence >= sw.phaseChangeMinConfidence) {
+    adjust.push(`phase ${ctx.previousPhase} -> ${ph.phase}`);
+  }
+  const jump = ctx.anchorComplexity === null ? 0 : Math.abs(levelIndex(input.request.analysis.complexity.level) - levelIndex(ctx.anchorComplexity));
+  if (jump >= sw.complexityJumpLevels) adjust.push(`complexity ${ctx.anchorComplexity} -> ${input.request.analysis.complexity.level}`);
+  if (adjust.length) threshold = round(threshold * sw.phaseChangeMarginFactor);
+
+  const blockedBy: string[] = [];
+  if (cfg.switching.switchOnTruncation && truncatedModels.has(top.modelId)) blockedBy.push(`${top.modelId} was cut off at max_tokens earlier in this session`);
+  if (advantage === null) blockedBy.push("advantage not comparable for this strategy");
+  else if (advantage <= threshold) blockedBy.push(`advantage ${advantage} <= margin ${threshold}`);
+  if (ctx.turnsOnCurrentModel < sw.minDwellTurns) blockedBy.push(`dwell ${ctx.turnsOnCurrentModel} < ${sw.minDwellTurns} turns`);
+  if (ctx.turnsSinceSwitch !== null && ctx.turnsSinceSwitch < sw.cooldownTurns) blockedBy.push(`cooldown: ${ctx.turnsSinceSwitch} < ${sw.cooldownTurns} turns since last switch`);
+
+  if (blockedBy.length === 0) {
+    return out(
+      {
+        action: "switch",
+        selectedModel: top.modelId,
+        reasonCode: "quality_advantage",
+        explanation: `switched ${cur} -> ${top.modelId}: ${input.strategy} advantage ${advantage} > margin ${threshold}${adjust.length ? ` (margin reduced: ${adjust.join(", ")})` : ""}`,
+        advantage,
+        threshold,
+        commit: true,
+      },
+      ranking,
+    );
+  }
+  return out(
+    {
+      action: "retain",
+      selectedModel: cur,
+      reasonCode: "retain_hysteresis",
+      explanation: `keeping ${cur} over ${top.modelId}: ${blockedBy.join("; ")}${adjust.length ? ` (margin reduced: ${adjust.join(", ")})` : ""}`,
+      advantage,
+      threshold,
+      commit: false,
+    },
+    retained,
+  );
+}

@@ -28,11 +28,21 @@ Phase 2 adds an **intelligent routing engine** on top. It does not change explic
 - a reproducible benchmark (24 tasks, dev/holdout split, sandboxed code evaluation)
 - an interface for a learned predictor. It is not deployed; see the research doc.
 
+Phase 3 adds **session-aware routing** for coding agents:
+
+- **Sessions.** A session is identified by `routing.session_id`, the `X-Routy-Session-ID` header, or an allowlisted client header (OpenCode's `x-opencode-session-id`). Sessions are persisted in PostgreSQL.
+- **Affinity.** `strict`, `adaptive` (the default) or `disabled`. Switching uses margins, a minimum dwell and a cooldown, and every decision has a recorded explanation. Hard constraints always win.
+- **Task phase.** A deterministic task-phase classifier (planning, exploration, implementation, debugging, testing, …) is used as one routing signal.
+- **Analytics.** Session analytics, a session explain endpoint, session termination, a sweeper and `pnpm sessions:cleanup`.
+- **Benchmark v2.** 20 multi-turn agent tasks on repository fixtures (8 dev, 12 holdout) with hidden tests, mutant-based test-generation scoring and session-level metrics. `pnpm bench:session-overhead` measures the in-process cost.
+
 Docs:
 - [docs/API.md](docs/API.md): the HTTP API
 - [docs/OPENCODE.md](docs/OPENCODE.md): OpenCode integration
+- [docs/BETA_TESTING.md](docs/BETA_TESTING.md): quick-start and feedback template for beta testers
 - [docs/ROUTING_ARCHITECTURE.md](docs/ROUTING_ARCHITECTURE.md): how routing works
 - [docs/ROUTING_POLICIES.md](docs/ROUTING_POLICIES.md): strategies, constraints and config
+- [docs/SESSION_ROUTING.md](docs/SESSION_ROUTING.md): sessions, affinity, task phases, session analytics
 - [docs/BENCHMARKING.md](docs/BENCHMARKING.md): the benchmark and its results
 - [docs/RESEARCH_MODEL_INTEGRATION.md](docs/RESEARCH_MODEL_INTEGRATION.md): the research model's status
 

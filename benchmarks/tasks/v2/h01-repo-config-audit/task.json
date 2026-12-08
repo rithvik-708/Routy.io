@@ -1,0 +1,38 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "h01-repo-config-audit",
+  "split": "holdout",
+  "category": "tool_orchestration",
+  "taskType": "repository_exploration",
+  "complexity": "moderate",
+  "description": "Answer four questions about a small web service by exploring it; write answers.json.",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "search_files",
+    "write_file"
+  ],
+  "prompt": "Explore this repository and answer the following questions. Write your answers to a new file `answers.json` at the repository root, as a JSON object with exactly these keys:\n\n- \"defaultPort\": the port number the server uses when no environment variables are set and there is no config.json file.\n- \"routeCount\": how many routes are registered with router.add(...) in total. Count only active code, not commented-out lines.\n- \"oldAuthCallers\": the files (paths relative to src/, e.g. \"x/y.mjs\") that call oldAuth(...), sorted alphabetically. Do not count its definition, imports, or comments.\n- \"envVars\": the names of all environment variables the code reads, sorted alphabetically. Ignore comments.\n\nDo not modify any other file.",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "evaluator": {
+    "type": "agent_file_json",
+    "file": "answers.json",
+    "expected": {
+      "defaultPort": 8080,
+      "routeCount": 6,
+      "oldAuthCallers": [
+        "routes/admin.mjs",
+        "server/app.mjs"
+      ],
+      "envVars": [
+        "LOG_LEVEL",
+        "NODE_ENV",
+        "PORT",
+        "SECRET_KEY"
+      ]
+    },
+    "allowExtraKeys": false
+  }
+}

@@ -32,6 +32,8 @@ A request may include an optional `routing` object. It is never forwarded to pro
 | `preferred_providers` | A small utility bonus (balanced) or tie-break preference |
 | `excluded_providers`, `excluded_models` | Hard exclusions |
 
+| `session_id`, `session_affinity`, `session_metadata` | Phase 3 session controls. `session_affinity` (`strict`, `adaptive` or `disabled`) is allowed only when `policy.allowClientAffinity` is true. See [SESSION_ROUTING.md](SESSION_ROUTING.md). |
+
 Strategy and constraints are only valid with `model: "auto"` or in shadow mode. With
 an explicit model they return 400, because an explicit model is used as requested.
 

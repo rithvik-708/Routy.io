@@ -1,0 +1,332 @@
+{
+  "summary": {
+    "decideWithout": {
+      "n": 2024,
+      "p50": 0.039750000000026375,
+      "p95": 0.20600999999990102,
+      "p99": 0.4164769999999953,
+      "max": 0.7817000000000007
+    },
+    "decideWithSession": {
+      "n": 2024,
+      "p50": 0.04130000000009204,
+      "p95": 0.20717000000006464,
+      "p99": 0.44659500000006114,
+      "max": 1.0729000000001179
+    },
+    "decideAddedP95Ms": 0.0011600000001636135,
+    "sessionPath": {
+      "n": 2000,
+      "p50": 0.07909999999992579,
+      "p95": 0.13100500000007287,
+      "p99": 0.28484199999990545,
+      "max": 1.5010999999999513
+    },
+    "totalSessionOverheadP95Ms": 0.13216500000023648,
+    "postgresCacheMiss": {
+      "n": 200,
+      "p50": 0.35684999999989486,
+      "p95": 0.8553650000001181,
+      "p99": 2.564436999999645,
+      "max": 3.054099999999835,
+      "unavailable": 0,
+      "coldConnectMs": 80.12429999999995
+    },
+    "contention": {
+      "requests": 2000,
+      "sessions": 200,
+      "perRequest": {
+        "n": 2000,
+        "p50": 163.41629999999986,
+        "p95": 300.38553000000013,
+        "p99": 303.61906999999997,
+        "max": 304.3675000000003
+      },
+      "wallMs": 311.0234999999998,
+      "throughputPerSec": 6430.382270150009,
+      "aggregatesConsistent": true
+    },
+    "targetP95Ms": 10,
+    "node": "v24.18.0",
+    "platform": "win32/x64",
+    "generatedAt": "2026-12-06T18:54:59.846Z"
+  },
+  "perInput": [
+    {
+      "name": "v1:d01-chem-symbol",
+      "withoutP95": 0.03312500000005231,
+      "withP95": 0.03154499999997143,
+      "action": "retain"
+    },
+    {
+      "name": "v1:d02-race-order",
+      "withoutP95": 0.11040999999986527,
+      "withP95": 0.05524000000011712,
+      "action": "retain"
+    },
+    {
+      "name": "v1:d03-shop-total",
+      "withoutP95": 0.07103499999992664,
+      "withP95": 0.0663599999999633,
+      "action": "retain"
+    },
+    {
+      "name": "v1:d04-divisible-count",
+      "withoutP95": 0.11906999999998796,
+      "withP95": 0.07382999999997537,
+      "action": "retain"
+    },
+    {
+      "name": "v1:d05-parse-duration",
+      "withoutP95": 0.1264200000000301,
+      "withP95": 0.21396499999991653,
+      "action": "retain"
+    },
+    {
+      "name": "v1:d06-merge-intervals",
+      "withoutP95": 0.0835200000000782,
+      "withP95": 0.09476500000010901,
+      "action": "retain"
+    },
+    {
+      "name": "v1:d07-fix-chunk",
+      "withoutP95": 0.0931649999999877,
+      "withP95": 0.10800999999988792,
+      "action": "retain"
+    },
+    {
+      "name": "v1:d08-review-falsy",
+      "withoutP95": 0.05985499999997047,
+      "withP95": 0.05700499999998101,
+      "action": "retain"
+    },
+    {
+      "name": "v1:d09-extract-contact",
+      "withoutP95": 0.0506349999999884,
+      "withP95": 0.048640000000091284,
+      "action": "retain"
+    },
+    {
+      "name": "v1:d10-agent-stats",
+      "withoutP95": 0.11074500000004268,
+      "withP95": 0.08360999999993055,
+      "action": "retain"
+    },
+    {
+      "name": "v1:d11-agent-config",
+      "withoutP95": 0.05495000000004211,
+      "withP95": 0.0621500000001106,
+      "action": "retain"
+    },
+    {
+      "name": "v1:d12-long-logs",
+      "withoutP95": 0.3599200000000792,
+      "withP95": 0.3623900000001413,
+      "action": "retain"
+    },
+    {
+      "name": "v1:h01-capital",
+      "withoutP95": 0.03891499999999724,
+      "withP95": 0.04827500000003513,
+      "action": "retain"
+    },
+    {
+      "name": "v1:h02-knights-knaves",
+      "withoutP95": 0.04103500000012446,
+      "withP95": 0.044464999999945576,
+      "action": "retain"
+    },
+    {
+      "name": "v1:h03-train-arrival",
+      "withoutP95": 0.05579500000006876,
+      "withP95": 0.06010499999997593,
+      "action": "retain"
+    },
+    {
+      "name": "v1:h04-twin-prime-sum",
+      "withoutP95": 0.04116999999993141,
+      "withP95": 0.04439499999982673,
+      "action": "retain"
+    },
+    {
+      "name": "v1:h05-roman",
+      "withoutP95": 0.0869950000001723,
+      "withP95": 0.057314999999960044,
+      "action": "retain"
+    },
+    {
+      "name": "v1:h06-lru-cache",
+      "withoutP95": 0.0942200000000753,
+      "withP95": 0.08996000000013284,
+      "action": "retain"
+    },
+    {
+      "name": "v1:h07-fix-binary-search",
+      "withoutP95": 0.06498999999995476,
+      "withP95": 0.07360999999995103,
+      "action": "retain"
+    },
+    {
+      "name": "v1:h08-review-pagination",
+      "withoutP95": 0.06643499999988763,
+      "withP95": 0.06893999999990684,
+      "action": "retain"
+    },
+    {
+      "name": "v1:h09-invoice-json",
+      "withoutP95": 0.04474000000010392,
+      "withP95": 0.043724999999994914,
+      "action": "retain"
+    },
+    {
+      "name": "v1:h10-agent-slugify",
+      "withoutP95": 0.058420000000001,
+      "withP95": 0.05515000000011697,
+      "action": "retain"
+    },
+    {
+      "name": "v1:h11-agent-csv",
+      "withoutP95": 0.04881500000014967,
+      "withP95": 0.049849999999958074,
+      "action": "retain"
+    },
+    {
+      "name": "v1:h12-long-employees",
+      "withoutP95": 0.24041999999999464,
+      "withP95": 0.24572999999994638,
+      "action": "retain"
+    },
+    {
+      "name": "v2:d01-repo-inventory",
+      "withoutP95": 0.10673500000006016,
+      "withP95": 0.07885500000006689,
+      "action": "retain"
+    },
+    {
+      "name": "v2:d02-cart-discounts",
+      "withoutP95": 0.06287999999996147,
+      "withP95": 0.06415000000000645,
+      "action": "retain"
+    },
+    {
+      "name": "v2:d03-tests-page-range",
+      "withoutP95": 0.044064999999977775,
+      "withP95": 0.042639999999983046,
+      "action": "retain"
+    },
+    {
+      "name": "v2:d04-semver-satisfies",
+      "withoutP95": 0.03723500000013474,
+      "withP95": 0.04404999999985648,
+      "action": "retain"
+    },
+    {
+      "name": "v2:d05-refactor-validation",
+      "withoutP95": 0.0840450000001056,
+      "withP95": 0.07416999999993552,
+      "action": "retain"
+    },
+    {
+      "name": "v2:d06-debug-emitter",
+      "withoutP95": 0.044405000000074336,
+      "withP95": 0.041885000000002046,
+      "action": "retain"
+    },
+    {
+      "name": "v2:d07-dependency-graph",
+      "withoutP95": 0.08626000000010663,
+      "withP95": 0.08516499999989265,
+      "action": "retain"
+    },
+    {
+      "name": "v2:d08-cli-json-flag-docs",
+      "withoutP95": 0.04925000000002912,
+      "withP95": 0.04234000000005835,
+      "action": "retain"
+    },
+    {
+      "name": "v2:h01-repo-config-audit",
+      "withoutP95": 0.05712499999995089,
+      "withP95": 0.06204499999984138,
+      "action": "retain"
+    },
+    {
+      "name": "v2:h02-inventory-reservations",
+      "withoutP95": 0.07149499999999309,
+      "withP95": 0.07375000000000684,
+      "action": "retain"
+    },
+    {
+      "name": "v2:h03-tests-duration",
+      "withoutP95": 0.1716649999998937,
+      "withP95": 0.1114250000000084,
+      "action": "retain"
+    },
+    {
+      "name": "v2:h04-glob-match",
+      "withoutP95": 0.13111500000006804,
+      "withP95": 0.12569500000005296,
+      "action": "retain"
+    },
+    {
+      "name": "v2:h05-refactor-rename",
+      "withoutP95": 0.0565700000000902,
+      "withP95": 0.06084999999992533,
+      "action": "retain"
+    },
+    {
+      "name": "v2:h06-debug-lru",
+      "withoutP95": 0.06976999999992589,
+      "withP95": 0.06136499999995525,
+      "action": "retain"
+    },
+    {
+      "name": "v2:h07-layer-violations",
+      "withoutP95": 0.08708999999993239,
+      "withP95": 0.09701500000019224,
+      "action": "retain"
+    },
+    {
+      "name": "v2:h08-config-env-docs",
+      "withoutP95": 0.04308500000006461,
+      "withP95": 0.04422999999997046,
+      "action": "retain"
+    },
+    {
+      "name": "v2:h09-todo-priority",
+      "withoutP95": 0.05846499999993285,
+      "withP95": 0.06209999999996399,
+      "action": "retain"
+    },
+    {
+      "name": "v2:h10-locale-keys",
+      "withoutP95": 0.056910000000095814,
+      "withP95": 0.06288000000008652,
+      "action": "retain"
+    },
+    {
+      "name": "v2:h11-business-days",
+      "withoutP95": 0.07009500000002619,
+      "withP95": 0.05546999999994569,
+      "action": "retain"
+    },
+    {
+      "name": "v2:h12-expression-evaluator",
+      "withoutP95": 0.08345999999997959,
+      "withP95": 0.12155499999994392,
+      "action": "retain"
+    },
+    {
+      "name": "synthetic:agent-12-turns",
+      "withoutP95": 0.3554100000000403,
+      "withP95": 0.344759999999917,
+      "action": "retain"
+    },
+    {
+      "name": "synthetic:agent-40-turns (~120K chars)",
+      "withoutP95": 0.6142049999999358,
+      "withP95": 0.7189600000000839,
+      "action": "retain"
+    }
+  ]
+}

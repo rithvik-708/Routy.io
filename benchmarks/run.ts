@@ -7,11 +7,20 @@
  *
  * Options:
  *   --split dev|holdout|all        which tasks (default dev)
- *   --strategies a,b,...           fixed | fixed:<model> | auto:<strategy>   (default fixed,auto:cheapest,auto:balanced,auto:research)
+ *   --strategies a,b,...           fixed | fixed:<model> | auto:<strategy> | session:<strict|adaptive>[/<strategy>]
+ *                                  (default fixed,auto:cheapest,auto:balanced,auto:research)
+ *   --dataset v1|v2                task set (default v1). v2 = multi-turn agent tasks: every run is a
+ *                                  Routy session (X-Routy-Session-ID); auto:* runs send session_affinity
+ *                                  "disabled" (request-level routing), session:* runs use affinity.
+ *   --order blocks|interleaved     run order (default: blocks for v1, interleaved for v2). interleaved =
+ *                                  for each run and task, every strategy in a seeded shuffle.
+ *   --seed N                       shuffle seed for --order interleaved (default 20261206)
+ *   --merge                        with --write-quality-scores: merge into the existing file per dataset
  *   --tasks id,id                  subset of task ids (debugging only; reported)
  *   --runs N                       repetitions per (strategy, task) (default 1)
  *   --pause-ms N                   pause between strategy blocks (default 30000: model health cooldown)
- *   --timeout-ms N                 per-request client timeout (default 300000)
+ *   --timeout-ms N                 per-request client timeout, same for every strategy and model (default 600000;
+ *                                  the v2 dev run of 2026-12-07 used 300000). Timeouts are not retried.
  *   --write-quality-scores         dev split only: write config/quality-scores.json from fixed runs
  *   --resume <dir>                 continue a previous run directory (completed non-error runs are kept)
  *   --allow-dirty                  allow a holdout run with uncommitted config/source changes
@@ -26,10 +35,12 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { AGENT_SYSTEM_PROMPT, AGENT_TOOLS, runAgent } from "./lib/agent.js";
+import { AGENT_SYSTEM_PROMPT, AGENT_SYSTEM_PROMPT_V2, AGENT_TOOLS, AGENT_TOOLS_V2, runAgent } from "./lib/agent.js";
 import { RoutyClient } from "./lib/client.js";
 import { evaluateAgentWorkspace, evaluateChat } from "./lib/evaluate.js";
 import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord } from "./lib/report.js";
+import { redactLocalPaths } from "./lib/redact.js";
+import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf } from "./lib/report-v2.js";
 import { createWorkspace } from "./lib/sandbox.js";
 import { BENCH_ROOT, loadManifest, loadTasks, type BenchTask } from "./lib/tasks.js";
 
@@ -43,12 +54,17 @@ const { values: args } = parseArgs({
     tasks: { type: "string" },
     runs: { type: "string", default: "1" },
     "pause-ms": { type: "string", default: "30000" },
-    "timeout-ms": { type: "string", default: "300000" },
+    "timeout-ms": { type: "string", default: String(DEFAULT_REQUEST_TIMEOUT_MS) },
     "write-quality-scores": { type: "boolean", default: false },
     resume: { type: "string" },
     "allow-dirty": { type: "boolean", default: false },
     "allow-tier-quality": { type: "boolean", default: false },
     dataset: { type: "string", default: "v1" },
+    order: { type: "string" },
+    seed: { type: "string", default: "20261206" },
+    merge: { type: "boolean", default: false },
+    // end (default, the v2 holdout's behaviour) | continue: see AgentOptions.onTruncation.
+    "on-truncation": { type: "string", default: "end" },
   },
   allowPositionals: true,
 });
@@ -66,7 +82,19 @@ const split = args.split as "dev" | "holdout" | "all";
 if (!["dev", "holdout", "all"].includes(split)) throw new Error("--split must be dev, holdout or all");
 if (args["write-quality-scores"] && split !== "dev") throw new Error("--write-quality-scores only works on the dev split (never tune on holdout)");
 
-const client = new RoutyClient({ baseUrl, apiKey, timeoutMs: Number(args["timeout-ms"]), maxRetries: 4 });
+const V2 = args.dataset !== "v1";
+const order = (args.order ?? (V2 ? "interleaved" : "blocks")) as "blocks" | "interleaved";
+if (!["blocks", "interleaved"].includes(order)) throw new Error("--order must be blocks or interleaved");
+const tools = V2 ? AGENT_TOOLS_V2 : AGENT_TOOLS;
+const agentSystem = V2 ? AGENT_SYSTEM_PROMPT_V2 : AGENT_SYSTEM_PROMPT;
+
+const onTruncation = args["on-truncation"] as "end" | "continue";
+if (!["end", "continue"].includes(onTruncation)) throw new Error("--on-truncation must be end or continue");
+
+const requestTimeoutMs = Number(args["timeout-ms"]);
+if (!Number.isFinite(requestTimeoutMs) || requestTimeoutMs <= 0) throw new Error("--timeout-ms must be a positive number of milliseconds");
+const CLIENT_RETRIES = 4;
+const client = new RoutyClient({ baseUrl, apiKey, timeoutMs: requestTimeoutMs, maxRetries: CLIENT_RETRIES });
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const git = (...a: string[]) => {
   try {
@@ -114,6 +142,12 @@ async function main() {
     else if (s.startsWith("fixed:")) {
       if (pricing.has(s.slice(6))) strategies.push(s);
       else skipped.push({ strategy: s, reason: "model not servable" });
+    } else if (s.startsWith("session:")) {
+      const [aff, strat = "balanced"] = s.slice(8).split("/");
+      if (!["strict", "adaptive"].includes(aff!)) throw new Error(`unknown session affinity in ${s} (strict|adaptive)`);
+      if (!V2) skipped.push({ strategy: s, reason: "session strategies need a multi-turn dataset (--dataset v2)" });
+      else if (availableStrategies.has(strat)) strategies.push(`session:${aff}/${strat}`);
+      else skipped.push({ strategy: s, reason: "strategy not registered or not client-selectable on this gateway" });
     } else if (s.startsWith("auto:")) {
       const name = s.slice(5);
       if (availableStrategies.has(name)) strategies.push(s);
@@ -125,16 +159,17 @@ async function main() {
     } else throw new Error(`unknown strategy ${s}`);
   }
   strategies = [...new Set(strategies)];
-  // Holdout: run routed strategies BEFORE fixed ones so fixed-model traffic (429s, stats) cannot steer them.
-  if (split !== "dev") strategies.sort((a, b) => Number(a.startsWith("fixed:")) - Number(b.startsWith("fixed:")));
+  // Holdout (block order): run routed strategies BEFORE fixed ones so fixed-model traffic (429s, stats) cannot steer them.
+  if (split !== "dev" && order === "blocks") strategies.sort((a, b) => Number(a.startsWith("fixed:")) - Number(b.startsWith("fixed:")));
 
   // Holdout discipline.
-  const dirty = git("status", "--porcelain", "--", "config", "src", "benchmarks/tasks", "benchmarks/lib") !== "";
+  const dirty = git("status", "--porcelain", "--", "config", "src", "benchmarks/tasks", "benchmarks/lib", "benchmarks/run.ts") !== "";
   if (split !== "dev" && dirty && !args["allow-dirty"]) throw new Error("holdout runs require committed config/source (commit first, or --allow-dirty and it will be reported)");
   const qualityPath = resolve(REPO, process.env["QUALITY_SCORES_PATH"] ?? "config/quality-scores.json");
   const qualityFile = existsSync(qualityPath) ? (JSON.parse(readFileSync(qualityPath, "utf8")) as { datasetVersion?: string; gitSha?: string }) : null;
   const loadedDataset = routingModels.data.find((m) => m.quality.benchmark_dataset)?.quality.benchmark_dataset ?? null;
-  if (split !== "dev" && strategies.some((s) => s.startsWith("auto:")) && loadedDataset !== manifest.version && !args["allow-tier-quality"]) {
+  const loadedVersions = (loadedDataset ?? "").split("+");
+  if (split !== "dev" && strategies.some((s) => !s.startsWith("fixed:")) && !loadedVersions.includes(manifest.version) && !args["allow-tier-quality"]) {
     throw new Error(`the gateway has not loaded benchmark quality scores for ${manifest.version} (restart Routy after --write-quality-scores, or pass --allow-tier-quality)`);
   }
 
@@ -149,12 +184,16 @@ async function main() {
         .map((l) => JSON.parse(l) as RunRecord)
     : [];
   const done = new Map(previous.filter((r) => r.status !== "error").map((r) => [`${r.strategy}|${r.taskId}|${r.run}`, r]));
+  // Attempts per key (a resumed, previously errored run gets a NEW session id: no inherited anchor or failure streak).
+  const attempts = new Map<string, number>();
+  for (const r of previous) attempts.set(`${r.strategy}|${r.taskId}|${r.run}`, (attempts.get(`${r.strategy}|${r.taskId}|${r.run}`) ?? 0) + 1);
+  const runTag = createHash("sha256").update(outDir).digest("hex").slice(0, 8);
 
   // Routy's own classification of each task (dry run, no inference).
   const classification = new Map<string, { category: string; complexity: string }>();
   for (const t of tasks) {
     const res = await client
-      .postJson<{ decision?: { taskCategory: string; complexity: string } }>("/v1/routing/explain", { model: "auto", messages: firstMessages(t), ...(t.kind === "agent" ? { tools: AGENT_TOOLS } : {}) }, adminKey)
+      .postJson<{ decision?: { taskCategory: string; complexity: string } }>("/v1/routing/explain", { model: "auto", messages: firstMessages(t), ...(t.kind === "agent" ? { tools } : {}) }, adminKey)
       .catch(() => null);
     if (res?.json.decision) classification.set(t.id, { category: res.json.decision.taskCategory, complexity: res.json.decision.complexity });
   }
@@ -167,38 +206,78 @@ async function main() {
   console.log(`Strategies: ${strategies.join(", ")}${skipped.length ? `  (skipped: ${skipped.map((s) => s.strategy).join(", ")})` : ""}`);
   console.log(`Output: ${outDir}`);
 
+  // Preflight: every routed request shape must be accepted (a config mistake must not become N "infra errors").
+  for (const strategy of strategies.filter((x) => !x.startsWith("fixed:"))) {
+    const { routing } = requestBase(strategy) as { routing: Record<string, unknown> };
+    const res = await client.postJson<{ error?: { message?: string } }>("/v1/routing/explain", { model: "auto", messages: [{ role: "user", content: "ping" }], routing }, adminKey);
+    if (res.status >= 400 && res.status < 500) throw new Error(`preflight: gateway rejected ${strategy} (HTTP ${res.status}: ${res.json.error?.message ?? ""})`);
+  }
+
+  // Run plan.
+  type Job = { strategy: string; task: BenchTask; run: number };
+  const jobs: Job[] = [];
+  if (order === "blocks") {
+    for (const strategy of strategies) for (let run = 1; run <= runs; run++) for (const task of tasks) jobs.push({ strategy, task, run });
+  } else {
+    const rand = mulberry32(Number(args.seed));
+    for (let run = 1; run <= runs; run++)
+      for (const task of tasks) {
+        const shuffled = [...strategies];
+        for (let i = shuffled.length - 1; i > 0; i--) {
+          const j = Math.floor(rand() * (i + 1));
+          [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+        }
+        for (const strategy of shuffled) jobs.push({ strategy, task, run });
+      }
+  }
+
   const startedAt = new Date().toISOString();
   const records: RunRecord[] = [];
-  for (const [bi, strategy] of strategies.entries()) {
-    if (bi > 0 && pauseMs > 0) await sleep(pauseMs);
-    for (let run = 1; run <= runs; run++) {
-      for (const task of tasks) {
-        const key = `${strategy}|${task.id}|${run}`;
-        const prior = done.get(key);
-        if (prior) {
-          records.push(prior);
-          continue;
-        }
-        const rec = await runOne(strategy, task, run, classification.get(task.id), pricing);
-        records.push(rec);
-        appendFileSync(jsonl, JSON.stringify(rec) + "\n");
-        const models = [...new Set(rec.modelPerTurn.filter(Boolean))].join("→") || "–";
-        console.log(`[${strategy}] ${task.id} run ${run}: ${rec.status} (${models}, ${(rec.latencyMs / 1000).toFixed(1)} s${rec.retries ? `, ${rec.retries} retries` : ""}) ${rec.status === "passed" ? "" : rec.detail.slice(0, 100)}`);
-      }
+  let prevStrategy: string | null = null;
+  for (const { strategy, task, run } of jobs) {
+    if (order === "blocks" && prevStrategy !== null && prevStrategy !== strategy && pauseMs > 0) await sleep(pauseMs);
+    prevStrategy = strategy;
+    const key = `${strategy}|${task.id}|${run}`;
+    const prior = done.get(key);
+    if (prior) {
+      records.push(prior);
+      continue;
     }
+    const attempt = (attempts.get(key) ?? 0) + 1;
+    const sessionId = V2 ? sessionIdFor(runTag, strategy, task.id, run, attempt) : null;
+    const rec = redactRecord(await runOne(strategy, task, run, classification.get(task.id), pricing, sessionId));
+    records.push(rec);
+    appendFileSync(jsonl, JSON.stringify(rec) + "\n");
+    const models = [...new Set(rec.modelPerTurn.filter(Boolean))].join("→") || "–";
+    console.log(
+      `[${strategy}] ${task.id} run ${run}: ${rec.status}${rec.failureKind ? `/${rec.failureKind}` : ""} (${models}, ${((rec.wallMs ?? rec.latencyMs) / 1000).toFixed(1)} s, ${rec.turns} turns${rec.retries ? `, ${rec.retries} retries` : ""}) ${rec.status === "passed" ? "" : rec.detail.slice(0, 100)}`,
+    );
   }
 
   await enrichFromDatabase(records);
 
   const agentIds = new Set(tasks.filter((t) => t.kind === "agent").map((t) => t.id));
-  const summaries = strategies.map((s) => summarize(s, records.filter((r) => r.strategy === s), agentIds));
+  // Evaluator faults say nothing about the model: excluded from every denominator, listed in the report.
+  const scored = records.filter((r) => r.failureKind !== "eval_error");
+  const summaries = strategies.map((s) => summarize(s, scored.filter((r) => r.strategy === s), agentIds));
   const fixedCount = strategies.filter((s) => s.startsWith("fixed:")).length;
-  const oracle = fixedCount > 1 ? summarize("oracle", oracleRecords(records), agentIds) : null;
+  const oracle = fixedCount > 1 ? summarize("oracle", oracleRecords(scored), agentIds) : null;
 
   const qualitySources: Record<string, string | null> = {};
   for (const m of routingModels.data) if (m.servable) qualitySources[m.id] = m.quality.overall?.source ?? null;
   const gitSha = git("rev-parse", "HEAD");
   const notes = buildNotes(tasks, classification, summaries, servable.length, pricing, skipped, runs, split, loadedDataset);
+  if (V2) {
+    notes.push(
+      order === "interleaved"
+        ? `Run order: interleaved (seed ${args.seed}): for each run and task, all strategies in a seeded shuffle. This spreads time-of-day latency drift and stats refreshes across strategies, but fixed-model traffic now runs alongside routed traffic and feeds the gateway's rolling latency/health statistics.`
+        : "Run order: strategy blocks.",
+      onTruncation === "continue"
+        ? "Cut-off replies (finish_reason=length, no tool calls) do NOT end a session (--on-truncation continue): the agent is asked to continue, and the turn counts against the turn limit. Not comparable with runs that used the default (end)."
+        : "A reply cut off at max_tokens with no tool calls ends the session as incomplete_length (--on-truncation end, the default).",
+      "Every v2 run is its own Routy session (fresh X-Routy-Session-ID per strategy, task, run and attempt). auto:* runs send session_affinity=disabled, i.e. request-level routing on every turn; session:* runs use affinity. The primary comparison (fixed before any run) is session:adaptive and session:strict, each paired against auto:balanced.",
+    );
+  }
   const meta: ReportMeta = {
     datasetVersion: manifest.version,
     split: args.tasks ? `${split} (subset: ${tasks.map((t) => t.id).join(", ")})` : split,
@@ -221,26 +300,49 @@ async function main() {
     baseUrl,
     node: process.version,
     notes,
+    limits: {
+      requestTimeoutMs,
+      clientRetries: CLIENT_RETRIES,
+      timeoutsRetried: false,
+      slowRequestThresholdMs: SLOW_REQUEST_MS,
+      sessionBudget: "each task's timeoutMs, checked before every turn (a session can exceed it by at most one request)",
+    },
   };
   writeFileSync(join(outDir, "results.json"), JSON.stringify({ meta, summaries, oracle, records }, null, 2));
-  writeFileSync(join(outDir, "report.md"), renderReport(meta, records, summaries, oracle));
+  const sessionPart = V2 ? renderSessionReport(records, strategies, tasks) : "";
+  writeFileSync(join(outDir, "report.md"), renderReport(meta, scored, summaries, oracle) + sessionPart);
+  if (V2) writeFileSync(join(outDir, "sessions.json"), JSON.stringify(strategies.map((st) => sessionSummary(st, records.filter((r) => r.strategy === st))), null, 2));
   console.log(`\nWrote ${join(outDir, "report.md")}`);
   for (const s of summaries) console.log(`  ${s.strategy.padEnd(34)} pass ${(s.passRate * 100).toFixed(1)}%  p95 ${s.latencyP95Ms ? (s.latencyP95Ms / 1000).toFixed(1) : "–"} s  errors ${s.error}`);
   if (oracle) console.log(`  ${"oracle (hindsight)".padEnd(34)} pass ${(oracle.passRate * 100).toFixed(1)}%`);
 
-  if (args["write-quality-scores"]) writeQualityScores(records, manifest.version, gitSha, qualityPath);
+  if (args["write-quality-scores"]) writeQualityScores(scored, manifest.version, gitSha, qualityPath, args.merge);
+}
+
+/** Stored and published text must not carry local paths (they include the OS user name). Grading is unaffected. */
+function redactRecord(rec: RunRecord): RunRecord {
+  return {
+    ...rec,
+    detail: redactLocalPaths(rec.detail),
+    ...(rec.testOutputTail !== undefined ? { testOutputTail: redactLocalPaths(rec.testOutputTail) } : {}),
+  };
 }
 
 function firstMessages(t: BenchTask) {
   return [
-    ...(t.kind === "agent" ? [{ role: "system", content: t.system ?? AGENT_SYSTEM_PROMPT }] : t.system ? [{ role: "system", content: t.system }] : []),
+    ...(t.kind === "agent" ? [{ role: "system", content: t.system ?? agentSystem }] : t.system ? [{ role: "system", content: t.system }] : []),
     { role: "user", content: t.renderedPrompt },
   ];
 }
 
 function requestBase(strategy: string): Record<string, unknown> {
   if (strategy.startsWith("fixed:")) return { model: strategy.slice(6), temperature: TEMPERATURE };
-  return { model: "auto", temperature: TEMPERATURE, routing: { strategy: strategy.slice(5) } };
+  if (strategy.startsWith("session:")) {
+    const [aff, strat] = strategy.slice(8).split("/");
+    return { model: "auto", temperature: TEMPERATURE, routing: { strategy: strat, session_affinity: aff } };
+  }
+  // v2: request-level baseline even though the run carries a session id.
+  return { model: "auto", temperature: TEMPERATURE, routing: { strategy: strategy.slice(5), ...(V2 ? { session_affinity: "disabled" } : {}) } };
 }
 
 function costOf(model: string | null, inTok: number | null, outTok: number | null, pricing: Map<string, { input_per_million_tokens: number; output_per_million_tokens: number } | null>) {
@@ -255,10 +357,22 @@ async function runOne(
   run: number,
   cls: { category: string; complexity: string } | undefined,
   pricing: Map<string, { input_per_million_tokens: number; output_per_million_tokens: number } | null>,
+  sessionId: string | null = null,
 ): Promise<RunRecord> {
   const base = requestBase(strategy);
   const startedAt = new Date().toISOString();
-  const common = { strategy, taskId: task.id, split: task.split, category: task.category, routedCategory: cls?.category ?? null, routedComplexity: cls?.complexity ?? null, run, startedAt };
+  const common = {
+    strategy,
+    taskId: task.id,
+    split: task.split,
+    category: task.category,
+    routedCategory: cls?.category ?? null,
+    routedComplexity: cls?.complexity ?? null,
+    run,
+    startedAt,
+    ...(task.taskType ? { taskType: task.taskType, complexity: task.complexity ?? null } : {}),
+    ...(sessionId ? { sessionId } : {}),
+  };
 
   if (task.kind === "chat") {
     const r = await client.chat({ ...base, messages: firstMessages(task), max_tokens: task.maxTokens });
@@ -290,13 +404,20 @@ async function runOne(
 
   const ws = createWorkspace(join(task.dir, "workspace"));
   try {
-    const out = await runAgent(client, task, ws.dir, base);
-    const sum = (k: "promptTokens" | "completionTokens") => (out.turns.every((t) => t[k] !== null) ? out.turns.reduce((a, t) => a + t[k]!, 0) : null);
+    const out = await runAgent(client, task, ws.dir, base, { tools, system: agentSystem, onTruncation, ...(sessionId ? { headers: { "x-routy-session-id": sessionId } } : {}) });
+    // Sum the turns that reported usage (a failed or timed-out request reports none); coverage says how many did.
+    const sum = (k: "promptTokens" | "completionTokens") => (out.turns.some((t) => t[k] !== null) ? out.turns.reduce((a, t) => a + (t[k] ?? 0), 0) : null);
+    const turnsWithUsage = out.turns.filter((t) => t.promptTokens !== null && t.completionTokens !== null).length;
+    const slowTurns = slowTurnsOf(out.turns);
     const costs = out.turns.map((t) => costOf(t.executedModel, t.promptTokens, t.completionTokens, pricing));
     const cost = costs.every((c) => c !== null) ? costs.reduce((a, c) => a + c!, 0) : null;
+    const reasoning = out.turns.some((t) => typeof t.reasoningTokens === "number") ? out.turns.reduce((a, t) => a + (t.reasoningTokens ?? 0), 0) : null;
+    const modelPerTurn = out.turns.map((t) => t.executedModel);
+    let switches = 0;
+    for (let i = 1; i < modelPerTurn.length; i++) if (modelPerTurn[i] && modelPerTurn[i - 1] && modelPerTurn[i] !== modelPerTurn[i - 1]) switches++;
     const shared = {
       ...common,
-      modelPerTurn: out.turns.map((t) => t.executedModel),
+      modelPerTurn,
       decisionIds: out.turns.map((t) => t.decisionId).filter((x): x is string => !!x),
       requestIds: out.turns.map((t) => t.requestId).filter((x): x is string => !!x),
       turns: out.turns.length,
@@ -306,18 +427,59 @@ async function runOne(
       latencyMs: out.turns.reduce((a, t) => a + t.latencyMs, 0),
       inputTokens: sum("promptTokens"),
       outputTokens: sum("completionTokens"),
-      reasoningTokens: null,
+      reasoningTokens: reasoning,
+      tokenCoverage: { turnsWithUsage, turns: out.turns.length },
+      ...(slowTurns.length ? { slowTurns } : {}),
+      maxTurnLatencyMs: out.turns.length ? Math.round(Math.max(...out.turns.map((t) => t.latencyMs))) : null,
       costUsd: cost,
       costKnown: cost !== null,
       finishReason: out.turns.at(-1)?.finishReason ?? null,
+      ...(V2
+        ? {
+            wallMs: out.wallMs ?? null,
+            toolMs: out.turns.reduce((a, t) => a + (t.toolMs ?? 0), 0),
+            modelSwitches: switches,
+            sessionActions: out.turns.map((t) => t.sessionAction ?? null),
+            lengthTruncations: out.lengthTruncations ?? 0,
+            endedBy: out.endedBy,
+          }
+        : {}),
     };
     if (out.endedBy === "error") {
-      return { ...shared, status: "error", detail: `turn ${out.turns.length}: ${out.error!.code}: ${out.error!.message}`, errorCode: out.error!.code, httpStatus: out.error!.httpStatus };
+      return {
+        ...shared,
+        status: "error",
+        ...(V2 ? { failureKind: "error_infra" as const } : {}),
+        detail: `turn ${out.turns.length}: ${out.error!.code}: ${out.error!.message}`,
+        errorCode: out.error!.code,
+        httpStatus: out.error!.httpStatus,
+      };
     }
-    const ev = await evaluateAgentWorkspace(task, ws.dir);
+    let ev;
+    try {
+      ev = await evaluateAgentWorkspace(task, ws.dir);
+    } catch (err) {
+      if (!V2) throw err;
+      return { ...shared, status: "error", failureKind: "eval_error", detail: `evaluator error: ${(err as Error).message}` };
+    }
     if (ev.status === "passed") return { ...shared, status: "passed", detail: `${ev.detail}; ended by ${out.endedBy} after ${out.turns.length} turns` };
-    const status = out.endedBy === "final_answer" ? "failed" : "incomplete";
-    return { ...shared, status, detail: `${ev.detail}; ended by ${out.endedBy} after ${out.turns.length} turns`, ...(ev.testOutput ? { testOutputTail: ev.testOutput.slice(-1500) } : {}) };
+    const status = out.endedBy === "final_answer" ? (ev.status === "invalid" ? "invalid" : "failed") : "incomplete";
+    const failureKind = !V2
+      ? undefined
+      : out.endedBy === "final_answer"
+        ? undefined
+        : out.endedBy === "truncated"
+          ? ("incomplete_length" as const)
+          : out.endedBy === "timeout"
+            ? ("incomplete_timeout" as const)
+            : ("incomplete_turns" as const);
+    return {
+      ...shared,
+      status: V2 ? status : out.endedBy === "final_answer" ? "failed" : "incomplete",
+      ...(failureKind ? { failureKind } : {}),
+      detail: `${ev.detail}; ended by ${out.endedBy} after ${out.turns.length} turns${out.lengthTruncations ? ` (${out.lengthTruncations} turn(s) hit max_tokens)` : ""}`,
+      ...(ev.testOutput ? { testOutputTail: ev.testOutput.slice(-1500) } : {}),
+    };
   } finally {
     ws.dispose();
   }
@@ -344,8 +506,11 @@ async function enrichFromDatabase(records: RunRecord[]) {
     const { default: postgres } = await import("postgres");
     const sql = postgres(url, { max: 1, onnotice: () => {} });
     try {
-      const rows = await sql<{ decision_id: string; selected_model: string | null; fallback_occurred: boolean; quality_source: string | null }[]>`
-        select decision_id, selected_model, fallback_occurred, quality_source from routing_decisions where decision_id in ${sql(ids)}`;
+      const rows = await sql<
+        { decision_id: string; selected_model: string | null; fallback_occurred: boolean; quality_source: string | null; session_action: string | null; session_reason: string | null; task_phase: string | null }[]
+      >`
+        select decision_id, selected_model, fallback_occurred, quality_source, session_action, session_reason, task_phase
+        from routing_decisions where decision_id in ${sql(ids)}`;
       const byId = new Map(rows.map((r) => [r.decision_id, r]));
       for (const r of records) {
         if (!r.decisionIds.length) continue;
@@ -354,6 +519,9 @@ async function enrichFromDatabase(records: RunRecord[]) {
           selectedModels: rs.map((x) => x!.selected_model ?? "none"),
           fallbacks: rs.filter((x) => x!.fallback_occurred).length,
           qualitySources: [...new Set(rs.map((x) => x!.quality_source ?? "none"))],
+          sessionActions: rs.map((x) => x!.session_action ?? "none"),
+          sessionReasons: rs.map((x) => x!.session_reason ?? "none"),
+          phases: rs.map((x) => x!.task_phase ?? "none"),
         };
       }
     } finally {
@@ -400,10 +568,12 @@ function sameFamily(author: string, routed: string): boolean {
   return code.includes(author) && code.includes(routed);
 }
 
-function writeQualityScores(records: RunRecord[], datasetVersion: string, gitSha: string, path: string) {
+type QualityModels = Record<string, { overall: { passed: number; total: number }; categories: Record<string, { passed: number; total: number }> }>;
+
+function writeQualityScores(records: RunRecord[], datasetVersion: string, gitSha: string, path: string, merge: boolean) {
   // Dev split, fixed strategies, FIRST run only (repeats are not independent samples),
-  // infrastructure errors excluded (they say nothing about model quality).
-  const models: Record<string, { overall: { passed: number; total: number }; categories: Record<string, { passed: number; total: number }> }> = {};
+  // infrastructure and evaluator errors excluded (they say nothing about model quality).
+  const models: QualityModels = {};
   for (const r of records) {
     if (!r.strategy.startsWith("fixed:") || r.split !== "dev" || r.run !== 1 || r.status === "error") continue;
     const m = r.strategy.slice(6);
@@ -418,18 +588,39 @@ function writeQualityScores(records: RunRecord[], datasetVersion: string, gitSha
       c.total += 1;
     }
   }
+  // --merge: per-dataset counts are kept separately, so re-running one dataset replaces (never double counts) it.
+  let datasets: Record<string, { gitSha: string; models: QualityModels }> = { [datasetVersion]: { gitSha, models } };
+  if (merge && existsSync(path)) {
+    const prev = JSON.parse(readFileSync(path, "utf8")) as { datasetVersion: string; gitSha?: string; models: QualityModels; datasets?: typeof datasets };
+    const prevSets = prev.datasets ?? { [prev.datasetVersion]: { gitSha: prev.gitSha ?? "", models: prev.models } };
+    datasets = { ...prevSets, [datasetVersion]: { gitSha, models } };
+  }
+  const versions = Object.keys(datasets).sort();
+  const total: QualityModels = {};
+  for (const v of versions)
+    for (const [m, e] of Object.entries(datasets[v]!.models)) {
+      const t = (total[m] ??= { overall: { passed: 0, total: 0 }, categories: {} });
+      t.overall.passed += e.overall.passed;
+      t.overall.total += e.overall.total;
+      for (const [c, pc] of Object.entries(e.categories)) {
+        const tc = (t.categories[c] ??= { passed: 0, total: 0 });
+        tc.passed += pc.passed;
+        tc.total += pc.total;
+      }
+    }
   const file = {
     version: "1",
     generatedAt: new Date().toISOString(),
     source: "benchmark_dev",
-    datasetVersion,
+    datasetVersion: versions.join("+"),
     split: "dev",
     gitSha,
-    note: "Pass counts from the DEV split only (fixed-model runs, first run, infrastructure errors excluded). Categories are Routy's classifier output for each task. Regenerate with `pnpm bench --split dev --strategies fixed --write-quality-scores`.",
-    models,
+    note: "Pass counts from the DEV split only (fixed-model runs, first run, infrastructure/evaluator errors excluded), summed over the datasets listed in `datasets`. Categories are Routy's classifier output for each task. Regenerate with `pnpm bench --split dev --strategies fixed --write-quality-scores [--dataset v2 --merge]`.",
+    models: total,
+    ...(versions.length > 1 || merge ? { datasets } : {}),
   };
   writeFileSync(path, JSON.stringify(file, null, 2) + "\n");
-  console.log(`Wrote quality scores for ${Object.keys(models).length} models to ${path} (restart Routy to load them).`);
+  console.log(`Wrote quality scores (${file.datasetVersion}) for ${Object.keys(total).length} models to ${path} (restart Routy to load them).`);
 }
 
 main().catch((err) => {

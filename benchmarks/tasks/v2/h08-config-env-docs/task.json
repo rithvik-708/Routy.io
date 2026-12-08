@@ -1,0 +1,51 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "h08-config-env-docs",
+  "split": "holdout",
+  "category": "code_generation",
+  "taskType": "documentation_update",
+  "complexity": "moderate",
+  "description": "Add an environment variable to a config loader and document it in README and .env.example.",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "Add support for a CACHE_TTL_SECONDS environment variable to loadConfig in src/config.mjs. It defaults to 300 only when the variable is absent (undefined); any other value, including the empty string, must be a positive integer (otherwise throw Error(\"CACHE_TTL_SECONDS must be a positive integer\")), and is returned as cacheTtlSeconds (a number). Then document it: add a row to the environment variable table in README.md in the same format as the existing rows (variable name in backticks, `300` in the Default column), and add it with its default value to .env.example. Keep existing behaviour and tests passing.",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "evaluator": {
+    "type": "all",
+    "evaluators": [
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/config.test.mjs"
+        ],
+        "hiddenTests": [
+          "test/config.hidden.test.mjs"
+        ]
+      },
+      {
+        "type": "agent_files_regex",
+        "files": [
+          {
+            "path": "README.md",
+            "required": [
+              "^\\|\\s*`CACHE_TTL_SECONDS`\\s*\\|\\s*`?300`?\\s*\\|",
+              "^\\|\\s*`PORT`"
+            ]
+          },
+          {
+            "path": ".env.example",
+            "required": [
+              "^CACHE_TTL_SECONDS=300\\s*$",
+              "^PORT=8080"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,4 +1,6 @@
+import type { TaskPhaseResult } from "../lifecycle/task-phase-classifier.js";
 import type { PredictionResult } from "../prediction/prediction.types.js";
+import type { SessionRoutingOutcome } from "../session/session-affinity.js";
 import type {
   AnalyzedRoutingRequest,
   CandidateEvaluation,
@@ -27,6 +29,8 @@ export function buildDecision(opts: {
   notes: string[];
   predictions?: PredictionResult[] | undefined;
   decisionLatencyMs: number;
+  taskPhase?: TaskPhaseResult;
+  session?: SessionRoutingOutcome;
 }): RoutingDecision {
   const { request, selection } = opts;
   const { classification, complexity, features } = request.analysis;
@@ -94,5 +98,7 @@ export function buildDecision(opts: {
     costKnown: selected.cost.known,
     ...(predictions ? { prediction: predictions } : {}),
     decisionLatencyMs: opts.decisionLatencyMs,
+    ...(opts.taskPhase ? { taskPhase: opts.taskPhase } : {}),
+    ...(opts.session ? { session: opts.session } : {}),
   };
 }

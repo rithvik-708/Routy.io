@@ -1,0 +1,21 @@
+{
+  "cycle": [
+    "orders/service.mjs",
+    "orders/validate.mjs",
+    "pricing.mjs"
+  ],
+  "dependsOnDb": [
+    "api/routes.mjs",
+    "legacy/export.mjs",
+    "main.mjs",
+    "orders/repo.mjs",
+    "orders/service.mjs",
+    "orders/validate.mjs",
+    "pricing.mjs",
+    "users/repo.mjs"
+  ],
+  "unreachable": [
+    "legacy/export.mjs",
+    "users/avatar.mjs"
+  ]
+}

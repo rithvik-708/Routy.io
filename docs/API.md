@@ -1,4 +1,4 @@
-# Routy HTTP API (Phases 1–2)
+# Routy HTTP API (Phases 1–3)
 
 Base URL: `http://<host>:<port>` (default `http://127.0.0.1:4000`).
 
@@ -20,7 +20,7 @@ OpenAI Chat Completions compatible.
 | Parameter | Support |
 |---|---|
 | `model` | required; a public Routy model id or alias (`GET /v1/models`), or `auto` / `routy/auto` for automatic routing |
-| `routing` | optional Routy extension (never forwarded): `mode`, `strategy`, `max_cost_usd`, `max_latency_ms`, `min_quality_score`, `preferred_providers`, `excluded_providers`, `excluded_models`. See [ROUTING_POLICIES.md](ROUTING_POLICIES.md) |
+| `routing` | optional Routy extension (never forwarded): `mode`, `strategy`, `max_cost_usd`, `max_latency_ms`, `min_quality_score`, `preferred_providers`, `excluded_providers`, `excluded_models`, and (Phase 3) `session_id`, `session_affinity` (`strict`/`adaptive`/`disabled`), `session_metadata`. See [ROUTING_POLICIES.md](ROUTING_POLICIES.md) and [SESSION_ROUTING.md](SESSION_ROUTING.md) |
 | `messages` | required; roles `system`, `developer` (treated as system), `user`, `assistant`, `tool`. Content may be a string or parts (`text`, `image_url` for vision models) |
 | `temperature`, `top_p` | forwarded |
 | `max_tokens` / `max_completion_tokens` | either one (same value if both); mapped to the provider's field |
@@ -102,6 +102,15 @@ Routy chooses a model per request (see [ROUTING_ARCHITECTURE.md](ROUTING_ARCHITE
 - If no model satisfies the request's hard requirements (capabilities, context window, constraints), the response is `400 no_eligible_model`. It is `503 no_available_model` when only health or configuration excluded models. Both have type `routing_error`, and the message summarises the rejection reasons.
 - Telemetry keeps `requested_model = "auto"`.
 
+### Sessions (Phase 3)
+
+Send a session id to make consecutive agent turns one routing session. Routy looks for it in this order:
+1. `routing.session_id`
+2. the `X-Routy-Session-ID` header
+3. an allowlisted client header (default `x-opencode-session-id`)
+
+Responses then carry `x-routy-session-id` and `x-routy-session-action`, which is one of `initial`, `retain`, `switch`, `forced_switch`, `no_affinity`, `no_anchor` or `unavailable`. An invalid explicit session id returns `400 invalid_session`. See [SESSION_ROUTING.md](SESSION_ROUTING.md).
+
 ## GET /v1/models
 
 Enabled models whose provider is configured, in OpenAI list format. Routy-specific
@@ -131,6 +140,12 @@ its aliases (`routy/auto`), the union of servable capabilities, and `candidates`
 | `GET /v1/analytics/routing/summary` | admin key | Totals, mode, model, category and complexity distributions, fallback rate, unknown-pricing rate, decision-latency percentiles, shadow agreement and deltas |
 | `GET /v1/analytics/routing/models` | admin key | Per-model selection and outcome statistics |
 | `GET /v1/analytics/routing/decisions` | admin key | Decision history, newest first; `limit` 1–100 (default 20) and `cursor` (from `next_cursor`) |
+| `DELETE /v1/routing/sessions/:sessionId` | client key | Terminate a session. Returns 404 `session_not_found` if it does not exist. |
+| `POST /v1/routing/session/explain` | admin key | Dry run with session context. Returns the affinity outcome, the phase and the request-level pick. Changes nothing. |
+| `GET /v1/analytics/sessions/summary` | admin key | Session totals and distributions |
+| `GET /v1/analytics/sessions` | admin key | Sessions, newest first. Filters: `status`, `model`, `affinity`, `since`, `until`. Paging: `limit` 1–100, `cursor`. |
+| `GET /v1/analytics/sessions/:sessionId` | admin key | One session: state, model and provider history, recent requests |
+| `GET /v1/analytics/sessions/:sessionId/decisions` | admin key | The session's routing decisions in chronological order (`limit`, `cursor`) |
 
 Analytics accept `since` and `until` (ISO 8601 with offset) and `mode` (`intelligent` or `shadow`).
 The admin key is `ROUTY_ADMIN_API_KEY`, or `ROUTY_API_KEY` when that is unset.

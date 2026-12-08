@@ -1,0 +1,28 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "id": "h06-debug-lru",
+  "split": "holdout",
+  "category": "code_debugging",
+  "taskType": "debugging",
+  "complexity": "moderate",
+  "description": "Diagnose and fix defects in an LRU cache starting from one failing test; hidden tests check the documented contract.",
+  "expectedTools": [
+    "read_file",
+    "run_tests",
+    "write_file"
+  ],
+  "prompt": "Users report that our cache (src/lru.mjs) evicts entries that were just used. A failing test in test/lru.test.mjs reproduces one symptom. Find and fix every defect so the class behaves exactly as its documentation comment describes, without changing the public API.",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/lru.test.mjs"
+    ],
+    "hiddenTests": [
+      "test/lru.hidden.test.mjs"
+    ],
+    "maxTurns": 16
+  }
+}
