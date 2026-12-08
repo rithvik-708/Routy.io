@@ -72,11 +72,32 @@ pnpm bench:routing-overhead
 Options: `--tasks id,id` (subset, flagged in the report), `--runs N`,
 `--pause-ms` (between strategy blocks; defaults to the model-health cooldown),
 `--timeout-ms`, `--resume <dir>` (keeps completed non-error runs), and
-`--on-truncation end|continue`. With `end` (the default, and what the v2 holdout used), a
-reply cut off at `max_tokens` with no tool calls ends the session as `incomplete_length`.
-With `continue`, the agent is asked to carry on, as an interactive client such as OpenCode
-would, and the turn counts against the turn limit. Runs with different values are not
-comparable; the report says which one was used.
+`--on-truncation continue|end` (see below).
+
+### Cut-off replies (`--on-truncation`)
+
+**Decision (issue #8):** the harness **continues** after a cut-off by default.
+
+- `continue` (default): when an agent reply is cut off at `max_tokens` with no tool calls, the
+  harness asks the agent to carry on (`TRUNCATION_CONTINUE_PROMPT`), as an interactive agent
+  client would. The turn counts against the task's turn limit, so repeated cut-offs still end
+  in `incomplete_turns`. This is the only policy under which gateway recovery can show up:
+  after a cut-off Routy moves a session to another model on the *next* turn
+  ([SESSION_ROUTING.md](SESSION_ROUTING.md)), and under `end` there is no next turn.
+- `end`: the first such reply ends the session as `incomplete_length`. This is the strict rule
+  the committed 2026-12-07 v2 holdout used, and it remains available to reproduce it. Under it,
+  cut-offs count fully against whichever model produced them, which overstates their effect
+  on an agent that would have continued.
+- A cut-off reply that still carried tool calls runs the tools under both policies.
+- v1 chat tasks are single-turn: a truncated answer is `incomplete` under either policy.
+
+Runs with different policies are not comparable. Every v2 run record stores its policy
+(`onTruncation`; records written before this field existed used `end`), the report header and
+notes state it, and `--resume` refuses to mix policies in one result directory. The manually
+triggered workflow (`.github/workflows/benchmark.yml`) also defaults to `continue`.
+
+The session report has a **Cut-off replies** table per strategy: sessions with a cut-off,
+how many of those still passed, how many a cut-off ended, and the number of cut-off turns.
 
 Strategies:
 - `fixed:<model>`: one model, or `fixed` for every servable model
