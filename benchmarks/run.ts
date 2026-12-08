@@ -22,7 +22,11 @@
  *   --timeout-ms N                 per-request client timeout, same for every strategy and model (default 600000;
  *                                  the v2 dev run of 2026-12-07 used 300000). Timeouts are not retried.
  *   --write-quality-scores         dev split only: write config/quality-scores.json from fixed runs
- *   --resume <dir>                 continue a previous run directory (completed non-error runs are kept)
+ *   --resume <dir>                 continue a previous run directory (completed non-error runs are kept;
+ *                                  it must use the same --on-truncation policy)
+ *   --on-truncation continue|end   v2 agent replies cut off at max_tokens without tool calls: ask the agent
+ *                                  to continue (default) or end the session (strict; reproduces the
+ *                                  committed 2026-12-07 holdout)
  *   --allow-dirty                  allow a holdout run with uncommitted config/source changes
  *   --allow-tier-quality           allow holdout auto runs without benchmark quality scores loaded
  *
@@ -35,12 +39,12 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { AGENT_SYSTEM_PROMPT, AGENT_SYSTEM_PROMPT_V2, AGENT_TOOLS, AGENT_TOOLS_V2, runAgent } from "./lib/agent.js";
+import { AGENT_SYSTEM_PROMPT, AGENT_SYSTEM_PROMPT_V2, AGENT_TOOLS, AGENT_TOOLS_V2, DEFAULT_TRUNCATION_POLICY, runAgent, type TruncationPolicy } from "./lib/agent.js";
 import { RoutyClient } from "./lib/client.js";
 import { evaluateAgentWorkspace, evaluateChat } from "./lib/evaluate.js";
 import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord } from "./lib/report.js";
 import { redactLocalPaths } from "./lib/redact.js";
-import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf } from "./lib/report-v2.js";
+import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf, truncationPolicyConflict } from "./lib/report-v2.js";
 import { createWorkspace } from "./lib/sandbox.js";
 import { benchArgv } from "./lib/cli-args.js";
 import { BENCH_ROOT, loadManifest, loadTasks, type BenchTask } from "./lib/tasks.js";
@@ -67,8 +71,8 @@ const { values: args } = parseArgs({
     order: { type: "string" },
     seed: { type: "string", default: "20261206" },
     merge: { type: "boolean", default: false },
-    // end (default, the v2 holdout's behaviour) | continue: see AgentOptions.onTruncation.
-    "on-truncation": { type: "string", default: "end" },
+    // continue (default) | end (the committed 2026-12-07 v2 holdout's rule): see AgentOptions.onTruncation.
+    "on-truncation": { type: "string", default: DEFAULT_TRUNCATION_POLICY },
   },
   allowPositionals: false,
 });
@@ -92,7 +96,7 @@ if (!["blocks", "interleaved"].includes(order)) throw new Error("--order must be
 const tools = V2 ? AGENT_TOOLS_V2 : AGENT_TOOLS;
 const agentSystem = V2 ? AGENT_SYSTEM_PROMPT_V2 : AGENT_SYSTEM_PROMPT;
 
-const onTruncation = args["on-truncation"] as "end" | "continue";
+const onTruncation = args["on-truncation"] as TruncationPolicy;
 if (!["end", "continue"].includes(onTruncation)) throw new Error("--on-truncation must be end or continue");
 
 const requestTimeoutMs = Number(args["timeout-ms"]);
@@ -187,6 +191,10 @@ async function main() {
         .filter(Boolean)
         .map((l) => JSON.parse(l) as RunRecord)
     : [];
+  // One truncation policy per result directory: a resumed run must not mix "end" and "continue".
+  // Records without the field predate it and used "end", the default at the time.
+  const conflict = V2 ? truncationPolicyConflict(previous, onTruncation) : null;
+  if (conflict) throw new Error(`--resume ${outDir}: ${conflict}`);
   const done = new Map(previous.filter((r) => r.status !== "error").map((r) => [`${r.strategy}|${r.taskId}|${r.run}`, r]));
   // Attempts per key (a resumed, previously errored run gets a NEW session id: no inherited anchor or failure streak).
   const attempts = new Map<string, number>();
@@ -277,8 +285,8 @@ async function main() {
         ? `Run order: interleaved (seed ${args.seed}): for each run and task, all strategies in a seeded shuffle. This spreads time-of-day latency drift and stats refreshes across strategies, but fixed-model traffic now runs alongside routed traffic and feeds the gateway's rolling latency/health statistics.`
         : "Run order: strategy blocks.",
       onTruncation === "continue"
-        ? "Cut-off replies (finish_reason=length, no tool calls) do NOT end a session (--on-truncation continue): the agent is asked to continue, and the turn counts against the turn limit. Not comparable with runs that used the default (end)."
-        : "A reply cut off at max_tokens with no tool calls ends the session as incomplete_length (--on-truncation end, the default).",
+        ? "Cut-off replies (finish_reason=length, no tool calls) do NOT end a session (--on-truncation continue, the default): the agent is asked to continue, as an interactive agent client would, and the turn counts against the turn limit. Not comparable with runs that used --on-truncation end, such as the committed 2026-12-07 v2 holdout."
+        : "A reply cut off at max_tokens with no tool calls ends the session as incomplete_length (--on-truncation end, the strict rule of the committed 2026-12-07 v2 holdout). Gateway recovery after a cut-off cannot show up under this rule.",
       "Every v2 run is its own Routy session (fresh X-Routy-Session-ID per strategy, task, run and attempt). auto:* runs send session_affinity=disabled, i.e. request-level routing on every turn; session:* runs use affinity. The primary comparison (fixed before any run) is session:adaptive and session:strict, each paired against auto:balanced.",
     );
   }
@@ -304,6 +312,7 @@ async function main() {
     baseUrl,
     node: process.version,
     notes,
+    ...(V2 ? { onTruncation } : {}),
     limits: {
       requestTimeoutMs,
       clientRetries: CLIENT_RETRIES,
@@ -445,6 +454,7 @@ async function runOne(
             modelSwitches: switches,
             sessionActions: out.turns.map((t) => t.sessionAction ?? null),
             lengthTruncations: out.lengthTruncations ?? 0,
+            onTruncation,
             endedBy: out.endedBy,
           }
         : {}),
