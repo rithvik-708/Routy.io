@@ -167,6 +167,18 @@ describe("routing.fallback_models gateway policy", () => {
     expect(((await res.json()) as any).error.message).toMatch(/Fallback is disabled/);
   });
 
+  it.each<[string, Record<string, string[]>]>([
+    ["model", { excludedModelIds: ["oai-test"] }],
+    ["provider", { excludedProviderIds: ["openai"] }],
+  ])("is refused for a %s the administrator excluded", async (_kind, hardLimits) => {
+    const a = await startWith({ ...ROUTING, policy: { hardLimits } });
+    upstream!.setHandlers(unavailable, ok);
+    const res = await post(a, body);
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error).toMatchObject({ code: "invalid_routing_control", param: "routing.fallback_models" });
+    expect(upstream!.requests).toHaveLength(0);
+  });
+
   it("is capped by the default maxAttempts of 1", async () => {
     const a = await startWith(ROUTING);
     const res = await post(a, { ...body, routing: { fallback_models: ["oai-test", "no-tools"] } });

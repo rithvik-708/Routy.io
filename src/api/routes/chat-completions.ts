@@ -142,7 +142,13 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
       } else {
         // Phase 1 path: the requested model, as is, plus the client's own opt-in fallbacks.
         fixedPrepared = deps.inference.prepare(inferenceReq, tracker);
-        const fallbacks = routing?.fallbackModels ? deps.inference.resolveFallbackModels(routing.fallbackModels, fixedPrepared.model, inferenceReq) : [];
+        const hard = deps.routing?.config.policy.hardLimits;
+        const fallbacks = routing?.fallbackModels
+          ? deps.inference.resolveFallbackModels(routing.fallbackModels, fixedPrepared.model, inferenceReq, {
+              modelIds: hard?.excludedModelIds ?? [],
+              providerIds: hard?.excludedProviderIds ?? [],
+            })
+          : [];
         attemptModels = [fixedPrepared.model, ...fallbacks];
         if (fallbacks.length > 0) tracker.metadata["fallback"] = { models: fallbacks.map((m) => m.id), chain: [] };
         if (routing?.mode === "shadow") {

@@ -31,7 +31,6 @@ A request may include an optional `routing` object. It is never forwarded to pro
 | `max_cost_usd`, `max_latency_ms`, `min_quality_score` | Hard constraints on the **pre-inference estimates** |
 | `preferred_providers` | A small utility bonus (balanced) or tie-break preference |
 | `excluded_providers`, `excluded_models` | Hard exclusions |
-
 | `fallback_models` | Explicit models only: up to `fallback.maxAttempts` models (ids or aliases) to try, in order, if the requested model fails before responding. See [Explicit models and fallback](#explicit-models-and-fallback). |
 | `session_id`, `session_affinity`, `session_metadata` | Phase 3 session controls. `session_affinity` (`strict`, `adaptive` or `disabled`) is allowed only when `policy.allowClientAffinity` is true. See [SESSION_ROUTING.md](SESSION_ROUTING.md). |
 
@@ -66,8 +65,9 @@ A client that prefers availability can opt in per request:
 - Validated before anything runs, with `400 invalid_routing_control` (param
   `routing.fallback_models`): not allowed with `model: "auto"` (it already falls back), every
   entry must be a servable model that supports what the request needs (streaming, tools, JSON
-  mode, images), no entry may repeat the requested model or another entry, and the list may not
-  be longer than `fallback.maxAttempts`.
+  mode, images), no entry may repeat the requested model or another entry, no entry may be a
+  model or provider in `policy.hardLimits.excludedModelIds` / `excludedProviderIds`, and the
+  list may not be longer than `fallback.maxAttempts`.
 - Administrators can refuse it with `policy.allowClientFallbackModels: false`, and it is refused
   when `fallback.enabled` is false.
 - In shadow mode the routing row records the model that executed and the fallback chain; shadow
