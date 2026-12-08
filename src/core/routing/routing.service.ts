@@ -4,6 +4,8 @@ import type { RequestTelemetry } from "../../observability/telemetry.service.js"
 import { invalidRoutingControl, noEligibleModel, type RoutyError } from "../../utils/errors.js";
 import { newDecisionId } from "../../utils/ids.js";
 import type { InferenceTracker } from "../inference/inference.tracker.js";
+import { isMidStreamFailure } from "../inference/stream-failure.js";
+import { isCutOffReply, LENGTH_TRUNCATION_CODE } from "../inference/truncation.js";
 import type { ChatMessage, ToolChoice, ToolDefinition } from "../inference/inference.types.js";
 import { missingCapabilities, requiredCapabilities } from "../models/capabilities.js";
 import type { ModelRegistry } from "../models/model-registry.js";
@@ -154,13 +156,13 @@ export class RoutingService {
       }
     }
     tracker.metadata["session"] = { id: ref.id, source: ref.source };
-    // Only agent turns (the request carried tools) count as cut off: a side request
-    // with a small max_tokens (e.g. title generation) must not move the session.
-    const agentTurn = (input.tools?.length ?? 0) > 0;
     tracker.onFinish((t) => {
       if (!rs.lease) return;
-      const steps = (tracker.metadata["routing"] as { fallbacks?: number } | undefined)?.fallbacks ?? 0;
-      const truncated = agentTurn && t.status === "success" && t.finishReason === "length" && t.toolCallCount === 0 && !t.clientDisconnected;
+      const routingMeta = tracker.metadata["routing"] as { fallbacks?: number; cutOffModels?: string[] } | undefined;
+      const steps = routingMeta?.fallbacks ?? 0;
+      // Only agent turns count as cut off (see isCutOffReply): a side request with a
+      // small max_tokens (e.g. title generation) must not move the session.
+      const truncated = isCutOffReply(t);
       mgr.recordTurn(rs.lease, {
         mode: resolved.mode,
         model: t.resolvedModel,
@@ -177,6 +179,8 @@ export class RoutingService {
         phase: rs.phase ?? null,
         action: rs.action,
         truncated,
+        midStreamFailure: isMidStreamFailure(t),
+        ...(routingMeta?.cutOffModels?.length ? { cutOffDiscarded: routingMeta.cutOffModels } : {}),
       });
     });
     return rs;
@@ -391,9 +395,11 @@ export class RoutingService {
     if (resolved.affinity === "disabled" || plan.decision?.session?.action === "no_anchor") return null;
     const current = session.lease.state.currentModel;
     if (current === null || current === executedModel) return null;
+    const last = steps[steps.length - 1]!;
+    const what = last.errorCode === LENGTH_TRUNCATION_CODE ? "reply was cut off at the token limit and discarded" : "failed before responding";
     return {
       action: "forced_switch",
-      reason: `fallback:${steps[steps.length - 1]!.errorCode}: preferred model failed before responding; ${executedModel} served the request and is now preferred`,
+      reason: `fallback:${last.errorCode}: preferred model ${what}; ${executedModel} served the request and is now preferred`,
     };
   }
 
@@ -434,7 +440,7 @@ export class RoutingService {
         session.action = outcome.action;
         session.reason = outcome.reason;
       }
-      this.observeFallbackFailures(steps);
+      this.observeFallbackFailures(steps, plan.decision?.taskCategory);
       this.deps.telemetry.track(
         Promise.resolve(
           this.buildRecord({
@@ -511,18 +517,25 @@ export class RoutingService {
     });
   }
 
-  /** Attempts recovered by fallback have no telemetry row of their own: count them as failures. */
-  private observeFallbackFailures(steps: readonly FallbackStep[]): void {
+  /**
+   * Attempts recovered by fallback have no telemetry row of their own: count them as
+   * provider failures, except a discarded cut-off reply, which was a successful call that
+   * is only evidence of truncation.
+   */
+  private observeFallbackFailures(steps: readonly FallbackStep[], category?: TaskCategory): void {
     for (const s of steps) {
+      const cutOff = s.errorCode === LENGTH_TRUNCATION_CODE;
       this.deps.stats.observe({
         modelId: s.fromModel,
-        success: false,
-        providerFailure: true,
+        ...(cutOff && category ? { category } : {}),
+        success: cutOff,
+        providerFailure: !cutOff,
         latencyMs: 0,
         ttftMs: null,
         generationMs: null,
         outputTokens: null,
         timestamp: Date.now(),
+        ...(cutOff ? { agentTurn: true, truncated: true, truncationOnly: true } : {}),
       });
     }
   }
@@ -539,6 +552,8 @@ export class RoutingService {
       generationMs: t.generationMs,
       outputTokens: t.usage.outputTokens,
       timestamp: Date.now(),
+      agentTurn: t.requestHadTools,
+      truncated: isCutOffReply(t),
     });
   }
 

@@ -22,6 +22,27 @@ export const pricingSchema = z
   })
   .strict();
 
+const timeoutMs = z.number().int().min(1_000).max(900_000);
+
+/**
+ * Per-model upstream timeouts. Each one overrides REQUEST_TIMEOUT_MS for this model
+ * only; an omitted one falls back to it.
+ */
+export const modelTimeoutsSchema = z
+  .object({
+    /** Streaming: from sending the request until the first byte of the response body (headers included). */
+    firstByteMs: timeoutMs.optional(),
+    /** Streaming: the longest gap allowed between body chunks after the first one. */
+    idleMs: timeoutMs.optional(),
+    /**
+     * Non-streaming: total time for the whole response. Defaults to the larger of
+     * REQUEST_TIMEOUT_MS and firstByteMs, because a non-streaming response can only
+     * start once generation has finished.
+     */
+    totalMs: timeoutMs.optional(),
+  })
+  .strict();
+
 export const modelConfigSchema = z
   .object({
     id: z.string().regex(MODEL_ID, "model ids may contain letters, digits and . _ : / -"),
@@ -41,6 +62,7 @@ export const modelConfigSchema = z
     /** null = pricing unknown: costs are not estimated for this model. */
     pricing: pricingSchema.nullable().default(null),
     enabled: z.boolean().default(true),
+    timeouts: modelTimeoutsSchema.optional(),
   })
   .strict();
 
@@ -51,5 +73,6 @@ export const modelsFileSchema = z
   .strict();
 
 export type ModelPricing = z.infer<typeof pricingSchema>;
+export type ModelTimeouts = z.infer<typeof modelTimeoutsSchema>;
 export type ModelConfig = z.infer<typeof modelConfigSchema>;
 export type ModelConfigInput = z.input<typeof modelConfigSchema>;

@@ -86,10 +86,18 @@ data: {…"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_
 data: [DONE]
 ```
 
-- Errors **before** the stream starts (validation, unknown model, upstream 4xx/5xx before
-  the first byte) are returned as normal HTTP errors with a JSON body.
+- Routy sends the `200` response headers only once the upstream has produced its first
+  data event (content, reasoning, tool call, finish or usage). An upstream that sends its
+  own headers and then stalls has not started the stream yet. If an upstream only sends
+  keep-alives, the headers are held back for at most twice `REQUEST_TIMEOUT_MS`; after
+  that the stream opens anyway and can no longer fall back.
+- Errors **before** the stream starts (validation, unknown model, upstream 4xx/5xx, or a
+  timeout or stall before the first data event) are returned as normal HTTP errors with a
+  JSON body.
 - Errors **after** the stream started are sent in-band as
-  `data: {"error": {...}}` and the stream closes without `[DONE]`.
+  `data: {"error": {...}}` and the stream closes without `[DONE]`. A stream whose
+  upstream goes silent for longer than the idle limit (`REQUEST_TIMEOUT_MS`) ends this
+  way with `provider_timeout`, and the upstream request is aborted.
 - If the client disconnects, Routy aborts the upstream request.
 - Streaming requests are never retried.
 
@@ -98,7 +106,10 @@ data: [DONE]
 Routy chooses a model per request (see [ROUTING_ARCHITECTURE.md](ROUTING_ARCHITECTURE.md)).
 
 - The response `model` field and `x-routy-model` name the model that actually served the request.
-- A model that fails **before** any response bytes are sent is replaced by the next-ranked candidate. Fallback never happens mid-stream.
+- A model that fails **before** any response bytes are sent is replaced by the next-ranked candidate. For streams this includes a model that stalls before its first data event. Fallback never happens mid-stream: once output has reached the client, switching models would duplicate or corrupt it.
+- Non-streaming agent turns (the request carries `tools`): a reply cut off at the token limit (`finish_reason: "length"`, no tool calls) is discarded and the next-ranked candidate answers instead, within the same fallback budget. If every attempt is cut off, the last reply is returned unchanged. Your `max_tokens` is always sent as is. Streaming replies are never replaced.
+- Models whose agent turns are often cut off rank lower over time: routing quality is scaled by each model's recent cut-off rate.
+- In a session, a turn that fails after output started (for example a stalled stream) makes the **next** turn a `forced_switch` to another model, so a client retry does not hit the same model again. See [SESSION_ROUTING.md](SESSION_ROUTING.md).
 - If no model satisfies the request's hard requirements (capabilities, context window, constraints), the response is `400 no_eligible_model`. It is `503 no_available_model` when only health or configuration excluded models. Both have type `routing_error`, and the message summarises the rejection reasons.
 - Telemetry keeps `requested_model = "auto"`.
 
@@ -135,7 +146,7 @@ its aliases (`routy/auto`), the union of servable capabilities, and `candidates`
 | Route | Auth | Purpose |
 |---|---|---|
 | `GET /v1/routing/strategies` | client key | Strategies, the default, and the client-selectable list. The research predictor's status shows here. |
-| `GET /v1/routing/models` | client key | The routing view of each model: servable, capabilities, tier, quality estimate and its source, pricing status, latency estimate and its source, historical p50/p95, health. It includes the provider id but no provider model ids or secrets. |
+| `GET /v1/routing/models` | client key | The routing view of each model: servable, capabilities, tier, quality estimate and its source, pricing status, latency estimate and its source, historical p50/p95, cut-off rate of agent turns (`truncation`), health. It includes the provider id but no provider model ids or secrets. |
 | `POST /v1/routing/explain` | admin key | Dry run: the same body as chat completions. Returns the full `RoutingDecision` (classification, complexity, every candidate with rejection reasons and score components) **without** calling a provider. |
 | `GET /v1/analytics/routing/summary` | admin key | Totals, mode, model, category and complexity distributions, fallback rate, unknown-pricing rate, decision-latency percentiles, shadow agreement and deltas |
 | `GET /v1/analytics/routing/models` | admin key | Per-model selection and outcome statistics |
@@ -199,7 +210,7 @@ All errors use one envelope:
 | 502 | `provider_model_not_found` | Provider does not know the configured `providerModelId` |
 | 502 | `provider_bad_response`, `provider_network_error` | Malformed upstream response, connection failure, stream ended early |
 | 503 | `provider_unavailable`, `model_unavailable` | Provider 5xx; or model's provider not configured |
-| 504 | `provider_timeout` | Provider exceeded `REQUEST_TIMEOUT_MS` |
+| 504 | `provider_timeout` | Provider exceeded its timeout: the model's `timeouts` (first byte, idle gap or total), else `REQUEST_TIMEOUT_MS`. The message names the limit that fired |
 | 500 | `internal_error` | Unexpected error (details only in server logs) |
 
 Upstream response bodies, stack traces and credentials are never returned to clients.

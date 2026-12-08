@@ -8,6 +8,11 @@ export interface ProviderCallOptions {
    */
   signal: AbortSignal;
   requestId: string;
+  /**
+   * Per-model overrides of the adapter's default timeout (milliseconds). Omitted
+   * fields use the adapter's default. See ModelTimeouts for the semantics.
+   */
+  timeouts?: { firstByteMs?: number; idleMs?: number; totalMs?: number };
 }
 
 export type ProviderHealthStatus = "healthy" | "degraded" | "down" | "unknown";

@@ -29,6 +29,13 @@
       "when": 1796578881976,
       "tag": "0003_routing_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796735142209,
+      "tag": "0004_truncation_tracking",
+      "breakpoints": true
     }
   ]
 }

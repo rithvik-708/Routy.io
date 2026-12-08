@@ -39,6 +39,14 @@ export interface SessionRoutingContext {
   lastTurnTruncated?: boolean;
   /** Models with a cut-off agent turn in the recent window (not switch targets). */
   truncatedModels?: string[];
+  /**
+   * The current preferred model's most recent finished turn in the session (disconnects
+   * excluded; turns on other models skipped) failed mid-stream for a provider reason
+   * (isMidStreamFailure).
+   */
+  lastTurnMidStreamFailure?: boolean;
+  /** Models with a mid-stream failure in the recent window (not switch targets). */
+  midStreamFailedModels?: string[];
 }
 
 const median = (xs: number[]) => {
@@ -63,7 +71,18 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
   const outs = recent.map((t) => t.outputTokens).filter((x): x is number => x !== null);
   const last = [...recent].reverse().find((t) => !t.disconnected);
   const lastTurnTruncated = current !== null && last !== undefined && last.model === current && last.truncated === true;
-  const truncatedModels = [...new Set(recent.filter((t) => t.truncated === true && t.model !== null).map((t) => t.model!))];
+  const truncatedModels = [
+    ...new Set([
+      ...recent.filter((t) => t.truncated === true && t.model !== null).map((t) => t.model!),
+      // Cut-off replies discarded by the pre-response truncation fallback.
+      ...recent.flatMap((t) => t.cutOffDiscarded ?? []),
+    ]),
+  ];
+  // The current model's own latest turn: side requests on other models in between (title
+  // or summary calls on a fixed small model) must not hide its failure.
+  const lastOnCurrent = current === null ? undefined : [...recent].reverse().find((t) => !t.disconnected && t.model === current);
+  const lastTurnMidStreamFailure = lastOnCurrent?.midStreamFailure === true;
+  const midStreamFailedModels = [...new Set(recent.filter((t) => t.midStreamFailure === true && t.model !== null).map((t) => t.model!))];
   return {
     sessionId: s.sessionId,
     affinity,
@@ -83,6 +102,8 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
     ...(maxTurnLatencyMs !== undefined ? { maxTurnLatencyMs } : {}),
     lastTurnTruncated,
     truncatedModels,
+    lastTurnMidStreamFailure,
+    midStreamFailedModels,
   };
 }
 
@@ -103,5 +124,7 @@ export function summarizeContext(c: SessionRoutingContext): Record<string, unkno
     anchorComplexity: c.anchorComplexity,
     lastTurnTruncated: c.lastTurnTruncated ?? false,
     truncatedModels: c.truncatedModels ?? [],
+    lastTurnMidStreamFailure: c.lastTurnMidStreamFailure ?? false,
+    midStreamFailedModels: c.midStreamFailedModels ?? [],
   };
 }

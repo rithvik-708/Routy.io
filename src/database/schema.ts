@@ -39,6 +39,8 @@ export const inferenceRequests = pgTable(
     finishReason: text("finish_reason"),
     toolCallCount: integer("tool_call_count").notNull().default(0),
     clientDisconnected: boolean("client_disconnected").notNull().default(false),
+    /** The request carried tool definitions (an agent turn). NULL on rows written before it was recorded. */
+    requestHadTools: boolean("request_had_tools"),
     retries: integer("retries").notNull().default(0),
 
     inputTokens: integer("input_tokens"),

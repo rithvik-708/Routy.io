@@ -47,7 +47,7 @@ The first source that is present wins:
 | `initial` | First preferred model chosen for the session |
 | `retain` | The preferred model was kept |
 | `switch` | Adaptive switch for a stated reason (see below) |
-| `forced_switch` | The preferred model could not be used: health, a hard constraint, a pre-response fallback, or its previous agent turn was cut off at `max_tokens` |
+| `forced_switch` | The preferred model could not be used: health, a hard constraint, a pre-response fallback, its previous agent turn was cut off at `max_tokens`, or its previous turn failed after the stream started |
 | `no_affinity` | Session tracked; affinity disabled or explicit model |
 | `no_anchor` | Tool-less request before the session has a model |
 | `unavailable` | Session store unreadable or at capacity; routed per request |
@@ -89,18 +89,28 @@ These values were set from first principles before any v2 benchmark run, and wer
 
 ### Replies cut off at max_tokens
 
-A reasoning model can spend the whole `max_tokens` budget thinking and stop with `finish_reason: "length"` and no tool call (v2 holdout, 2026-12-07: minimax did this on every h04 run). The reply has already been streamed, so Routy can't retry it. Instead it reacts on the next turn:
+A reasoning model can spend the whole `max_tokens` budget thinking and stop with `finish_reason: "length"` and no tool call (v2 holdout, 2026-12-07: minimax did this on every h04 run). A streamed reply has already been delivered, so Routy can't retry it; a non-streaming reply is replaced before responding by the truncation fallback (see below). Across sessions, every cut-off also lowers that model's routing quality through its cut-off rate ([ROUTING_ARCHITECTURE.md](ROUTING_ARCHITECTURE.md)). Within a session, Routy reacts on the next turn:
 
 - A turn counts as cut off only if the request carried tools (an agent turn), succeeded, ended with `finish_reason: "length"`, and returned no tool calls. A cut-off side request (for example title generation with a small `max_tokens`) never moves the session. Routy never changes the client's `max_tokens`.
 - If the session's most recent turn (client disconnects skipped) was cut off on the preferred model, the next turn is a `forced_switch` with reason `length_truncation`, in **strict and adaptive** alike. Dwell and cooldown don't apply, as with any forced switch. The target is the best-ranked eligible model that wasn't itself cut off in the recent window.
 - If every eligible alternative was also cut off, the current model is kept (`retain`, reason `length_truncation_no_alternative`).
-- In adaptive mode, a model that was cut off within the recent window (`recentWindow`, 8 turns) is never a `quality_advantage` target, so the session doesn't switch straight back to it.
-- Affinity `disabled` and explicit-model requests are not affected: request-level routing has no memory of the previous turn.
+- In adaptive mode, a model that was cut off within the recent window (`recentWindow`, 8 turns) is never a `quality_advantage` target, so the session doesn't switch straight back to it. This includes models whose cut-off reply the truncation fallback discarded (recorded on the turn as `cutOffDiscarded`).
+- Affinity `disabled` gets no session switch. Request-level routing still learns from the cut-off rate, so the model may change through the normal ranking. Explicit-model requests are never switched.
 - The rule is a boolean (`session.switching.switchOnTruncation`, default `true`); it has no tuned threshold.
+
+### Failures after the stream started
+
+A streamed turn can fail after output has reached the client: the upstream stalls past the idle timeout, the connection drops, or the upstream reports an error mid-stream. Routy can't replace a response that is already partly delivered, so the client receives an in-band error and typically retries the turn. Routy makes that retry go elsewhere:
+
+- A turn counts as a mid-stream failure if it was streamed, output had started, and it failed with a provider error (`provider_timeout`, `provider_network_error`, `provider_unavailable`, …). Client disconnects and request errors never count. Failures **before** output started are pre-response failures, handled by fallback instead.
+- If the session's most recent turn (client disconnects skipped) failed mid-stream on the preferred model, the next turn is a `forced_switch` with reason `mid_stream_failure`, in **strict and adaptive** alike. The target is the best-ranked eligible model that hasn't itself failed mid-stream or been cut off in the recent window.
+- If there is no such model, the current model is kept (`retain`, reason `mid_stream_failure_no_alternative`).
+- In adaptive mode, a model that failed mid-stream within the recent window is never a `quality_advantage` target.
+- The rule is a boolean (`session.switching.switchOnMidStreamFailure`, default `true`).
 
 ### Interaction with fallback
 
-If pre-response fallback runs a different model, the **executed** model becomes the session's preferred model (`forced_switch`, reason `fallback:<error code>`). The failure counts against the original model.
+If pre-response fallback runs a different model, the **executed** model becomes the session's preferred model (`forced_switch`, reason `fallback:<error code>`). The failure counts against the original model. For the truncation fallback the reason is `fallback:length_truncation`, and the discarded reply counts towards the original model's cut-off rate instead of against its reliability.
 
 ## Task lifecycle phase
 

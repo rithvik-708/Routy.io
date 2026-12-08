@@ -5,7 +5,7 @@ import type { ModelRegistry } from "../models/model-registry.js";
 import type { ModelConfig } from "../models/model.types.js";
 import type { ProviderHealthTracker } from "../providers/health-tracker.js";
 import type { ProviderRegistry } from "../providers/provider-registry.js";
-import type { LLMProvider } from "../providers/provider.interface.js";
+import type { LLMProvider, ProviderCallOptions } from "../providers/provider.interface.js";
 import type { InferenceTracker } from "./inference.tracker.js";
 import type {
   ChatMessage,
@@ -51,6 +51,11 @@ export interface InferenceServiceDeps {
 }
 
 const MAX_RETRY_DELAY_MS = 10_000;
+
+/** Provider call options, with the model's own timeouts when it configures any. */
+function callOptions(p: PreparedInference, tracker: InferenceTracker, signal: AbortSignal): ProviderCallOptions {
+  return { signal, requestId: tracker.requestId, ...(p.model.timeouts ? { timeouts: p.model.timeouts } : {}) };
+}
 
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -172,7 +177,7 @@ export class InferenceService {
     for (let attempt = 0; ; attempt++) {
       tracker.markUpstreamStart();
       try {
-        const res = await provider.generate(p.normalized, { signal, requestId: tracker.requestId });
+        const res = await provider.generate(p.normalized, callOptions(p, tracker, signal));
         tracker.markUpstreamEnd();
         this.recordSuccess(p);
         tracker.upstreamStatus = res.upstreamStatus;
@@ -216,7 +221,7 @@ export class InferenceService {
     const toolCallIndexes = new Set<number>();
     tracker.markUpstreamStart();
     try {
-      for await (const ev of provider.stream(p.normalized, { signal, requestId: tracker.requestId })) {
+      for await (const ev of provider.stream(p.normalized, callOptions(p, tracker, signal))) {
         switch (ev.type) {
           case "start":
             tracker.upstreamStatus = ev.upstreamStatus;

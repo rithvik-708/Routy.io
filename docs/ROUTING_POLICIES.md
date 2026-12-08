@@ -125,6 +125,7 @@ utility =  wq · mult[complexity] · quality
 ```
 
 - `norm*` is min–max normalised over the eligible candidates.
+- `quality` is the estimate after the cut-off adjustment: multiplied by `1 − cut-off rate` of the model's recent agent turns (see [ROUTING_ARCHITECTURE.md](ROUTING_ARCHITECTURE.md)). `quality_first` ranks on the same adjusted score.
 - Missing quality is imputed as the **minimum** known value, never a maximum.
 - If no candidate has any quality data, the strategy falls back to a safe order: `safeDefaultModel` if eligible, then lowest latency.
 
@@ -182,10 +183,12 @@ also be listed in `allowedStrategies`. See [RESEARCH_MODEL_INTEGRATION.md](RESEA
 | `safeDefaultModel` | `nim-laguna-xs` (shipped) | Used when routing itself fails, and by the safe fallback order |
 | `routingTimeoutMs` | 250 | Bounds async routing work |
 | `fallback.enabled` / `maxAttempts` | true / 1 | Pre-response fallback to the next-ranked candidate; `maxAttempts` also caps `routing.fallback_models` |
+| `fallback.onTruncation` | true | Non-streaming agent turns: discard a reply cut off at the token limit and try the next-ranked candidate (within `maxAttempts`). Never changes `max_tokens` |
 | `health.cooldownMs` | 30000 | How long a `down` model is excluded before half-open |
 | `quality.tierScores` | small .55 / medium .65 / large .75 | **Provisional heuristic priors**, not measured correctness |
 | `quality.minSamples` / `priorStrength` | 3 / 2 | Backoff threshold and smoothing for benchmark scores |
-| `stats.windowHours` / `refreshMs` / `minSamples` | 168 / 60000 / 5 | Historical aggregates used for latency and output length |
+| `quality.truncationAdjustment.enabled` | true | Scale quality by `1 − cut-off rate` once a model has `stats.minSamples` agent turns (category rate first, then overall). Boolean: no tuned threshold |
+| `stats.windowHours` / `refreshMs` / `minSamples` | 168 / 60000 / 5 | Historical aggregates used for latency, output length and cut-off rates |
 | `models.<id>.tier` / `fallbackLatencyMs` | per model | Tier prior and the latency used before history exists |
 | `complexity.weights` / `thresholds` | see schema | Transparent complexity score |
 

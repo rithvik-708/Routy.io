@@ -64,6 +64,17 @@ describe("opt-in fallback for explicit models (routing.fallback_models)", () => 
     expect(app.routingStats.snapshot().models.get("nim-test")!.successRate).toBeLessThan(1);
   });
 
+  it("serves the requested model's cut-off agent reply instead of falling back (provider failures only)", async () => {
+    const cutOff = (_r: unknown, res: Res) =>
+      sendJson(res, 200, completion({ content: "", finish: "length", usage: { prompt_tokens: 100, completion_tokens: 4096 } }));
+    upstream.setHandlers(cutOff, ok);
+    const res = await post(app, { model: "nim-test", messages: hi, tools: TOOLS, routing: { fallback_models: ["oai-test"] } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-routy-model")).toBe("nim-test");
+    expect(((await res.json()) as any).choices[0].finish_reason).toBe("length");
+    expect(upstream.requests).toHaveLength(1);
+  });
+
   it("does not use the fallbacks when the requested model succeeds", async () => {
     upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "primary" })));
     const res = await post(app, { model: "nim-test", messages: hi, routing: { fallback_models: ["oai-test"] } });

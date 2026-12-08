@@ -143,9 +143,21 @@ export interface LatencyEstimate {
 }
 
 export interface QualityEstimate {
+  /** The score routing uses: the source's score, after the cut-off adjustment when there is one. */
   score: number;
   source: "benchmark_dev_category" | "benchmark_dev_overall" | "tier_heuristic" | "predictor";
   sampleCount: number;
+  /** Present when `score` was scaled by the model's recent cut-off rate. */
+  truncation?: QualityTruncationAdjustment;
+}
+
+export interface QualityTruncationAdjustment {
+  /** The source's score before the adjustment. */
+  rawScore: number;
+  rate: number;
+  sampleCount: number;
+  /** Which cut-off rate was used: the request's task category, or the model overall. */
+  scope: "category" | "model";
 }
 
 export type Availability = "available" | "degraded" | "unavailable";
@@ -207,6 +219,11 @@ export interface CandidateEvaluation {
   estimatedOutputTokens?: number;
   qualityScore?: number;
   qualitySource?: QualityEstimate["source"];
+  /** Quality before the cut-off adjustment, and the cut-off rate used (when adjusted). */
+  qualityRawScore?: number;
+  truncationRate?: number;
+  truncationSampleCount?: number;
+  truncationScope?: "category" | "model";
   utilityScore?: number;
   rank?: number;
   components?: ScoreComponents;
