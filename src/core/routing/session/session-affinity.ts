@@ -46,8 +46,9 @@ const levelIndex = (l: string | null) => (l === null ? -1 : (COMPLEXITY_LEVELS a
 /**
  * Strategy-specific advantage of `alt` over `cur`, in the strategy's own units:
  * balanced/research use their utility; quality_first the quality estimate;
- * cheapest the relative known-cost saving. Null when not comparable (e.g. unknown
- * cost, safe-order fallback without utilities): no quality-driven switch then.
+ * cheapest the relative saving on verified prices, else on the declared relative cost
+ * when neither model is priced. Null when not comparable (e.g. unknown cost, mixed
+ * bases, safe-order fallback without utilities): no quality-driven switch then.
  */
 export function strategyAdvantage(strategy: string, alt: RankedCandidate, cur: RankedCandidate, cands: Map<string, ModelCandidate>): number | null {
   if (strategy === "quality_first") {
@@ -56,10 +57,17 @@ export function strategyAdvantage(strategy: string, alt: RankedCandidate, cur: R
     return a !== undefined && c !== undefined ? round(a - c) : null;
   }
   if (strategy === "cheapest") {
-    const a = cands.get(alt.modelId)?.cost;
-    const c = cands.get(cur.modelId)?.cost;
-    if (!a?.known || !c?.known || a.expectedUsd === undefined || c.expectedUsd === undefined || c.expectedUsd <= 0) return null;
-    return round((c.expectedUsd - a.expectedUsd) / c.expectedUsd);
+    const a = cands.get(alt.modelId);
+    const c = cands.get(cur.modelId);
+    // Relative saving on the same cost basis the strategy ranked by: verified prices, else
+    // the declared relative cost when neither model has a price. Never across bases.
+    if (a?.cost.known && c?.cost.known && a.cost.expectedUsd !== undefined && c.cost.expectedUsd !== undefined && c.cost.expectedUsd > 0) {
+      return round((c.cost.expectedUsd - a.cost.expectedUsd) / c.cost.expectedUsd);
+    }
+    if (a && c && !a.cost.known && !c.cost.known && a.costProxy && c.costProxy && c.costProxy.units > 0) {
+      return round((c.costProxy.units - a.costProxy.units) / c.costProxy.units);
+    }
+    return null;
   }
   if (alt.utility !== undefined && cur.utility !== undefined) return round(alt.utility - cur.utility);
   return null;

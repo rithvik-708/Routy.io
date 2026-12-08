@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NoEligibleModelError } from "../../../src/core/routing/routing.engine.js";
+import { NoEligibleModelError, StrategyUnavailableError } from "../../../src/core/routing/routing.engine.js";
 import type { QualityScoresFile } from "../../../src/core/routing/quality/quality-store.js";
 import { FIXTURE_MODELS, makeEngine, price, req, TOOLS } from "./helpers.js";
 
@@ -127,15 +127,48 @@ describe("strategies", () => {
     expect(d.estimatedCostUsd).toBeGreaterThan(0);
   });
 
-  it("cheapest says so when no price is known, and uses the safe order", async () => {
-    const models = FIXTURE_MODELS.map((m) => ({ ...m, pricing: null }));
-    const { engine } = makeEngine({ models, config: { models: {}, safeDefaultModel: "large" } });
-    const d = await engine.decide(req("hi"), { mode: "intelligent", strategy: "cheapest", decisionId: "rd_t" });
-    expect(d.selectedModel).toBe("large");
-    expect(d.costKnown).toBe(false);
-    expect(d.estimatedCostUsd).toBeUndefined();
-    expect(d.reasons.join(" ")).toContain("cheapest is undefined");
-    expect(d.strategy).toContain("safe_order");
+  // Issue #6 (R-06): without prices, cheapest used to serve the safe default model ("always laguna").
+  describe("cheapest without verified prices", () => {
+    const unpriced = FIXTURE_MODELS.map((m) => ({ ...m, pricing: null }));
+
+    it("refuses instead of serving the safe default when nothing has a price or a declared relative cost", async () => {
+      const { engine } = makeEngine({ models: unpriced, config: { models: {}, safeDefaultModel: "large" } });
+      const err = await engine.decide(req("hi"), { mode: "intelligent", strategy: "cheapest", decisionId: "rd_t" }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(StrategyUnavailableError);
+      expect(err).toBeInstanceOf(NoEligibleModelError);
+      expect((err as StrategyUnavailableError).strategy).toBe("cheapest");
+      expect((err as StrategyUnavailableError).detail).toMatch(/has verified pricing or a declared relativeCost/);
+      expect((err as StrategyUnavailableError).evaluations.length).toBeGreaterThan(0);
+    });
+
+    it("ranks by the declared relative cost times the request's estimated tokens, labelled as a proxy", async () => {
+      const { engine } = makeEngine({
+        models: unpriced,
+        config: { safeDefaultModel: "large", models: { small: { tier: "small", relativeCost: 3 }, medium: { tier: "medium", relativeCost: 1 }, large: { tier: "large", relativeCost: 10 } } },
+      });
+      const d = await engine.decide(req("hi"), { mode: "intelligent", strategy: "cheapest", decisionId: "rd_t" });
+      expect(d.selectedModel).toBe("medium");
+      expect(d.strategy).toBe("cheapest (effective: cheapest:relative_cost)");
+      expect(d.ranking.slice(0, 3)).toEqual(["medium", "small", "large"]);
+      expect(d.costKnown).toBe(false);
+      expect(d.estimatedCostUsd).toBeUndefined();
+      expect(d.reasons.join(" ")).toContain("a proxy, not a price");
+      const ev = evalOf(d, "medium");
+      expect(ev.relativeCost).toBe(1);
+      expect(ev.costProxyUnits).toBeGreaterThan(0);
+      expect(evalOf(d, "large").costProxyUnits).toBeCloseTo(ev.costProxyUnits * 10, 2);
+      // Models with neither a price nor a declared relative cost rank after the declared ones.
+      expect(d.ranking.indexOf("unpriced")).toBeGreaterThan(2);
+    });
+
+    it("prefers verified prices over declared relative costs, never mixing the two bases", async () => {
+      const models = FIXTURE_MODELS.map((m) => (m.id === "large" ? m : { ...m, pricing: null }));
+      const { engine } = makeEngine({ models, config: { models: { small: { relativeCost: 0.001 }, large: { tier: "large" } } } });
+      const d = await engine.decide(req("hi"), { mode: "intelligent", strategy: "cheapest", decisionId: "rd_t" });
+      expect(d.selectedModel).toBe("large");
+      expect(d.strategy).toBe("cheapest");
+      expect(d.ranking.indexOf("small")).toBe(1); // the declared proxy orders the unpriced rest
+    });
   });
 
   it("quality_first picks the best quality and flags tier heuristics as provisional", async () => {
@@ -234,7 +267,7 @@ describe("strategies", () => {
       providerModelId: id,
       capabilities: { streaming: true, toolCalling: true, jsonMode: false },
     }));
-    const { engine } = makeEngine({ models, config: { models: { "a-twin": { tier: "small" }, "b-twin": { tier: "small" } } } });
+    const { engine } = makeEngine({ models, config: { models: { "a-twin": { tier: "small", relativeCost: 1 }, "b-twin": { tier: "small", relativeCost: 1 } } } });
     for (const strategy of ["balanced", "cheapest", "quality_first"]) {
       const d = await engine.decide(req("hi"), { mode: "intelligent", strategy, decisionId: "rd_t" });
       expect(d.selectedModel).toBe("a-twin");

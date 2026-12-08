@@ -172,7 +172,7 @@ export function registerSessionExplainRoute(app: FastifyInstance, deps: { routin
       };
     } catch (err) {
       if (err instanceof NoEligibleModelError) {
-        const e = routing.noEligibleError(err.evaluations);
+        const e = routing.refusalError(err);
         return reply.code(e.status).send({ object: "routing.session_explanation", dry_run: true, error: { code: e.code, message: e.message }, candidates: err.evaluations });
       }
       throw toRoutyError(err);

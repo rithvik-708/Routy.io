@@ -85,6 +85,14 @@ function validateRouting(cfg: RoutingConfig, models: ModelRegistry, predictor: R
   if (cfg.safeDefaultModel && !models.find(cfg.safeDefaultModel)) {
     throw new Error(`routing.safeDefaultModel '${cfg.safeDefaultModel}' is not a configured model`);
   }
+  if (cfg.defaultStrategy === "cheapest") {
+    const rankable = models.listAll().filter((m) => m.enabled && (m.pricing !== null || cfg.models[m.id]?.relativeCost !== undefined));
+    if (rankable.length === 0) {
+      throw new Error(
+        "routing.defaultStrategy is 'cheapest' but no enabled model has verified pricing (config/models.json) or a declared relativeCost (routing config models.<id>.relativeCost): every request would be refused",
+      );
+    }
+  }
   if (cfg.defaultStrategy === "research" && !predictor.enabled) {
     throw new Error("routing.defaultStrategy is 'research' but no research predictor is configured (RESEARCH_PREDICTOR_URL)");
   }

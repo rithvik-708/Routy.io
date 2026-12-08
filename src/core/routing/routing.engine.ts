@@ -17,7 +17,7 @@ import { CheapestEligibleStrategy } from "./strategies/cheapest.strategy.js";
 import { FixedModelStrategy } from "./strategies/fixed.strategy.js";
 import { QualityFirstStrategy } from "./strategies/quality-first.strategy.js";
 import { ResearchStrategy } from "./strategies/research.strategy.js";
-import { NoEligibleCandidatesError, type RoutingStrategy } from "./strategies/routing-strategy.interface.js";
+import { NoEligibleCandidatesError, StrategyCannotRankError, type RoutingStrategy } from "./strategies/routing-strategy.interface.js";
 import type { RoutingStatsSource } from "./stats/routing-stats.js";
 
 export interface RoutingEngineDeps {
@@ -40,6 +40,21 @@ export class NoEligibleModelError extends Error {
   ) {
     super("no eligible model satisfies the request's requirements");
     this.name = "NoEligibleModelError";
+  }
+}
+
+/** The strategy refused to rank the eligible candidates (StrategyCannotRankError). Nothing is executed. */
+export class StrategyUnavailableError extends NoEligibleModelError {
+  constructor(
+    analyzed: AnalyzedRoutingRequest,
+    evaluations: CandidateEvaluation[],
+    decisionLatencyMs: number,
+    readonly strategy: string,
+    readonly detail: string,
+  ) {
+    super(analyzed, evaluations, decisionLatencyMs);
+    this.message = `routing strategy '${strategy}' cannot rank the eligible models: ${detail}`;
+    this.name = "StrategyUnavailableError";
   }
 }
 
@@ -69,7 +84,7 @@ export class RoutingEngine {
     const cfg = deps.config;
     const balanced = new BalancedStrategy(cfg.balanced, cfg.unknownCost.penalty, cfg.safeDefaultModel);
     this.strategies.set("balanced", balanced);
-    this.strategies.set("cheapest", new CheapestEligibleStrategy(cfg.safeDefaultModel));
+    this.strategies.set("cheapest", new CheapestEligibleStrategy());
     this.strategies.set("quality_first", new QualityFirstStrategy(cfg.safeDefaultModel));
     this.strategies.set("fixed", new FixedModelStrategy());
     if (deps.predictor.enabled) this.strategies.set("research", new ResearchStrategy(deps.predictor, balanced, cfg.balanced.costWeight));
@@ -135,6 +150,7 @@ export class RoutingEngine {
       selection = await withTimeout(strategy.route(analyzed, gen.candidates), this.deps.config.routingTimeoutMs);
     } catch (err) {
       if (err instanceof NoEligibleCandidatesError) throw new NoEligibleModelError(analyzed, gen.evaluations, elapsed(t0));
+      if (err instanceof StrategyCannotRankError) throw new StrategyUnavailableError(analyzed, gen.evaluations, elapsed(t0), strategy.name, err.detail);
       throw err;
     }
     if (selection.ranking.length === 0) throw new NoEligibleModelError(analyzed, gen.evaluations, elapsed(t0));

@@ -3,12 +3,14 @@
  * credentials (live, rate-limited API calls). Never part of `pnpm test`.
  *
  *   pnpm bench --split dev --strategies fixed --write-quality-scores
- *   pnpm bench --split holdout --strategies auto:balanced,auto:cheapest,auto:research,fixed --runs 2
+ *   pnpm bench --split holdout --strategies auto:balanced,auto:research,fixed --runs 2
  *
  * Options:
  *   --split dev|holdout|all        which tasks (default dev)
  *   --strategies a,b,...           fixed | fixed:<model> | auto:<strategy> | session:<strict|adaptive>[/<strategy>]
- *                                  (default fixed,auto:cheapest,auto:balanced,auto:research)
+ *                                  (default fixed,auto:balanced,auto:research). auto:cheapest needs verified
+ *                                  prices or declared relativeCost values; without them the gateway
+ *                                  refuses it (400 strategy_unavailable).
  *   --dataset v1|v2                task set (default v1). v2 = multi-turn agent tasks: every run is a
  *                                  Routy session (X-Routy-Session-ID); auto:* runs send session_affinity
  *                                  "disabled" (request-level routing), session:* runs use affinity.
@@ -54,7 +56,7 @@ const { values: args } = parseArgs({
   args: benchArgv(),
   options: {
     split: { type: "string", default: "dev" },
-    strategies: { type: "string", default: "fixed,auto:cheapest,auto:balanced,auto:research" },
+    strategies: { type: "string", default: "fixed,auto:balanced,auto:research" },
     tasks: { type: "string" },
     runs: { type: "string", default: "1" },
     "pause-ms": { type: "string", default: "30000" },
@@ -555,7 +557,7 @@ function buildNotes(
       : "This is the HOLDOUT split. Routing weights, tiers and quality scores were committed before this run (see git sha); nothing was tuned on these tasks.",
   ];
   const unpriced = [...pricing.entries()].filter(([, p]) => !p).map(([m]) => m);
-  if (unpriced.length) notes.push(`${unpriced.length}/${servableCount} servable models have no pricing (NVIDIA NIM free tier: \`pricing: null\`). Monetary cost and cost per successful task are therefore UNKNOWN, not zero; a token-count proxy is shown instead. The \`cheapest\` strategy cannot rank by price: it uses its safe fallback order (safeDefaultModel first), so \`auto:cheapest\` effectively runs the safe default model.`);
+  if (unpriced.length) notes.push(`${unpriced.length}/${servableCount} servable models have no pricing (NVIDIA NIM free tier: \`pricing: null\`). Monetary cost and cost per successful task are therefore UNKNOWN, not zero; a token-count proxy is shown instead. The \`cheapest\` strategy ranks by verified prices, else by operator-declared \`relativeCost\` values (a proxy, not money), and is refused (400 strategy_unavailable) when the eligible models have neither.`);
   if (skipped.some((s) => s.strategy === "auto:research")) notes.push("Research-model routing was not run: no predictor is deployed (docs/RESEARCH_MODEL_INTEGRATION.md). No numbers are reported for it.");
   if (!loadedDataset) notes.push("The gateway had no benchmark quality scores loaded: routed strategies used provisional tier heuristics.");
   const mismatched = tasks.filter((t) => cls.get(t.id) && t.category !== cls.get(t.id)!.category);

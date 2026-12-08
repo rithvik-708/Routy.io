@@ -24,7 +24,7 @@ on:
         default: "dev"
       strategies:
         description: "Comma-separated strategies, e.g. fixed,auto:balanced,session:adaptive"
-        default: "fixed,auto:balanced,auto:cheapest,auto:quality_first,session:strict,session:adaptive"
+        default: "fixed,auto:balanced,auto:quality_first,session:strict,session:adaptive"
       runs:
         description: "Runs per task"
         default: "1"

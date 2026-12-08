@@ -49,6 +49,13 @@ const modelRoutingSchema = z
     tier: z.string().min(1).optional(),
     /** Latency used until enough historical observations exist. */
     fallbackLatencyMs: z.number().positive().optional(),
+    /**
+     * Operator-declared relative cost per token (unitless, compared only between models),
+     * for models without verified pricing. A declared proxy, never a price: the cheapest
+     * strategy ranks by it when no eligible model has a verified price, and it is never
+     * reported as money.
+     */
+    relativeCost: z.number().positive().optional(),
   })
   .strict();
 

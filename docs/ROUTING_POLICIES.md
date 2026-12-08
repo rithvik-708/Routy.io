@@ -149,12 +149,29 @@ See [BENCHMARKING.md](BENCHMARKING.md).
 
 ### `cheapest`
 
-Lowest **known** estimated cost first, and candidates with unknown cost last. When no
-candidate has pricing (the current NIM-only deployment), cheapest is undefined. The
-strategy says so in its reasons and uses the safe fallback order (`safeDefaultModel`,
-then latency, then id). In this deployment it therefore picks `safeDefaultModel`
-(`nim-laguna-xs`) whenever that model is eligible. `auto:cheapest` behaves like
-fixed `nim-laguna-xs`, not like a price-based choice.
+Ranks the eligible candidates by the best cost basis available, never mixing bases:
+
+1. **Verified prices.** Lowest estimated cost in USD first; candidates without a price rank
+   after every priced one (unknown is never treated as cheap).
+2. **Declared relative cost.** When no eligible candidate has a price, Routy ranks by
+   `relativeCost` (routing config `models.<id>.relativeCost`) times the request's estimated
+   input and output tokens. This is an operator-declared **proxy, not a price**: it is never
+   reported as money, the decision's strategy reads `cheapest:relative_cost`, and each
+   candidate evaluation records `relativeCost` and `costProxyUnits`. Candidates without one
+   rank last.
+3. **Neither.** The request is refused with `400 strategy_unavailable` (type `routing_error`,
+   param `routing.strategy`) and nothing is executed.
+
+**Decision (issue #6):** before this, step 3 fell back to the safe order, so with no prices
+`auto:cheapest` always served `safeDefaultModel` (`nim-laguna-xs`) under the cheapest label.
+A token-count proxy was considered and rejected: a 550B and a 30B model are not priced alike
+per token, so fewest tokens is not cheapest.
+
+The shipped configuration declares **no** `relativeCost` and the NIM models have no prices,
+so `cheapest` is refused until an operator adds verified prices (`config/models.json`) or
+relative costs. Routy refuses to start with `defaultStrategy: "cheapest"` when no enabled
+model has either. In sessions, the cheapest switching margin compares models on the same
+basis (prices, else relative costs) and never across bases.
 
 ### `quality_first`
 
@@ -190,6 +207,7 @@ also be listed in `allowedStrategies`. See [RESEARCH_MODEL_INTEGRATION.md](RESEA
 | `quality.truncationAdjustment.enabled` | true | Scale quality by `1 − cut-off rate` once a model has `stats.minSamples` agent turns (category rate first, then overall). Boolean: no tuned threshold |
 | `stats.windowHours` / `refreshMs` / `minSamples` | 168 / 60000 / 5 | Historical aggregates used for latency, output length and cut-off rates |
 | `models.<id>.tier` / `fallbackLatencyMs` | per model | Tier prior and the latency used before history exists |
+| `models.<id>.relativeCost` | none | Operator-declared relative cost per token for unpriced models (a proxy, never money); used by `cheapest` when no eligible model has a verified price |
 | `complexity.weights` / `thresholds` | see schema | Transparent complexity score |
 
 ## Quality scores (`config/quality-scores.json`)

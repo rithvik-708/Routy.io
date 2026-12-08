@@ -1,7 +1,7 @@
 import type { Logger } from "../../observability/logger.js";
 import type { RoutingTelemetryRecord, RoutingTelemetryService } from "../../observability/routing-telemetry.service.js";
 import type { RequestTelemetry } from "../../observability/telemetry.service.js";
-import { invalidRoutingControl, noEligibleModel, type RoutyError } from "../../utils/errors.js";
+import { invalidRoutingControl, noEligibleModel, strategyUnavailable, type RoutyError } from "../../utils/errors.js";
 import { newDecisionId } from "../../utils/ids.js";
 import type { InferenceTracker } from "../inference/inference.tracker.js";
 import { isMidStreamFailure } from "../inference/stream-failure.js";
@@ -12,7 +12,10 @@ import type { ModelRegistry } from "../models/model-registry.js";
 import type { ModelConfig } from "../models/model.types.js";
 import { clipReasons } from "./decision/decision-builder.js";
 import type { FallbackStep } from "./reliability/routing-fallback.js";
-import { NoEligibleModelError, type RoutingEngine } from "./routing.engine.js";
+import { NoEligibleModelError, StrategyUnavailableError, type RoutingEngine } from "./routing.engine.js";
+
+/** routing_decisions.routing_error for a decision that executed nothing. */
+const refusalCode = (err: NoEligibleModelError) => (err instanceof StrategyUnavailableError ? "strategy_unavailable" : "no_eligible_model");
 import type { CandidateEvaluation, ClientRoutingControls, RoutingConstraints, RoutingDecision, RoutingMode, RoutingRequest, TaskCategory } from "./routing.types.js";
 import { PROVIDER_FAILURE_CODES, type RoutingStatsSource } from "./stats/routing-stats.js";
 import type { SessionLease, SessionManager, SessionUnavailableReason } from "../sessions/session-manager.js";
@@ -361,7 +364,7 @@ export class RoutingService {
       return { decision, models: models.slice(0, maxModels), routingError: null };
     } catch (err) {
       if (err instanceof NoEligibleModelError) {
-        const routyErr = this.noEligibleError(err.evaluations);
+        const routyErr = this.refusalError(err);
         this.recordNotExecuted(input, resolved, err, routyErr, session);
         throw routyErr;
       }
@@ -495,7 +498,7 @@ export class RoutingService {
             // An opt-in fallback model may have served the request instead of the requested one.
             executedModel: t.resolvedModel ?? actualModelId,
             shadowBaselineModel: actualModelId,
-            routingError: d instanceof Error ? (d instanceof NoEligibleModelError ? "no_eligible_model" : `${d.name}: ${d.message}`.slice(0, 300)) : null,
+            routingError: d instanceof Error ? (d instanceof NoEligibleModelError ? refusalCode(d) : `${d.name}: ${d.message}`.slice(0, 300)) : null,
             fallbackChain: steps,
             outcome: t,
             noEligible: d instanceof NoEligibleModelError ? d : undefined,
@@ -576,6 +579,11 @@ export class RoutingService {
       .sort((a, b) => (a.id === safeId ? -1 : b.id === safeId ? 1 : a.id < b.id ? -1 : 1));
   }
 
+  /** The client-facing error for a decision that executes nothing: no eligible model, or a strategy that cannot rank. */
+  refusalError(err: NoEligibleModelError): RoutyError {
+    return err instanceof StrategyUnavailableError ? strategyUnavailable(err.strategy, err.detail) : this.noEligibleError(err.evaluations);
+  }
+
   noEligibleError(evaluations: CandidateEvaluation[]): RoutyError {
     const counts = new Map<string, number>();
     for (const ev of evaluations) for (const r of ev.rejectionReasons) counts.set(r, (counts.get(r) ?? 0) + 1);
@@ -594,7 +602,7 @@ export class RoutingService {
           resolved,
           decision: null,
           executedModel: null,
-          routingError: "no_eligible_model",
+          routingError: refusalCode(err),
           fallbackChain: [],
           outcome: null,
           noEligible: err,
