@@ -47,7 +47,7 @@ The first source that is present wins:
 | `initial` | First preferred model chosen for the session |
 | `retain` | The preferred model was kept |
 | `switch` | Adaptive switch for a stated reason (see below) |
-| `forced_switch` | The preferred model could not be used: health, a hard constraint, a pre-response fallback, or its previous agent turn was cut off at `max_tokens` |
+| `forced_switch` | The preferred model could not be used: health, a hard constraint, a pre-response fallback, its previous agent turn was cut off at `max_tokens`, or its previous turn failed after the stream started |
 | `no_affinity` | Session tracked; affinity disabled or explicit model |
 | `no_anchor` | Tool-less request before the session has a model |
 | `unavailable` | Session store unreadable or at capacity; routed per request |
@@ -97,6 +97,16 @@ A reasoning model can spend the whole `max_tokens` budget thinking and stop with
 - In adaptive mode, a model that was cut off within the recent window (`recentWindow`, 8 turns) is never a `quality_advantage` target, so the session doesn't switch straight back to it.
 - Affinity `disabled` and explicit-model requests are not affected: request-level routing has no memory of the previous turn.
 - The rule is a boolean (`session.switching.switchOnTruncation`, default `true`); it has no tuned threshold.
+
+### Failures after the stream started
+
+A streamed turn can fail after output has reached the client: the upstream stalls past the idle timeout, the connection drops, or the upstream reports an error mid-stream. Routy can't replace a response that is already partly delivered, so the client receives an in-band error and typically retries the turn. Routy makes that retry go elsewhere:
+
+- A turn counts as a mid-stream failure if it was streamed, output had started, and it failed with a provider error (`provider_timeout`, `provider_network_error`, `provider_unavailable`, …). Client disconnects and request errors never count. Failures **before** output started are pre-response failures, handled by fallback instead.
+- If the session's most recent turn (client disconnects skipped) failed mid-stream on the preferred model, the next turn is a `forced_switch` with reason `mid_stream_failure`, in **strict and adaptive** alike. The target is the best-ranked eligible model that hasn't itself failed mid-stream or been cut off in the recent window.
+- If there is no such model, the current model is kept (`retain`, reason `mid_stream_failure_no_alternative`).
+- In adaptive mode, a model that failed mid-stream within the recent window is never a `quality_advantage` target.
+- The rule is a boolean (`session.switching.switchOnMidStreamFailure`, default `true`).
 
 ### Interaction with fallback
 

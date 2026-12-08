@@ -58,6 +58,8 @@ export interface TurnRecord {
   action: SessionAction | null;
   /** See SessionTurn.truncated. */
   truncated?: boolean;
+  /** See SessionTurn.midStreamFailure. */
+  midStreamFailure?: boolean;
 }
 
 class TimeoutError extends Error {}
@@ -401,6 +403,7 @@ export class SessionManager {
       phase: t.phase,
       action: t.action,
       ...(t.truncated ? { truncated: true } : {}),
+      ...(t.midStreamFailure ? { midStreamFailure: true } : {}),
     });
     if (s.recent.length > this.opts.config.recentWindow) s.recent.splice(0, s.recent.length - this.opts.config.recentWindow);
     this.scheduleSave(s);

@@ -81,6 +81,21 @@ export function toRoutingInput(requestId: string, body: ChatCompletionRequest, r
   };
 }
 
+/**
+ * Read a provider stream up to and including its first data event (anything after the
+ * initial `start`), so the caller can still fall back while nothing has been sent.
+ * Events read so far are returned for replay; `done` means the stream already ended.
+ */
+async function untilFirstData(ev: AsyncGenerator<NormalizedStreamEvent>): Promise<{ buffered: NormalizedStreamEvent[]; done: boolean }> {
+  const buffered: NormalizedStreamEvent[] = [];
+  for (;;) {
+    const next = await ev.next();
+    if (next.done) return { buffered, done: true };
+    buffered.push(next.value);
+    if (next.value.type !== "start") return { buffered, done: false };
+  }
+}
+
 export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCompletionsRouteDeps): void {
   app.post("/v1/chat/completions", async (request: FastifyRequest, reply: FastifyReply) => {
     const tracker = new InferenceTracker(request.id, deps.telemetry);
@@ -190,23 +205,26 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
     // ---- Streaming -------------------------------------------------------------------
     let prepared: PreparedInference;
     let events: AsyncGenerator<NormalizedStreamEvent>;
-    let first: IteratorResult<NormalizedStreamEvent>;
+    let buffered: NormalizedStreamEvent[];
+    let upstreamDone: boolean;
     try {
-      // Wait for the upstream to accept the request before committing to a 200 SSE
-      // response, so pre-stream failures still get a proper HTTP status (and, in
-      // intelligent mode, can fall back to another model: nothing was sent yet).
+      // Commit to a 200 SSE response only once the upstream has produced its first data
+      // event, not as soon as it sends headers. Until then nothing has reached the client,
+      // so a failure or a stall still gets a proper HTTP status and, in intelligent mode,
+      // can fall back to another model.
       const { result } = await executeWithFallback(
         attemptModels,
         async (model, i) => {
           const p = prepareAttempt(model, i);
           const ev = deps.inference.stream(p, tracker, client.signal);
-          return { p, ev, first: await ev.next() };
+          return { p, ev, ...(await untilFirstData(ev)) };
         },
         { signal: client.signal, enabled: fallbackEnabled, onFallback: (s) => (chain.push(s), onFallback(s)) },
       );
       prepared = result.p;
       events = result.ev;
-      first = result.first;
+      buffered = result.buffered;
+      upstreamDone = result.done;
       if (plan && routing) deps.routing!.noteFallbackForHeaders(session, routing, plan, chain, prepared.model.id);
     } catch (err) {
       const e = toRoutyError(err);
@@ -224,11 +242,13 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
       includeUsage: body.stream_options?.include_usage === true,
     });
     sse.open(routyHeaders(request.id, prepared, routing, session));
+    // Bytes are going to the client: from here a failure can only be reported in-band.
+    tracker.metadata["stream"] = { outputStarted: true };
     try {
-      if (!first.done) {
-        for (const chunk of serializer.serialize(first.value)) {
-          await sse.send(chunk);
-        }
+      for (const ev of buffered) {
+        for (const chunk of serializer.serialize(ev)) await sse.send(chunk);
+      }
+      if (!upstreamDone) {
         for await (const ev of events) {
           if (sse.isClosed) break;
           for (const chunk of serializer.serialize(ev)) await sse.send(chunk);

@@ -259,3 +259,45 @@ describe("session affinity: cut off at max_tokens", () => {
     expect(outcome).toMatchObject({ action: "forced_switch", reasonCode: "model_down" });
   });
 });
+
+// Issue #4 (R-04): a stream that fails after output reached the client cannot be recovered in
+// place, so the next turn (the client's retry) must go to another model.
+describe("session affinity: mid-stream failure", () => {
+  const M = (over: Partial<SessionRoutingContext>) => ctx({ lastTurnMidStreamFailure: true, midStreamFailedModels: ["a"], ...over });
+
+  it("forces a switch away from the model that failed mid-stream (adaptive)", () => {
+    const { ranking, outcome } = applySessionAffinity(input(R(["a", 3], ["b", 2]), { ctx: M({}) }));
+    expect(outcome).toMatchObject({ action: "forced_switch", reasonCode: "mid_stream_failure", selectedModel: "b", previousModel: "a", commit: true });
+    expect(ranking[0]!.modelId).toBe("b");
+  });
+
+  it("forces the switch under strict affinity too, ignoring dwell and cooldown", () => {
+    const { outcome } = applySessionAffinity(input(R(["a", 3], ["b", 2]), { ctx: M({ affinity: "strict", turnsOnCurrentModel: 0, turnsSinceSwitch: 0 }) }));
+    expect(outcome).toMatchObject({ action: "forced_switch", reasonCode: "mid_stream_failure", selectedModel: "b" });
+  });
+
+  it("skips models that also failed mid-stream or were cut off in this session", () => {
+    const { outcome } = applySessionAffinity(input(R(["a", 4], ["b", 3], ["c", 2], ["d", 1]), { ctx: M({ midStreamFailedModels: ["a", "b"], truncatedModels: ["c"] }) }));
+    expect(outcome).toMatchObject({ action: "forced_switch", selectedModel: "d" });
+  });
+
+  it("keeps the current model when there is no other usable model", () => {
+    const { ranking, outcome } = applySessionAffinity(input(R(["b", 2], ["a", 1]), { ctx: M({ midStreamFailedModels: ["a", "b"] }) }));
+    expect(outcome).toMatchObject({ action: "retain", reasonCode: "mid_stream_failure_no_alternative", selectedModel: "a", commit: false });
+    expect(ranking[0]!.modelId).toBe("a");
+  });
+
+  it("adaptive never switches back to a model that failed mid-stream within the recent window", () => {
+    const { outcome } = applySessionAffinity(
+      input(R(["a", 5], ["b", 1]), { ctx: ctx({ currentModel: "b", midStreamFailedModels: ["a"], lastTurnMidStreamFailure: false, turnsOnCurrentModel: 10, turnsSinceSwitch: 10 }) }),
+    );
+    expect(outcome).toMatchObject({ action: "retain", reasonCode: "retain_hysteresis", selectedModel: "b" });
+    expect(outcome.explanation).toContain("a failed mid-stream earlier in this session");
+  });
+
+  it("does nothing when switchOnMidStreamFailure is off", () => {
+    const off = parseRoutingConfig({ session: { switching: { switchOnMidStreamFailure: false } } }).session;
+    const { outcome } = applySessionAffinity(input(R(["a", 3], ["b", 2]), { ctx: M({ affinity: "strict" }), cfg: off }));
+    expect(outcome).toMatchObject({ action: "retain", reasonCode: "strict_affinity" });
+  });
+});

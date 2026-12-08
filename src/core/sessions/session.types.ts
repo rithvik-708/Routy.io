@@ -49,6 +49,11 @@ export interface SessionTurn {
    * with no tool calls. Optional: absent in rows written before this field existed.
    */
   truncated?: boolean;
+  /**
+   * A streaming turn that failed for a provider reason after output had reached the
+   * client (isMidStreamFailure). Optional: absent in rows written before this field existed.
+   */
+  midStreamFailure?: boolean;
 }
 
 export interface ModelSegment {

@@ -4,6 +4,7 @@ import type { RequestTelemetry } from "../../observability/telemetry.service.js"
 import { invalidRoutingControl, noEligibleModel, type RoutyError } from "../../utils/errors.js";
 import { newDecisionId } from "../../utils/ids.js";
 import type { InferenceTracker } from "../inference/inference.tracker.js";
+import { isMidStreamFailure } from "../inference/stream-failure.js";
 import type { ChatMessage, ToolChoice, ToolDefinition } from "../inference/inference.types.js";
 import { missingCapabilities, requiredCapabilities } from "../models/capabilities.js";
 import type { ModelRegistry } from "../models/model-registry.js";
@@ -172,6 +173,7 @@ export class RoutingService {
         phase: rs.phase ?? null,
         action: rs.action,
         truncated,
+        midStreamFailure: isMidStreamFailure(t),
       });
     });
     return rs;

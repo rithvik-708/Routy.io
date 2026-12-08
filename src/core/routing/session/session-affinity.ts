@@ -163,6 +163,36 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
     );
   }
 
+  // The current model's previous turn failed after output had reached the client (for
+  // example a stalled stream). That response could not be recovered in place, so the
+  // client's retry must not go back to the same model. Strict too, like a fallback.
+  const midStreamFailed = new Set(cfg.switching.switchOnMidStreamFailure ? (ctx.midStreamFailedModels ?? []) : []);
+  if (cfg.switching.switchOnMidStreamFailure && ctx.lastTurnMidStreamFailure) {
+    const target = ranking.find((r) => r.modelId !== cur && !midStreamFailed.has(r.modelId) && !truncatedModels.has(r.modelId));
+    if (target) {
+      return out(
+        {
+          action: "forced_switch",
+          selectedModel: target.modelId,
+          reasonCode: "mid_stream_failure",
+          explanation: `${cur}'s previous turn in this session failed after its response had started streaming; switched to ${target.modelId}`,
+          commit: true,
+        },
+        moveToFront(ranking, target.modelId),
+      );
+    }
+    return out(
+      {
+        action: "retain",
+        selectedModel: cur,
+        reasonCode: "mid_stream_failure_no_alternative",
+        explanation: `${cur}'s previous turn failed mid-stream, but no other eligible model that hasn't also failed in this session; keeping ${cur}`,
+        commit: false,
+      },
+      retained,
+    );
+  }
+
   if (ctx.affinity === "strict") {
     return out(
       { action: "retain", selectedModel: cur, reasonCode: "strict_affinity", explanation: `strict affinity: keeping ${cur} (eligible)${top.modelId !== cur ? `; strategy preferred ${top.modelId}` : ""}`, commit: false },
@@ -232,6 +262,7 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
 
   const blockedBy: string[] = [];
   if (cfg.switching.switchOnTruncation && truncatedModels.has(top.modelId)) blockedBy.push(`${top.modelId} was cut off at max_tokens earlier in this session`);
+  if (midStreamFailed.has(top.modelId)) blockedBy.push(`${top.modelId} failed mid-stream earlier in this session`);
   if (advantage === null) blockedBy.push("advantage not comparable for this strategy");
   else if (advantage <= threshold) blockedBy.push(`advantage ${advantage} <= margin ${threshold}`);
   if (ctx.turnsOnCurrentModel < sw.minDwellTurns) blockedBy.push(`dwell ${ctx.turnsOnCurrentModel} < ${sw.minDwellTurns} turns`);

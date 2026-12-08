@@ -129,6 +129,15 @@ const sessionConfigSchema = z
          * no tuned threshold.
          */
         switchOnTruncation: z.boolean().default(true),
+        /**
+         * When the session's previous turn on the preferred model failed mid-stream for a
+         * provider reason (stall, network error, upstream error after output had reached
+         * the client), move to another eligible model on the next turn as a forced switch
+         * (strict and adaptive), and don't switch back to a model that failed mid-stream
+         * while it is in the recent window. A mid-stream failure cannot be recovered
+         * inside the response, so this is what makes the client's retry land elsewhere.
+         */
+        switchOnMidStreamFailure: z.boolean().default(true),
         /** Consecutive turns above the latency limit that justify switching (adaptive). */
         latencyBreachTurns: z.number().int().positive().default(2),
         /** Session-level per-turn latency limit; the request's max_latency_ms takes precedence. */
