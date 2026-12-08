@@ -93,6 +93,69 @@ export const AGENT_SYSTEM_PROMPT_V2 = [
   "Do not modify existing test files unless the task asks you to write tests. When the task is done, reply with a short summary and no tool calls.",
 ].join(" ");
 
+/**
+ * Exact-text edit, as interactive coding agents offer it (issue #10): change part of a file
+ * without reproducing the rest. `old_text` must occur exactly once; otherwise nothing changes
+ * and the error says why. Appending is an edit of the file's last line.
+ */
+export const EDIT_FILE_TOOL = {
+  type: "function",
+  function: {
+    name: "edit_file",
+    description:
+      "Edit an existing UTF-8 text file by replacing one exact piece of text. `old_text` must occur exactly once in the file (include surrounding lines to make it unique); it is replaced by `new_text`. Use write_file to create a file or replace all of it.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string" },
+        old_text: { type: "string", description: "Exact text to replace, including whitespace and line breaks. Must occur exactly once." },
+        new_text: { type: "string", description: "Replacement text (may be empty to delete)." },
+      },
+      required: ["path", "old_text", "new_text"],
+    },
+  },
+} as const;
+
+/** v2 tool set with edit_file (the default since issue #10). AGENT_TOOLS_V2 stays the committed results' tool set. */
+export const AGENT_TOOLS_V2_EDIT = [AGENT_TOOLS_V2[0], AGENT_TOOLS_V2[1], AGENT_TOOLS_V2[2], EDIT_FILE_TOOL, AGENT_TOOLS_V2[3], AGENT_TOOLS_V2[4]] as const;
+
+export const AGENT_SYSTEM_PROMPT_V2_EDIT = [
+  "You are a coding agent working in a small JavaScript (ES modules, Node 24) repository.",
+  "You can only act through the provided tools: list_files, read_file, write_file, edit_file, search_files, run_tests.",
+  "Explore the repository as needed, make the requested change, and run the tests to verify your work.",
+  "Prefer edit_file for changes to existing files; use write_file for new files or full rewrites.",
+  "Do not modify existing test files unless the task asks you to write tests. When the task is done, reply with a short summary and no tool calls.",
+].join(" ");
+
+/**
+ * Agent tool sets for dataset v2 (issue #10). "edit" (default) adds edit_file; "write-only" is
+ * the tool set of the committed v2 results (whole-file write_file only). v1 always uses AGENT_TOOLS.
+ */
+export const TOOLSETS = ["edit", "write-only"] as const;
+export type Toolset = (typeof TOOLSETS)[number];
+export const DEFAULT_TOOLSET: Toolset = "edit";
+
+export function v2Toolset(toolset: Toolset): { tools: readonly unknown[]; system: string } {
+  return toolset === "edit" ? { tools: AGENT_TOOLS_V2_EDIT, system: AGENT_SYSTEM_PROMPT_V2_EDIT } : { tools: AGENT_TOOLS_V2, system: AGENT_SYSTEM_PROMPT_V2 };
+}
+
+/** Names of the tools in a tool set (OpenAI function-tool shape). */
+export function toolNames(tools: readonly unknown[]): Set<string> {
+  return new Set(tools.map((t) => (t as { function: { name: string } }).function.name));
+}
+
+export const OCCURRENCE_CAP = 1_000;
+
+/**
+ * Places where `needle` matches in `text`, overlapping ones included ("aa" matches "aaa"
+ * twice), counted up to `cap`. Overlaps count because any second match makes the edit ambiguous.
+ */
+export function occurrences(text: string, needle: string, cap = OCCURRENCE_CAP): number {
+  let n = 0;
+  for (let i = text.indexOf(needle); i !== -1 && n < cap; i = text.indexOf(needle, i + 1)) n++;
+  return n;
+}
+
 export interface AgentTurn {
   ttftMs: number | null;
   latencyMs: number;
@@ -217,7 +280,13 @@ export function findTestFiles(root: string): string[] {
     .sort();
 }
 
-export async function executeTool(task: BenchTask, root: string, call: ToolCall): Promise<string> {
+/**
+ * Execute one tool call. `offered`, when given, is the set of tool names the model was offered:
+ * a call to any other tool is answered as unknown, so a model cannot use a tool the run's tool
+ * set does not include.
+ */
+export async function executeTool(task: BenchTask, root: string, call: ToolCall, offered?: ReadonlySet<string>): Promise<string> {
+  if (offered && !offered.has(call.function.name)) return `error: unknown tool ${call.function.name}`;
   let args: Record<string, unknown> = {};
   try {
     args = call.function.arguments.trim() ? (JSON.parse(call.function.arguments) as Record<string, unknown>) : {};
@@ -242,6 +311,27 @@ export async function executeTool(task: BenchTask, root: string, call: ToolCall)
         mkdirSync(dirname(p), { recursive: true });
         writeFileSync(p, content);
         return `wrote ${content.length} chars to ${String(args["path"])}`;
+      }
+      case "edit_file": {
+        if (!task.taskType) return `error: unknown tool ${call.function.name}`;
+        const rel = String(args["path"] ?? "");
+        const p = resolveInside(root, rel);
+        const oldText = args["old_text"];
+        const newText = args["new_text"];
+        if (typeof oldText !== "string" || typeof newText !== "string") return "error: old_text and new_text must be strings";
+        if (oldText.length === 0) return "error: old_text must not be empty (use write_file to create or replace a whole file)";
+        if (!existsSync(p) || !statSync(p).isFile()) return `error: no such file: ${rel} (use write_file to create it)`;
+        const text = readFileSync(p, "utf8");
+        const n = occurrences(text, oldText);
+        if (n === 0) return `error: old_text not found in ${rel}; no change made. Read the file and copy the text exactly, including whitespace and line breaks.`;
+        if (n > 1) return `error: old_text occurs ${n >= OCCURRENCE_CAP ? `at least ${n}` : n} times in ${rel}; no change made. Include more surrounding text so it matches exactly once.`;
+        const at = text.indexOf(oldText);
+        // Slicing, not String.replace: "$&" and similar in new_text must stay literal.
+        const updated = text.slice(0, at) + newText + text.slice(at + oldText.length);
+        // An edit that shrinks an already large file is always allowed.
+        if (updated.length > MAX_WRITE && updated.length > text.length) return `error: resulting file too large (over ${MAX_WRITE} chars); no change made`;
+        writeFileSync(p, updated);
+        return `replaced 1 occurrence in ${rel} (${updated.length} chars now)`;
       }
       case "search_files":
         if (!task.taskType) return `error: unknown tool ${call.function.name}`;
@@ -301,6 +391,7 @@ export const TRUNCATION_CONTINUE_PROMPT =
 
 export async function runAgent(client: RoutyClient, task: BenchTask, workspace: string, requestBase: Record<string, unknown>, opts: AgentOptions = {}): Promise<AgentOutcome> {
   if (task.kind !== "agent") throw new Error("not an agent task");
+  const offered = toolNames(opts.tools ?? AGENT_TOOLS);
   const now = opts.now ?? (() => performance.now());
   const started = now();
   const messages: Record<string, unknown>[] = [
@@ -388,7 +479,7 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
     for (const call of r.toolCalls) {
       toolCallCount++;
       const c0 = now();
-      const result = await executeTool(task, workspace, call);
+      const result = await executeTool(task, workspace, call, offered);
       messages.push({ role: "tool", tool_call_id: call.id, content: result });
       transcript.push({ role: "tool", turn: turnNo, tool_call_id: call.id, name: call.function.name, content: result, ms: now() - c0 });
     }

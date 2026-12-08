@@ -134,12 +134,40 @@ export interface CutOffSummary {
   policies: Array<"end" | "continue">;
 }
 
+/**
+ * Why runs already in a result directory cannot be resumed with `value` for a run-wide setting,
+ * or null when they can. Records without the setting predate it and used `legacy`.
+ */
+function settingConflict(previous: RunRecord[], flag: string, value: string, get: (r: RunRecord) => string | undefined, legacy: string): string | null {
+  const other = [...new Set(previous.map((r) => get(r) ?? legacy))].filter((v) => v !== value);
+  if (other.length === 0) return null;
+  return `its runs used ${flag} ${other.join(", ")}, but this run uses ${value}; one result directory must use one ${flag} value. Pass ${flag} ${other[0]} to resume it.`;
+}
+
 /** Why runs already in a result directory cannot be resumed with `policy`, or null when they can. */
 export function truncationPolicyConflict(previous: RunRecord[], policy: "end" | "continue"): string | null {
-  const used = [...new Set(previous.map((r) => r.onTruncation ?? "end"))];
-  const other = used.filter((p) => p !== policy);
-  if (other.length === 0) return null;
-  return `its runs used --on-truncation ${other.join(", ")}, but this run uses ${policy}; one result directory must use one policy. Pass --on-truncation ${other[0]} to resume it.`;
+  return settingConflict(previous, "--on-truncation", policy, (r) => r.onTruncation, "end");
+}
+
+/** Same for the agent tool set (issue #10). Records without one used "write-only". */
+export function toolsetConflict(previous: RunRecord[], toolset: "edit" | "write-only"): string | null {
+  return settingConflict(previous, "--toolset", toolset, (r) => r.toolset, "write-only");
+}
+
+/**
+ * The tool set behind the quality scores for `version`, when it differs from this run's (issue
+ * #10): routing must not be tuned on one tool set and measured on another. A file without
+ * `toolsets` predates edit_file, so its counts came from write-only runs. Null when the file
+ * has no scores for `version` or the tool sets match.
+ */
+export function qualityToolsetConflict(
+  quality: { datasetVersion?: string; toolsets?: Record<string, string> } | null,
+  version: string,
+  toolset: "edit" | "write-only",
+): string | null {
+  if (!quality?.datasetVersion?.split("+").includes(version)) return null;
+  const scored = quality.toolsets?.[version] ?? "write-only";
+  return scored === toolset ? null : scored;
 }
 
 export function cutOffSummary(rs: RunRecord[]): CutOffSummary {

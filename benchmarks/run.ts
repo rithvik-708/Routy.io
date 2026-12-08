@@ -25,7 +25,9 @@
  *                                  the v2 dev run of 2026-12-07 used 300000). Timeouts are not retried.
  *   --write-quality-scores         dev split only: write config/quality-scores.json from fixed runs
  *   --resume <dir>                 continue a previous run directory (completed non-error runs are kept;
- *                                  it must use the same --on-truncation policy)
+ *                                  it must use the same --on-truncation policy and --toolset)
+ *   --toolset edit|write-only      v2 agent tools: edit (default) adds edit_file (exact-text edits); write-only is the
+ *                                  committed results' tool set (whole-file write_file). v1 keeps its own tools.
  *   --on-truncation continue|end   v2 agent replies cut off at max_tokens without tool calls: ask the agent
  *                                  to continue (default) or end the session (strict; reproduces the
  *                                  committed 2026-12-07 holdout)
@@ -33,6 +35,8 @@
  *                                  (gitignored; default all). failed = every session that did not pass.
  *   --allow-dirty                  allow a holdout run with uncommitted config/source changes
  *   --allow-tier-quality           allow holdout auto runs without benchmark quality scores loaded
+ *   --allow-toolset-mismatch       allow a v2 holdout run whose --toolset differs from the one that produced
+ *                                  the quality scores (recorded per dataset in `toolsets`)
  *
  * Env (read from .env via --env-file): ROUTY_API_KEY (required), ROUTY_ADMIN_API_KEY,
  * ROUTY_BASE_URL (default http://127.0.0.1:$PORT), DATABASE_URL (optional enrichment).
@@ -43,12 +47,12 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { AGENT_SYSTEM_PROMPT, AGENT_SYSTEM_PROMPT_V2, AGENT_TOOLS, AGENT_TOOLS_V2, DEFAULT_TRUNCATION_POLICY, runAgent, type TruncationPolicy } from "./lib/agent.js";
+import { AGENT_SYSTEM_PROMPT, AGENT_TOOLS, DEFAULT_TOOLSET, DEFAULT_TRUNCATION_POLICY, runAgent, TOOLSETS, v2Toolset, type Toolset, type TruncationPolicy } from "./lib/agent.js";
 import { RoutyClient } from "./lib/client.js";
 import { evaluateAgentWorkspace, evaluateChat } from "./lib/evaluate.js";
 import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord } from "./lib/report.js";
 import { redactLocalPaths } from "./lib/redact.js";
-import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf, truncationPolicyConflict } from "./lib/report-v2.js";
+import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf, qualityToolsetConflict, toolsetConflict, truncationPolicyConflict } from "./lib/report-v2.js";
 import { createWorkspace } from "./lib/sandbox.js";
 import { artifactFileName, shouldSaveArtifact, workspaceDiff, writeSessionArtifact, type ArtifactsMode, type SessionArtifact } from "./lib/session-artifacts.js";
 import { benchArgv } from "./lib/cli-args.js";
@@ -72,6 +76,7 @@ const { values: args } = parseArgs({
     resume: { type: "string" },
     "allow-dirty": { type: "boolean", default: false },
     "allow-tier-quality": { type: "boolean", default: false },
+    "allow-toolset-mismatch": { type: "boolean", default: false },
     dataset: { type: "string", default: "v1" },
     order: { type: "string" },
     seed: { type: "string", default: "20261206" },
@@ -79,6 +84,8 @@ const { values: args } = parseArgs({
     // continue (default) | end (the committed 2026-12-07 v2 holdout's rule): see AgentOptions.onTruncation.
     "on-truncation": { type: "string", default: DEFAULT_TRUNCATION_POLICY },
     artifacts: { type: "string", default: "all" },
+    // v2 agent tool set: edit (default) | write-only (the committed results' tool set). See lib/agent.ts.
+    toolset: { type: "string" },
   },
   allowPositionals: false,
 });
@@ -99,8 +106,12 @@ if (args["write-quality-scores"] && split !== "dev") throw new Error("--write-qu
 const V2 = args.dataset !== "v1";
 const order = (args.order ?? (V2 ? "interleaved" : "blocks")) as "blocks" | "interleaved";
 if (!["blocks", "interleaved"].includes(order)) throw new Error("--order must be blocks or interleaved");
-const tools = V2 ? AGENT_TOOLS_V2 : AGENT_TOOLS;
-const agentSystem = V2 ? AGENT_SYSTEM_PROMPT_V2 : AGENT_SYSTEM_PROMPT;
+// Issue #10: v2 defaults to the tool set with edit_file. v1 is frozen with its original tools.
+if (args.toolset !== undefined && !TOOLSETS.includes(args.toolset as Toolset)) throw new Error(`--toolset must be one of ${TOOLSETS.join(", ")}`);
+if (!V2 && args.toolset !== undefined && args.toolset !== "write-only") throw new Error("--toolset applies to dataset v2 only: v1 keeps its original agent tools");
+const toolset: Toolset = V2 ? ((args.toolset as Toolset | undefined) ?? DEFAULT_TOOLSET) : "write-only";
+const tools = V2 ? v2Toolset(toolset).tools : AGENT_TOOLS;
+const agentSystem = V2 ? v2Toolset(toolset).system : AGENT_SYSTEM_PROMPT;
 
 const onTruncation = args["on-truncation"] as TruncationPolicy;
 if (!["end", "continue"].includes(onTruncation)) throw new Error("--on-truncation must be end or continue");
@@ -125,7 +136,7 @@ interface ModelsList {
   data: { id: string; routy?: { routing?: boolean; pricing: { input_per_million_tokens: number; output_per_million_tokens: number } | null } }[];
 }
 interface RoutingModels {
-  data: { id: string; servable: boolean; quality: { overall: { source: string } | null; benchmark_dataset: string | null } }[];
+  data: { id: string; servable: boolean; quality: { overall: { source: string } | null; benchmark_dataset: string | null; benchmark_toolsets?: Record<string, string> | null } }[];
 }
 
 async function main() {
@@ -182,11 +193,24 @@ async function main() {
   const dirty = git("status", "--porcelain", "--", "config", "src", "benchmarks/tasks", "benchmarks/lib", "benchmarks/run.ts") !== "";
   if (split !== "dev" && dirty && !args["allow-dirty"]) throw new Error("holdout runs require committed config/source (commit first, or --allow-dirty and it will be reported)");
   const qualityPath = resolve(REPO, process.env["QUALITY_SCORES_PATH"] ?? "config/quality-scores.json");
-  const qualityFile = existsSync(qualityPath) ? (JSON.parse(readFileSync(qualityPath, "utf8")) as { datasetVersion?: string; gitSha?: string }) : null;
+  const qualityFile = existsSync(qualityPath)
+    ? (JSON.parse(readFileSync(qualityPath, "utf8")) as { datasetVersion?: string; gitSha?: string })
+    : null;
   const loadedDataset = routingModels.data.find((m) => m.quality.benchmark_dataset)?.quality.benchmark_dataset ?? null;
   const loadedVersions = (loadedDataset ?? "").split("+");
   if (split !== "dev" && strategies.some((s) => !s.startsWith("fixed:")) && !loadedVersions.includes(manifest.version) && !args["allow-tier-quality"]) {
     throw new Error(`the gateway has not loaded benchmark quality scores for ${manifest.version} (restart Routy after --write-quality-scores, or pass --allow-tier-quality)`);
+  }
+  // v2 quality scores depend on the agent tool set: routing must not be tuned on one and measured on the other.
+  // Checked against the scores the gateway loaded, not the file on disk (it may be newer, or another file).
+  const loadedToolsets = routingModels.data.find((m) => m.quality.benchmark_dataset)?.quality.benchmark_toolsets ?? undefined;
+  const scoredToolset = V2
+    ? qualityToolsetConflict(loadedDataset ? { datasetVersion: loadedDataset, ...(loadedToolsets ? { toolsets: loadedToolsets } : {}) } : null, manifest.version, toolset)
+    : null;
+  if (scoredToolset && split !== "dev" && strategies.some((s) => !s.startsWith("fixed:")) && !args["allow-toolset-mismatch"]) {
+    throw new Error(
+      `the quality scores the gateway loaded for ${manifest.version} came from --toolset ${scoredToolset} runs, but this run uses --toolset ${toolset} (regenerate them on dev with --toolset ${toolset} and restart Routy, or pass --allow-toolset-mismatch)`,
+    );
   }
 
   // Output directory (resume or new).
@@ -201,7 +225,8 @@ async function main() {
     : [];
   // One truncation policy per result directory: a resumed run must not mix "end" and "continue".
   // Records without the field predate it and used "end", the default at the time.
-  const conflict = V2 ? truncationPolicyConflict(previous, onTruncation) : null;
+  // Report every conflict at once, so fixing one flag does not just reveal the next.
+  const conflict = V2 ? [truncationPolicyConflict(previous, onTruncation), toolsetConflict(previous, toolset)].filter(Boolean).join("; ") || null : null;
   if (conflict) throw new Error(`--resume ${outDir}: ${conflict}`);
   const done = new Map(previous.filter((r) => r.status !== "error").map((r) => [`${r.strategy}|${r.taskId}|${r.run}`, r]));
   // Attempts per key (a resumed, previously errored run gets a NEW session id: no inherited anchor or failure streak).
@@ -303,6 +328,9 @@ async function main() {
       onTruncation === "continue"
         ? "Cut-off replies (finish_reason=length, no tool calls) do NOT end a session (--on-truncation continue, the default): the agent is asked to continue, as an interactive agent client would, and the turn counts against the turn limit. Not comparable with runs that used --on-truncation end, such as the committed 2026-12-07 v2 holdout."
         : "A reply cut off at max_tokens with no tool calls ends the session as incomplete_length (--on-truncation end, the strict rule of the committed 2026-12-07 v2 holdout). Gateway recovery after a cut-off cannot show up under this rule.",
+      toolset === "edit"
+        ? "Agent tools: --toolset edit (the default): write_file plus edit_file, which replaces one exact piece of text that must occur exactly once. Not comparable with runs that used --toolset write-only, such as the committed 2026-12-07 results."
+        : "Agent tools: --toolset write-only: files can only be changed by rewriting them whole with write_file (the committed 2026-12-07 results' tool set).",
       "Every v2 run is its own Routy session (fresh X-Routy-Session-ID per strategy, task, run and attempt). auto:* runs send session_affinity=disabled, i.e. request-level routing on every turn; session:* runs use affinity. The primary comparison (fixed before any run) is session:adaptive and session:strict, each paired against auto:balanced.",
     );
   }
@@ -333,7 +361,7 @@ async function main() {
     baseUrl,
     node: process.version,
     notes,
-    ...(V2 ? { onTruncation } : {}),
+    ...(V2 ? { onTruncation, toolset } : {}),
     limits: {
       requestTimeoutMs,
       clientRetries: CLIENT_RETRIES,
@@ -350,7 +378,7 @@ async function main() {
   for (const s of summaries) console.log(`  ${s.strategy.padEnd(34)} pass ${(s.passRate * 100).toFixed(1)}%  p95 ${s.latencyP95Ms ? (s.latencyP95Ms / 1000).toFixed(1) : "–"} s  errors ${s.error}`);
   if (oracle) console.log(`  ${"oracle (hindsight)".padEnd(34)} pass ${(oracle.passRate * 100).toFixed(1)}%`);
 
-  if (args["write-quality-scores"]) writeQualityScores(scored, manifest.version, gitSha, qualityPath, args.merge);
+  if (args["write-quality-scores"]) writeQualityScores(scored, manifest.version, gitSha, qualityPath, args.merge, V2 ? toolset : null);
 }
 
 /** Stored and published text must not carry local paths (they include the OS user name). Grading is unaffected. */
@@ -394,7 +422,7 @@ async function runOne(
   sessionId: string | null = null,
 ): Promise<{ rec: RunRecord; artifact: SessionArtifact }> {
   const base = requestBase(strategy);
-  const request = { base, maxTokens: task.maxTokens, ...(task.kind === "agent" ? { onTruncation } : {}) };
+  const request = { base, maxTokens: task.maxTokens, ...(task.kind === "agent" ? { onTruncation, ...(V2 ? { toolset } : {}) } : {}) };
   const artifact = (transcript: SessionArtifact["transcript"], workspace: SessionArtifact["workspace"], evaluation: SessionArtifact["evaluation"]): SessionArtifact => ({
     version: 1,
     record: null,
@@ -510,6 +538,7 @@ async function runOne(
             sessionActions: out.turns.map((t) => t.sessionAction ?? null),
             lengthTruncations: out.lengthTruncations ?? 0,
             onTruncation,
+            toolset,
             endedBy: out.endedBy,
           }
         : {}),
@@ -643,7 +672,7 @@ function buildNotes(
 
 type QualityModels = Record<string, { overall: { passed: number; total: number }; categories: Record<string, { passed: number; total: number }> }>;
 
-function writeQualityScores(records: RunRecord[], datasetVersion: string, gitSha: string, path: string, merge: boolean) {
+function writeQualityScores(records: RunRecord[], datasetVersion: string, gitSha: string, path: string, merge: boolean, toolset: Toolset | null) {
   // Dev split, fixed strategies, FIRST run only (repeats are not independent samples),
   // infrastructure and evaluator errors excluded (they say nothing about model quality).
   const models: QualityModels = {};
@@ -663,11 +692,16 @@ function writeQualityScores(records: RunRecord[], datasetVersion: string, gitSha
   }
   // --merge: per-dataset counts are kept separately, so re-running one dataset replaces (never double counts) it.
   let datasets: Record<string, { gitSha: string; models: QualityModels }> = { [datasetVersion]: { gitSha, models } };
+  // The agent tool set behind each v2 dataset's counts (v1 has one fixed tool set and is not listed).
+  let toolsets: Record<string, string> = {};
   if (merge && existsSync(path)) {
-    const prev = JSON.parse(readFileSync(path, "utf8")) as { datasetVersion: string; gitSha?: string; models: QualityModels; datasets?: typeof datasets };
+    const prev = JSON.parse(readFileSync(path, "utf8")) as { datasetVersion: string; gitSha?: string; models: QualityModels; datasets?: typeof datasets; toolsets?: Record<string, string> };
     const prevSets = prev.datasets ?? { [prev.datasetVersion]: { gitSha: prev.gitSha ?? "", models: prev.models } };
     datasets = { ...prevSets, [datasetVersion]: { gitSha, models } };
+    toolsets = { ...(prev.toolsets ?? {}) };
+    delete toolsets[datasetVersion];
   }
+  if (toolset) toolsets[datasetVersion] = toolset;
   const versions = Object.keys(datasets).sort();
   const total: QualityModels = {};
   for (const v of versions)
@@ -691,6 +725,7 @@ function writeQualityScores(records: RunRecord[], datasetVersion: string, gitSha
     note: "Pass counts from the DEV split only (fixed-model runs, first run, infrastructure/evaluator errors excluded), summed over the datasets listed in `datasets`. Categories are Routy's classifier output for each task. Regenerate with `pnpm bench --split dev --strategies fixed --write-quality-scores [--dataset v2 --merge]`.",
     models: total,
     ...(versions.length > 1 || merge ? { datasets } : {}),
+    ...(Object.keys(toolsets).length ? { toolsets } : {}),
   };
   writeFileSync(path, JSON.stringify(file, null, 2) + "\n");
   console.log(`Wrote quality scores (${file.datasetVersion}) for ${Object.keys(total).length} models to ${path} (restart Routy to load them).`);

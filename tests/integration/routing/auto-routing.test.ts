@@ -351,6 +351,8 @@ describe("routing inspection, explain and admin auth", () => {
     expect(nim).toMatchObject({ servable: true, tier: "small", pricing_status: "unverified" });
     expect(nim.quality.tier_note).toContain("not measured");
     expect(body.data.find((m: any) => m.id === "oai-test").pricing_status).toBe("unknown");
+    // No quality scores loaded: no dataset and no tool sets.
+    expect(nim.quality).toMatchObject({ benchmark_dataset: null, benchmark_toolsets: null });
   });
 
   it("lists 'auto' in /v1/models with capabilities so OpenAI clients can select it", async () => {

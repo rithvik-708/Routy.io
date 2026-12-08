@@ -63,6 +63,8 @@ export interface RunRecord {
    * before it was recorded: those runs used "end", the default at the time.
    */
   onTruncation?: "end" | "continue";
+  /** v2 agent tool set this run used (issue #10). Absent in older records: "write-only". */
+  toolset?: "edit" | "write-only";
   endedBy?: string;
   /** Turns that reported token usage, of all turns. Fewer than all: the run's token counts are lower bounds. */
   tokenCoverage?: { turnsWithUsage: number; turns: number };
@@ -255,6 +257,8 @@ export interface ReportMeta {
   notes: string[];
   /** v2: what the harness did with an agent reply cut off at max_tokens without tool calls (issue #8). */
   onTruncation?: "end" | "continue";
+  /** v2: the agent tool set (issue #10). */
+  toolset?: "edit" | "write-only";
   /** Benchmark-client limits (v2): one per-request timeout for every strategy and model. */
   limits?: { requestTimeoutMs: number; clientRetries: number; timeoutsRetried: boolean; slowRequestThresholdMs: number; sessionBudget: string };
 }
@@ -265,6 +269,10 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
   L.push(`# Routy routing benchmark: ${meta.datasetVersion} / ${meta.split}`);
   L.push("");
   L.push(`- Run: ${meta.startedAt} → ${meta.finishedAt}, ${meta.runs} run(s) per task, temperature ${meta.temperature}`);
+  if (meta.toolset)
+    L.push(
+      `- Agent tools: \`--toolset ${meta.toolset}\` (${meta.toolset === "edit" ? "write_file plus edit_file for exact-text edits" : "whole-file write_file only, as in the committed 2026-12-07 results"}). Runs with different tool sets are not comparable.`,
+    );
   if (meta.onTruncation)
     L.push(
       `- Cut-off replies: \`--on-truncation ${meta.onTruncation}\` (${meta.onTruncation === "continue" ? "the agent is asked to continue; the turn counts against the turn limit" : "the session ends as incomplete_length"}). Runs with different policies are not comparable.`,

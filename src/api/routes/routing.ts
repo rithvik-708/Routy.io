@@ -62,6 +62,8 @@ export function registerRoutingInfoRoutes(app: FastifyInstance, deps: RoutingRou
             tier_note: "Provisional heuristic, not measured correctness.",
             overall: overall ? { score: overall.score, source: overall.source, samples: overall.sampleCount } : null,
             benchmark_dataset: deps.quality.datasetVersion,
+            // Agent tool set behind each dataset's scores (absent for a dataset: write-only runs).
+            benchmark_toolsets: deps.quality.toolsets,
           },
           pricing_status: m.pricing ? (m.pricing.verificationStatus ?? "unverified") : "unknown",
           latency: {
