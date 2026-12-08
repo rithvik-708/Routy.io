@@ -107,8 +107,10 @@ coding agents do.
 - `--write-quality-scores` records the tool set behind each v2 dataset's counts in
   `quality-scores.json` (`toolsets`; a file without it came from `write-only` runs). A v2
   holdout run with routed strategies refuses quality scores from the other tool set
-  (`--allow-toolset-mismatch` overrides). The committed scores predate `edit_file`, so
-  regenerate them on dev with the default tool set before a default holdout run.
+  (`--allow-toolset-mismatch` overrides). It checks the scores the gateway has loaded
+  (`benchmark_toolsets` in `GET /v1/routing/models`), so restart Routy after regenerating
+  them. The committed scores predate `edit_file`, so regenerate them on dev with the default
+  tool set before a default holdout run.
 - The offline classifier evaluation (`pnpm bench:classifier`) uses the default tool set, like a
   default run. Adding `edit_file` did not change its results.
 

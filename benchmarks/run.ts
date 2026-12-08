@@ -136,7 +136,7 @@ interface ModelsList {
   data: { id: string; routy?: { routing?: boolean; pricing: { input_per_million_tokens: number; output_per_million_tokens: number } | null } }[];
 }
 interface RoutingModels {
-  data: { id: string; servable: boolean; quality: { overall: { source: string } | null; benchmark_dataset: string | null } }[];
+  data: { id: string; servable: boolean; quality: { overall: { source: string } | null; benchmark_dataset: string | null; benchmark_toolsets?: Record<string, string> | null } }[];
 }
 
 async function main() {
@@ -194,7 +194,7 @@ async function main() {
   if (split !== "dev" && dirty && !args["allow-dirty"]) throw new Error("holdout runs require committed config/source (commit first, or --allow-dirty and it will be reported)");
   const qualityPath = resolve(REPO, process.env["QUALITY_SCORES_PATH"] ?? "config/quality-scores.json");
   const qualityFile = existsSync(qualityPath)
-    ? (JSON.parse(readFileSync(qualityPath, "utf8")) as { datasetVersion?: string; gitSha?: string; toolsets?: Record<string, string> })
+    ? (JSON.parse(readFileSync(qualityPath, "utf8")) as { datasetVersion?: string; gitSha?: string })
     : null;
   const loadedDataset = routingModels.data.find((m) => m.quality.benchmark_dataset)?.quality.benchmark_dataset ?? null;
   const loadedVersions = (loadedDataset ?? "").split("+");
@@ -202,10 +202,14 @@ async function main() {
     throw new Error(`the gateway has not loaded benchmark quality scores for ${manifest.version} (restart Routy after --write-quality-scores, or pass --allow-tier-quality)`);
   }
   // v2 quality scores depend on the agent tool set: routing must not be tuned on one and measured on the other.
-  const scoredToolset = V2 ? qualityToolsetConflict(qualityFile, manifest.version, toolset) : null;
+  // Checked against the scores the gateway loaded, not the file on disk (it may be newer, or another file).
+  const loadedToolsets = routingModels.data.find((m) => m.quality.benchmark_dataset)?.quality.benchmark_toolsets ?? undefined;
+  const scoredToolset = V2
+    ? qualityToolsetConflict(loadedDataset ? { datasetVersion: loadedDataset, ...(loadedToolsets ? { toolsets: loadedToolsets } : {}) } : null, manifest.version, toolset)
+    : null;
   if (scoredToolset && split !== "dev" && strategies.some((s) => !s.startsWith("fixed:")) && !args["allow-toolset-mismatch"]) {
     throw new Error(
-      `the quality scores for ${manifest.version} came from --toolset ${scoredToolset} runs, but this run uses --toolset ${toolset} (regenerate them on dev with --toolset ${toolset}, or pass --allow-toolset-mismatch)`,
+      `the quality scores the gateway loaded for ${manifest.version} came from --toolset ${scoredToolset} runs, but this run uses --toolset ${toolset} (regenerate them on dev with --toolset ${toolset} and restart Routy, or pass --allow-toolset-mismatch)`,
     );
   }
 

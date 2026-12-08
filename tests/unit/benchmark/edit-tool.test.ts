@@ -16,6 +16,8 @@ import {
 } from "../../../benchmarks/lib/agent.js";
 import type { ChatResult, RoutyClient } from "../../../benchmarks/lib/client.js";
 import { qualityToolsetConflict, toolsetConflict } from "../../../benchmarks/lib/report-v2.js";
+import { parseRoutingConfig } from "../../../src/core/routing/routing.config.js";
+import { QualityStore, qualityScoresFileSchema } from "../../../src/core/routing/quality/quality-store.js";
 import { renderReport, summarize, type ReportMeta, type RunRecord } from "../../../benchmarks/lib/report.js";
 import { createWorkspace } from "../../../benchmarks/lib/sandbox.js";
 import { loadTasks } from "../../../benchmarks/lib/tasks.js";
@@ -181,6 +183,15 @@ describe("tool set recorded and enforced per result directory", () => {
     // No scores for this dataset: nothing to compare (the loaded-scores check covers that case).
     expect(qualityToolsetConflict({ datasetVersion: "v1" }, "v2", "edit")).toBeNull();
     expect(qualityToolsetConflict(null, "v2", "edit")).toBeNull();
+  });
+
+  it("the gateway reports the tool sets of the scores it loaded, and rejects unknown ones", () => {
+    const base = { version: "1", generatedAt: "t", source: "benchmark_dev", datasetVersion: "v1+v2", split: "dev", models: {} } as const;
+    const cfg = parseRoutingConfig({});
+    expect(new QualityStore(qualityScoresFileSchema.parse({ ...base, toolsets: { v2: "edit" } }), cfg.quality, cfg.models).toolsets).toEqual({ v2: "edit" });
+    expect(new QualityStore(qualityScoresFileSchema.parse(base), cfg.quality, cfg.models).toolsets).toEqual({});
+    expect(new QualityStore(null, cfg.quality, cfg.models).toolsets).toBeNull();
+    expect(qualityScoresFileSchema.safeParse({ ...base, toolsets: { v2: "edits" } }).success).toBe(false);
   });
 
   it("the report header states the tool set", () => {
