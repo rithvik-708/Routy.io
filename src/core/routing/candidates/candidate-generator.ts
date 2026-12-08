@@ -81,6 +81,8 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
     const ms = stats.models.get(model.id);
     const successRate = ms && ms.sampleCount >= cfg.stats.minSamples ? ms.successRate : undefined;
     const availability: Availability = health === "healthy" ? "available" : health === "degraded" ? "degraded" : "unavailable";
+    const relativeCost = cfg.models[model.id]?.relativeCost;
+    const costProxy = relativeCost !== undefined ? { relativeCost, units: Math.round(relativeCost * (inputTokens + output.expectedTokens) * 1000) / 1000 } : undefined;
 
     const cand: ModelCandidate = {
       modelId: model.id,
@@ -98,6 +100,7 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
       cost,
       latency,
       ...(successRate !== undefined ? { successRate } : {}),
+      ...(costProxy ? { costProxy } : {}),
     };
     const ev: CandidateEvaluation = {
       modelId: model.id,
@@ -118,6 +121,7 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
             truncationScope: quality.truncation.scope,
           }
         : {}),
+      ...(costProxy ? { relativeCost: costProxy.relativeCost, costProxyUnits: costProxy.units } : {}),
     };
     if (quality?.truncation && quality.truncation.rate > 0) {
       const t = quality.truncation;

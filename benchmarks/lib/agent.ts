@@ -284,13 +284,17 @@ export interface AgentOptions {
   headers?: Record<string, string>;
   now?: () => number;
   /**
-   * What to do when a reply is cut off at max_tokens with no tool calls:
-   * "end" (default; the v2 holdout's behaviour) ends the session as `truncated`;
-   * "continue" asks the model to carry on, as an interactive agent client would,
-   * and counts the turn against maxTurns.
+   * What to do when a reply is cut off at max_tokens with no tool calls (issue #8):
+   * "continue" (default) asks the model to carry on, as an interactive agent client would,
+   * and counts the turn against maxTurns; this is what lets gateway recovery (a session
+   * switching models after a cut-off) show up in results. "end" ends the session as
+   * `truncated`: the strict rule the committed 2026-12-07 v2 holdout used.
    */
-  onTruncation?: "end" | "continue";
+  onTruncation?: TruncationPolicy;
 }
+
+export type TruncationPolicy = "end" | "continue";
+export const DEFAULT_TRUNCATION_POLICY: TruncationPolicy = "continue";
 
 export const TRUNCATION_CONTINUE_PROMPT =
   "Your previous reply was cut off at the output token limit before you called a tool or gave a final answer. Continue the task: keep your reasoning brief and make the next tool call.";
@@ -370,7 +374,7 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
       retries: r.retries,
     });
     if (r.toolCalls.length === 0) {
-      if (r.finishReason === "length" && opts.onTruncation === "continue") {
+      if (r.finishReason === "length" && (opts.onTruncation ?? DEFAULT_TRUNCATION_POLICY) === "continue") {
         // An assistant message with neither content nor tool calls is rejected by providers: skip it when empty.
         if (r.content) messages.push({ role: "assistant", content: r.content });
         messages.push({ role: "user", content: TRUNCATION_CONTINUE_PROMPT });

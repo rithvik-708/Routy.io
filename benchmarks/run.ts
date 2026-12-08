@@ -3,12 +3,14 @@
  * credentials (live, rate-limited API calls). Never part of `pnpm test`.
  *
  *   pnpm bench --split dev --strategies fixed --write-quality-scores
- *   pnpm bench --split holdout --strategies auto:balanced,auto:cheapest,auto:research,fixed --runs 2
+ *   pnpm bench --split holdout --strategies auto:balanced,auto:research,fixed --runs 2
  *
  * Options:
  *   --split dev|holdout|all        which tasks (default dev)
  *   --strategies a,b,...           fixed | fixed:<model> | auto:<strategy> | session:<strict|adaptive>[/<strategy>]
- *                                  (default fixed,auto:cheapest,auto:balanced,auto:research)
+ *                                  (default fixed,auto:balanced,auto:research). auto:cheapest needs verified
+ *                                  prices or declared relativeCost values; without them the gateway
+ *                                  refuses it (400 strategy_unavailable).
  *   --dataset v1|v2                task set (default v1). v2 = multi-turn agent tasks: every run is a
  *                                  Routy session (X-Routy-Session-ID); auto:* runs send session_affinity
  *                                  "disabled" (request-level routing), session:* runs use affinity.
@@ -22,7 +24,11 @@
  *   --timeout-ms N                 per-request client timeout, same for every strategy and model (default 600000;
  *                                  the v2 dev run of 2026-12-07 used 300000). Timeouts are not retried.
  *   --write-quality-scores         dev split only: write config/quality-scores.json from fixed runs
- *   --resume <dir>                 continue a previous run directory (completed non-error runs are kept)
+ *   --resume <dir>                 continue a previous run directory (completed non-error runs are kept;
+ *                                  it must use the same --on-truncation policy)
+ *   --on-truncation continue|end   v2 agent replies cut off at max_tokens without tool calls: ask the agent
+ *                                  to continue (default) or end the session (strict; reproduces the
+ *                                  committed 2026-12-07 holdout)
  *   --artifacts all|failed|none    save each session's transcript and final workspace under <dir>/sessions/
  *                                  (gitignored; default all). failed = every session that did not pass.
  *   --allow-dirty                  allow a holdout run with uncommitted config/source changes
@@ -37,12 +43,12 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { AGENT_SYSTEM_PROMPT, AGENT_SYSTEM_PROMPT_V2, AGENT_TOOLS, AGENT_TOOLS_V2, runAgent } from "./lib/agent.js";
+import { AGENT_SYSTEM_PROMPT, AGENT_SYSTEM_PROMPT_V2, AGENT_TOOLS, AGENT_TOOLS_V2, DEFAULT_TRUNCATION_POLICY, runAgent, type TruncationPolicy } from "./lib/agent.js";
 import { RoutyClient } from "./lib/client.js";
 import { evaluateAgentWorkspace, evaluateChat } from "./lib/evaluate.js";
 import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord } from "./lib/report.js";
 import { redactLocalPaths } from "./lib/redact.js";
-import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf } from "./lib/report-v2.js";
+import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf, truncationPolicyConflict } from "./lib/report-v2.js";
 import { createWorkspace } from "./lib/sandbox.js";
 import { artifactFileName, shouldSaveArtifact, workspaceDiff, writeSessionArtifact, type ArtifactsMode, type SessionArtifact } from "./lib/session-artifacts.js";
 import { benchArgv } from "./lib/cli-args.js";
@@ -57,7 +63,7 @@ const { values: args } = parseArgs({
   args: benchArgv(),
   options: {
     split: { type: "string", default: "dev" },
-    strategies: { type: "string", default: "fixed,auto:cheapest,auto:balanced,auto:research" },
+    strategies: { type: "string", default: "fixed,auto:balanced,auto:research" },
     tasks: { type: "string" },
     runs: { type: "string", default: "1" },
     "pause-ms": { type: "string", default: "30000" },
@@ -70,8 +76,8 @@ const { values: args } = parseArgs({
     order: { type: "string" },
     seed: { type: "string", default: "20261206" },
     merge: { type: "boolean", default: false },
-    // end (default, the v2 holdout's behaviour) | continue: see AgentOptions.onTruncation.
-    "on-truncation": { type: "string", default: "end" },
+    // continue (default) | end (the committed 2026-12-07 v2 holdout's rule): see AgentOptions.onTruncation.
+    "on-truncation": { type: "string", default: DEFAULT_TRUNCATION_POLICY },
     artifacts: { type: "string", default: "all" },
   },
   allowPositionals: false,
@@ -96,7 +102,7 @@ if (!["blocks", "interleaved"].includes(order)) throw new Error("--order must be
 const tools = V2 ? AGENT_TOOLS_V2 : AGENT_TOOLS;
 const agentSystem = V2 ? AGENT_SYSTEM_PROMPT_V2 : AGENT_SYSTEM_PROMPT;
 
-const onTruncation = args["on-truncation"] as "end" | "continue";
+const onTruncation = args["on-truncation"] as TruncationPolicy;
 if (!["end", "continue"].includes(onTruncation)) throw new Error("--on-truncation must be end or continue");
 const artifactsMode = args.artifacts as ArtifactsMode;
 if (!["all", "failed", "none"].includes(artifactsMode)) throw new Error("--artifacts must be all, failed or none");
@@ -193,6 +199,10 @@ async function main() {
         .filter(Boolean)
         .map((l) => JSON.parse(l) as RunRecord)
     : [];
+  // One truncation policy per result directory: a resumed run must not mix "end" and "continue".
+  // Records without the field predate it and used "end", the default at the time.
+  const conflict = V2 ? truncationPolicyConflict(previous, onTruncation) : null;
+  if (conflict) throw new Error(`--resume ${outDir}: ${conflict}`);
   const done = new Map(previous.filter((r) => r.status !== "error").map((r) => [`${r.strategy}|${r.taskId}|${r.run}`, r]));
   // Attempts per key (a resumed, previously errored run gets a NEW session id: no inherited anchor or failure streak).
   const attempts = new Map<string, number>();
@@ -291,8 +301,8 @@ async function main() {
         ? `Run order: interleaved (seed ${args.seed}): for each run and task, all strategies in a seeded shuffle. This spreads time-of-day latency drift and stats refreshes across strategies, but fixed-model traffic now runs alongside routed traffic and feeds the gateway's rolling latency/health statistics.`
         : "Run order: strategy blocks.",
       onTruncation === "continue"
-        ? "Cut-off replies (finish_reason=length, no tool calls) do NOT end a session (--on-truncation continue): the agent is asked to continue, and the turn counts against the turn limit. Not comparable with runs that used the default (end)."
-        : "A reply cut off at max_tokens with no tool calls ends the session as incomplete_length (--on-truncation end, the default).",
+        ? "Cut-off replies (finish_reason=length, no tool calls) do NOT end a session (--on-truncation continue, the default): the agent is asked to continue, as an interactive agent client would, and the turn counts against the turn limit. Not comparable with runs that used --on-truncation end, such as the committed 2026-12-07 v2 holdout."
+        : "A reply cut off at max_tokens with no tool calls ends the session as incomplete_length (--on-truncation end, the strict rule of the committed 2026-12-07 v2 holdout). Gateway recovery after a cut-off cannot show up under this rule.",
       "Every v2 run is its own Routy session (fresh X-Routy-Session-ID per strategy, task, run and attempt). auto:* runs send session_affinity=disabled, i.e. request-level routing on every turn; session:* runs use affinity. The primary comparison (fixed before any run) is session:adaptive and session:strict, each paired against auto:balanced.",
     );
   }
@@ -323,6 +333,7 @@ async function main() {
     baseUrl,
     node: process.version,
     notes,
+    ...(V2 ? { onTruncation } : {}),
     limits: {
       requestTimeoutMs,
       clientRetries: CLIENT_RETRIES,
@@ -498,6 +509,7 @@ async function runOne(
             modelSwitches: switches,
             sessionActions: out.turns.map((t) => t.sessionAction ?? null),
             lengthTruncations: out.lengthTruncations ?? 0,
+            onTruncation,
             endedBy: out.endedBy,
           }
         : {}),
@@ -618,7 +630,7 @@ function buildNotes(
       : "This is the HOLDOUT split. Routing weights, tiers and quality scores were committed before this run (see git sha); nothing was tuned on these tasks.",
   ];
   const unpriced = [...pricing.entries()].filter(([, p]) => !p).map(([m]) => m);
-  if (unpriced.length) notes.push(`${unpriced.length}/${servableCount} servable models have no pricing (NVIDIA NIM free tier: \`pricing: null\`). Monetary cost and cost per successful task are therefore UNKNOWN, not zero; a token-count proxy is shown instead. The \`cheapest\` strategy cannot rank by price: it uses its safe fallback order (safeDefaultModel first), so \`auto:cheapest\` effectively runs the safe default model.`);
+  if (unpriced.length) notes.push(`${unpriced.length}/${servableCount} servable models have no pricing (NVIDIA NIM free tier: \`pricing: null\`). Monetary cost and cost per successful task are therefore UNKNOWN, not zero; a token-count proxy is shown instead. The \`cheapest\` strategy ranks by verified prices, else by operator-declared \`relativeCost\` values (a proxy, not money), and is refused (400 strategy_unavailable) when the eligible models have neither.`);
   if (skipped.some((s) => s.strategy === "auto:research")) notes.push("Research-model routing was not run: no predictor is deployed (docs/RESEARCH_MODEL_INTEGRATION.md). No numbers are reported for it.");
   if (!loadedDataset) notes.push("The gateway had no benchmark quality scores loaded: routed strategies used provisional tier heuristics.");
   const mismatched = tasks.filter((t) => cls.get(t.id) && t.category !== cls.get(t.id)!.category);

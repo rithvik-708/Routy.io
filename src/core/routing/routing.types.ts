@@ -183,6 +183,11 @@ export interface ModelCandidate {
   quality?: QualityEstimate;
   /** Share of recent calls that did not fail for provider reasons; undefined without data. */
   successRate?: number;
+  /**
+   * Operator-declared relative cost (routing config `models.<id>.relativeCost`), when set:
+   * `units` = relativeCost x (estimated input + expected output tokens). A proxy, not money.
+   */
+  costProxy?: { relativeCost: number; units: number };
   /** True when kept despite being down because nothing else was eligible. */
   keptDespiteDown?: boolean;
 }
@@ -225,6 +230,9 @@ export interface CandidateEvaluation {
   truncationRate?: number;
   truncationSampleCount?: number;
   truncationScope?: "category" | "model";
+  /** Declared relative cost and the proxy cost units for this request (never money). */
+  relativeCost?: number;
+  costProxyUnits?: number;
   utilityScore?: number;
   rank?: number;
   components?: ScoreComponents;

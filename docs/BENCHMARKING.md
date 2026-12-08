@@ -74,12 +74,33 @@ pnpm bench:routing-overhead
 Options: `--tasks id,id` (subset, flagged in the report), `--runs N`,
 `--pause-ms` (between strategy blocks; defaults to the model-health cooldown),
 `--timeout-ms`, `--resume <dir>` (keeps completed non-error runs), and
-`--on-truncation end|continue`. With `end` (the default, and what the v2 holdout used), a
-reply cut off at `max_tokens` with no tool calls ends the session as `incomplete_length`.
-With `continue`, the agent is asked to carry on, as an interactive client such as OpenCode
-would, and the turn counts against the turn limit. Runs with different values are not
-comparable; the report says which one was used. `--artifacts all|failed|none` (default
+`--on-truncation continue|end` (see below). `--artifacts all|failed|none` (default
 `all`) controls which sessions are saved for diagnosis (see below).
+
+### Cut-off replies (`--on-truncation`)
+
+**Decision (issue #8):** the harness **continues** after a cut-off by default.
+
+- `continue` (default): when an agent reply is cut off at `max_tokens` with no tool calls, the
+  harness asks the agent to carry on (`TRUNCATION_CONTINUE_PROMPT`), as an interactive agent
+  client would. The turn counts against the task's turn limit, so repeated cut-offs still end
+  in `incomplete_turns`. This is the only policy under which gateway recovery can show up:
+  after a cut-off Routy moves a session to another model on the *next* turn
+  ([SESSION_ROUTING.md](SESSION_ROUTING.md)), and under `end` there is no next turn.
+- `end`: the first such reply ends the session as `incomplete_length`. This is the strict rule
+  the committed 2026-12-07 v2 holdout used, and it remains available to reproduce it. Under it,
+  cut-offs count fully against whichever model produced them, which overstates their effect
+  on an agent that would have continued.
+- A cut-off reply that still carried tool calls runs the tools under both policies.
+- v1 chat tasks are single-turn: a truncated answer is `incomplete` under either policy.
+
+Runs with different policies are not comparable. Every v2 run record stores its policy
+(`onTruncation`; records written before this field existed used `end`), the report header and
+notes state it, and `--resume` refuses to mix policies in one result directory. The manually
+triggered workflow (`.github/workflows/benchmark.yml`) also defaults to `continue`.
+
+The session report has a **Cut-off replies** table per strategy: sessions with a cut-off,
+how many of those still passed, how many a cut-off ended, and the number of cut-off turns.
 
 ### Diagnosing a session
 
@@ -209,7 +230,7 @@ a clearly labelled proxy.
   so routing usually uses each model's overall dev pass rate. In v1, `code_generation`
   (n=3) and `code_debugging` (n=4) qualify, and their category scores were used
   for 6 of the 24 `auto:balanced` holdout runs.
-- `auto:cheapest` runs the safe default model in this deployment, because there is no pricing.
+- `auto:cheapest` runs the safe default model in this deployment, because there is no pricing. **This no longer applies (issue #6):** `cheapest` now ranks by verified prices or declared `relativeCost` values and is refused otherwise, so it is no longer in the default strategy list. The committed results below were produced under the old behaviour.
 - Hosted free-tier latency includes queueing and varies by time of day.
 
 ## Results

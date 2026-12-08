@@ -58,6 +58,11 @@ export interface RunRecord {
   modelSwitches?: number;
   sessionActions?: (string | null)[];
   lengthTruncations?: number;
+  /**
+   * Harness policy for cut-off agent replies this run used (issue #8). Absent in records written
+   * before it was recorded: those runs used "end", the default at the time.
+   */
+  onTruncation?: "end" | "continue";
   endedBy?: string;
   /** Turns that reported token usage, of all turns. Fewer than all: the run's token counts are lower bounds. */
   tokenCoverage?: { turnsWithUsage: number; turns: number };
@@ -248,6 +253,8 @@ export interface ReportMeta {
   baseUrl: string;
   node: string;
   notes: string[];
+  /** v2: what the harness did with an agent reply cut off at max_tokens without tool calls (issue #8). */
+  onTruncation?: "end" | "continue";
   /** Benchmark-client limits (v2): one per-request timeout for every strategy and model. */
   limits?: { requestTimeoutMs: number; clientRetries: number; timeoutsRetried: boolean; slowRequestThresholdMs: number; sessionBudget: string };
 }
@@ -258,6 +265,10 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
   L.push(`# Routy routing benchmark: ${meta.datasetVersion} / ${meta.split}`);
   L.push("");
   L.push(`- Run: ${meta.startedAt} → ${meta.finishedAt}, ${meta.runs} run(s) per task, temperature ${meta.temperature}`);
+  if (meta.onTruncation)
+    L.push(
+      `- Cut-off replies: \`--on-truncation ${meta.onTruncation}\` (${meta.onTruncation === "continue" ? "the agent is asked to continue; the turn counts against the turn limit" : "the session ends as incomplete_length"}). Runs with different policies are not comparable.`,
+    );
   if (meta.limits)
     L.push(
       `- Limits: per-request client timeout ${meta.limits.requestTimeoutMs / 1000} s for every strategy and model (${meta.limits.clientRetries} client retries; timeouts ${meta.limits.timeoutsRetried ? "are" : "are not"} retried); requests over ${meta.limits.slowRequestThresholdMs / 1000} s are reported separately; session budget: ${meta.limits.sessionBudget}`,

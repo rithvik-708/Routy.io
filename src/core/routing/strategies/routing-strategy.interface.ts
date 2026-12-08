@@ -11,6 +11,18 @@ export interface RoutingStrategy {
   route(request: AnalyzedRoutingRequest, candidates: ModelCandidate[]): Promise<StrategySelection>;
 }
 
+/**
+ * A strategy has no data to rank the eligible candidates by its own criterion and must
+ * not pretend otherwise (e.g. cheapest when no candidate has a price or a declared
+ * relative cost). Surfaces as 400 strategy_unavailable; never as a silent default.
+ */
+export class StrategyCannotRankError extends Error {
+  constructor(readonly detail: string) {
+    super(detail);
+    this.name = "StrategyCannotRankError";
+  }
+}
+
 export class NoEligibleCandidatesError extends Error {
   constructor() {
     super("no eligible candidates");

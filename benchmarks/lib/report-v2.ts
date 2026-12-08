@@ -117,6 +117,40 @@ export interface SessionSummary {
   firstTurnModels: Record<string, number>;
   phases: Record<string, number>;
   cost: { known: boolean; totalUsd: number | null; perSuccessUsd: number | null; note: string };
+  /** Agent replies cut off at max_tokens (issue #8). */
+  cutOffs: CutOffSummary;
+}
+
+export interface CutOffSummary {
+  /** Sessions with at least one turn cut off at max_tokens. */
+  sessions: number;
+  /** Of those, sessions that still passed (only possible after a continuation, or a cut-off that carried tool calls). */
+  passed: number;
+  /** Of those, sessions that ended because of a cut-off (incomplete_length). */
+  endedByCutOff: number;
+  /** Turns cut off at max_tokens, over all sessions. */
+  turns: number;
+  /** Truncation policies the summarised runs used (records without one predate it: "end"). */
+  policies: Array<"end" | "continue">;
+}
+
+/** Why runs already in a result directory cannot be resumed with `policy`, or null when they can. */
+export function truncationPolicyConflict(previous: RunRecord[], policy: "end" | "continue"): string | null {
+  const used = [...new Set(previous.map((r) => r.onTruncation ?? "end"))];
+  const other = used.filter((p) => p !== policy);
+  if (other.length === 0) return null;
+  return `its runs used --on-truncation ${other.join(", ")}, but this run uses ${policy}; one result directory must use one policy. Pass --on-truncation ${other[0]} to resume it.`;
+}
+
+export function cutOffSummary(rs: RunRecord[]): CutOffSummary {
+  const hit = rs.filter((r) => (r.lengthTruncations ?? 0) > 0);
+  return {
+    sessions: hit.length,
+    passed: hit.filter((r) => r.status === "passed").length,
+    endedByCutOff: hit.filter((r) => failureClass(r) === "incomplete_length").length,
+    turns: sum(rs.map((r) => r.lengthTruncations ?? 0)),
+    policies: [...new Set(rs.map((r) => r.onTruncation ?? "end"))].sort(),
+  };
 }
 
 /**
@@ -226,6 +260,7 @@ export function sessionSummary(strategy: string, all: RunRecord[]): SessionSumma
       totalCost !== null
         ? { known: true, totalUsd: totalCost, perSuccessUsd: passed ? totalCost / passed : null, note: "provider-priced" }
         : { known: false, totalUsd: null, perSuccessUsd: null, note: `unavailable: ${unknownCost}/${n} runs used models without pricing (never treated as zero)` },
+    cutOffs: cutOffSummary(rs),
   };
 }
 
@@ -268,6 +303,20 @@ export function renderSessionReport(records: RunRecord[], strategies: string[], 
         .map((r) => `\`${r.strategy}\` ${r.taskId} r${r.run} (${r.tokenCoverage ? `${r.tokenCoverage.turnsWithUsage}/${r.tokenCoverage.turns} turns` : "no usage"})`)
         .join("; ")}.`,
     );
+  }
+  L.push("");
+
+  L.push("### Cut-off replies");
+  L.push("");
+  L.push(
+    "Agent turns cut off at `max_tokens`. Under `--on-truncation continue` the agent is asked to carry on, so a session can recover (for example after the gateway switched models); under `end` the first cut-off without tool calls ends the session. Policies are listed per strategy; runs with different policies are not comparable.",
+  );
+  L.push("");
+  L.push("| Strategy | Policy | Sessions with a cut-off | Passed after a cut-off | Ended by a cut-off | Cut-off turns |");
+  L.push("|---|---|---|---|---|---|");
+  for (const s of sums) {
+    const c = s.cutOffs;
+    L.push(`| \`${s.strategy}\` | ${c.policies.join(", ") || "–"} | ${c.sessions}/${s.runs} | ${c.passed}/${c.sessions} | ${c.endedByCutOff}/${c.sessions} | ${c.turns} |`);
   }
   L.push("");
 

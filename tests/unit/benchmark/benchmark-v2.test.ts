@@ -1,12 +1,12 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AGENT_TOOLS, AGENT_TOOLS_V2, executeTool, findTestFiles, runAgent, searchFiles, TRUNCATION_CONTINUE_PROMPT } from "../../../benchmarks/lib/agent.js";
+import { AGENT_TOOLS, AGENT_TOOLS_V2, DEFAULT_TRUNCATION_POLICY, executeTool, findTestFiles, runAgent, searchFiles, TRUNCATION_CONTINUE_PROMPT } from "../../../benchmarks/lib/agent.js";
 import type { ChatResult, RoutyClient } from "../../../benchmarks/lib/client.js";
 import { evaluateAgentWorkspace } from "../../../benchmarks/lib/evaluate.js";
 import { createWorkspace } from "../../../benchmarks/lib/sandbox.js";
 import {
-  DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, paired, renderSessionReport, SESSION_ID_PATTERN, sessionActionsOf, sessionIdFor, sessionSummary, signTestP, SLOW_REQUEST_MS, slowTurnsOf, wilson,
+  cutOffSummary, DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, paired, renderSessionReport, truncationPolicyConflict, SESSION_ID_PATTERN, sessionActionsOf, sessionIdFor, sessionSummary, signTestP, SLOW_REQUEST_MS, slowTurnsOf, wilson,
 } from "../../../benchmarks/lib/report-v2.js";
 import { fmtPartial, partialTotal, renderReport, summarize, type ReportMeta, type RunRecord } from "../../../benchmarks/lib/report.js";
 import { agentMaxTurns, loadManifest, loadTasks, type BenchTask } from "../../../benchmarks/lib/tasks.js";
@@ -235,6 +235,40 @@ describe("v2 report helpers", () => {
     expect(b.passRate).toBe(0.6);
   });
 
+  // Issue #8: measure what happens after a cut-off, not just whether one happened.
+  describe("cut-off replies", () => {
+    const rs = [
+      rec("A", "t1", 1, "passed", { lengthTruncations: 2, onTruncation: "continue" }),
+      rec("A", "t2", 1, "incomplete", { failureKind: "incomplete_length", lengthTruncations: 1, onTruncation: "continue" }),
+      rec("A", "t3", 1, "failed", { lengthTruncations: 1, onTruncation: "continue" }),
+      rec("A", "t4", 1, "passed", { lengthTruncations: 0, onTruncation: "continue" }),
+    ];
+
+    it("counts sessions with a cut-off, those that still passed, those it ended, and cut-off turns", () => {
+      expect(cutOffSummary(rs)).toEqual({ sessions: 3, passed: 1, endedByCutOff: 1, turns: 4, policies: ["continue"] });
+      expect(sessionSummary("A", rs).cutOffs.sessions).toBe(3);
+    });
+
+    it("treats records written before the policy was recorded as end", () => {
+      expect(cutOffSummary([rec("A", "t1", 1, "passed")]).policies).toEqual(["end"]);
+    });
+
+    it("reports the table per strategy, with the policy", () => {
+      const md = renderSessionReport(rs, ["A"], []);
+      expect(md).toContain("### Cut-off replies");
+      expect(md).toContain("| `A` | continue | 3/4 | 1/3 | 1/3 | 4 |");
+    });
+
+    it("refuses to resume a result directory under a different policy", () => {
+      expect(truncationPolicyConflict(rs, "continue")).toBeNull();
+      expect(truncationPolicyConflict([], "end")).toBeNull();
+      expect(truncationPolicyConflict(rs, "end")).toMatch(/used --on-truncation continue, but this run uses end/);
+      // The committed 2026-12-07 holdout predates the field: it used end.
+      expect(truncationPolicyConflict([rec("A", "t1", 1, "passed")], "continue")).toMatch(/used --on-truncation end/);
+      expect(truncationPolicyConflict([rec("A", "t1", 1, "passed")], "end")).toBeNull();
+    });
+  });
+
   // Regression (dev run 2026-12-07): one session without token counts blanked every strategy-level total.
   describe("token totals with partially missing telemetry", () => {
     const rs = [
@@ -329,6 +363,11 @@ describe("v2 report helpers", () => {
       const md = renderReport(meta, [rec("A", "t1", 1, "passed")], [summarize("A", [rec("A", "t1", 1, "passed")], new Set())], null);
       expect(md).toContain("per-request client timeout 600 s for every strategy and model (4 client retries; timeouts are not retried)");
       expect(md).toContain("requests over 300 s are reported separately");
+      expect(md).not.toContain("Cut-off replies:");
+      for (const policy of ["continue", "end"] as const) {
+        const withPolicy = renderReport({ ...meta, onTruncation: policy }, [rec("A", "t1", 1, "passed")], [summarize("A", [rec("A", "t1", 1, "passed")], new Set())], null);
+        expect(withPolicy).toContain(`- Cut-off replies: \`--on-truncation ${policy}\``);
+      }
     });
   });
 
@@ -369,11 +408,25 @@ describe("agent loop: replies cut off at max_tokens", () => {
     return { client: client as unknown as RoutyClient, sent };
   }
 
-  it("default (end): the first cut-off reply without tool calls ends the session as truncated", async () => {
+  // Issue #8: continue is the default; end is the strict rule of the committed 2026-12-07 v2 holdout.
+  it("defaults to continue", async () => {
+    expect(DEFAULT_TRUNCATION_POLICY).toBe("continue");
+    const ws = createWorkspace(join(task.dir, "workspace"));
+    try {
+      const { client, sent } = scripted([res({ finishReason: "length" }), res({ content: "done" })]);
+      const out = await runAgent(client, task, ws.dir, { model: "m" });
+      expect(out).toMatchObject({ endedBy: "final_answer", lengthTruncations: 1 });
+      expect(sent[1]!.at(-1)).toEqual({ role: "user", content: TRUNCATION_CONTINUE_PROMPT });
+    } finally {
+      ws.dispose();
+    }
+  });
+
+  it("end: the first cut-off reply without tool calls ends the session as truncated", async () => {
     const ws = createWorkspace(join(task.dir, "workspace"));
     try {
       const { client, sent } = scripted([res({ toolCalls: [listCall], finishReason: "tool_calls" }), res({ finishReason: "length" })]);
-      const out = await runAgent(client, task, ws.dir, { model: "m" });
+      const out = await runAgent(client, task, ws.dir, { model: "m" }, { onTruncation: "end" });
       expect(out).toMatchObject({ endedBy: "truncated", lengthTruncations: 1 });
       expect(sent).toHaveLength(2);
     } finally {
