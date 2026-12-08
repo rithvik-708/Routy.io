@@ -1,7 +1,7 @@
 # Run the Routy benchmark on a GitHub runner instead of a laptop.
 #
 # Start it from the Actions tab (Run Routy Benchmark -> Run workflow) or:
-#   gh workflow run benchmark.yml --ref <branch> -f split=dev -f runs=1
+#   gh workflow run benchmark.yml --ref main -f split=dev -f on_truncation=continue
 # Needs one repository secret: NVIDIA_NIM_API_KEY. The gateway key is generated per run.
 #
 # A job stops after 6 hours. A dev run takes about 2 hours; the v2 holdout took 11.
@@ -155,8 +155,9 @@ jobs:
           fi
           # shellcheck disable=SC2206
           extra=($IN_EXTRA_ARGS)
-          echo "pnpm bench -- ${args[*]} ${extra[*]}"
-          pnpm bench -- "${args[@]}" "${extra[@]}"
+          # No "--" before the flags: some pnpm versions pass it on to the script.
+          echo "pnpm bench ${args[*]} ${extra[*]}"
+          pnpm bench "${args[@]}" "${extra[@]}"
 
       # Only this run's result directory (untracked); committed results stay out of the artifact.
       - name: Collect this run's results
