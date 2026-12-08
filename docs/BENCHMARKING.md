@@ -179,6 +179,13 @@ reference, not a strategy.
 
 ### Discipline: no tuning on holdout
 
+**Holdout registry (issue #14):** `benchmarks/tasks/holdouts.json` records whether each dataset's
+holdout is sealed (never run, content hash recorded) or burned (results seen). The runner refuses
+burned holdouts, refuses sealed holdouts that changed since sealing, and burns a sealed holdout when
+it runs it. The v1 and v2 holdouts are burned, and v4 is the fresh, sealed holdout. See
+[SPLIT_HYGIENE.md](SPLIT_HYGIENE.md).
+
+
 - Quality scores come from the dev split only: fixed runs, first run, infrastructure errors excluded.
 - The runner **refuses a holdout run** while `config/`, `src/` or the benchmark tasks and library have uncommitted changes (`--allow-dirty` overrides this and is reported).
 - It also refuses when the gateway hasn't loaded quality scores for this dataset version (`--allow-tier-quality` overrides), or, for v2, when they came from the other agent tool set (`--allow-toolset-mismatch` overrides).

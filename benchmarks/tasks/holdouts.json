@@ -1,0 +1,41 @@
+{
+  "$comment": "Holdout registry (issue #14): sealed = never run, content hash recorded; burned = results seen, no longer an unbiased estimate. Maintained by benchmarks/lib/holdouts.ts and `pnpm bench:holdout`; the runner burns a sealed holdout when it runs it. See docs/SPLIT_HYGIENE.md.",
+  "datasets": {
+    "v1": {
+      "status": "burned",
+      "since": "2026-12-06",
+      "runs": [
+        "benchmarks/results/2026-12-06T14-13-19-929Z-holdout"
+      ],
+      "informed": [
+        "Phase 3 session-aware routing (PR #15 and earlier: the v1 holdout showed model flip-flopping between agent turns)",
+        "dataset v2 design"
+      ],
+      "reason": "the 2026-12-06 v1 holdout results informed routing and dataset changes (declared spent in docs/BENCHMARKING.md)"
+    },
+    "v2": {
+      "status": "burned",
+      "since": "2026-12-07",
+      "runs": [
+        "benchmarks/results/2026-12-07T09-05-45-311Z-holdout"
+      ],
+      "informed": [
+        "R-01 reasoning exhausts max_tokens (issue #1, PR #15)",
+        "R-02 router learns from cut-off replies (issue #2, PR #17)",
+        "R-03 per-model timeouts (issue #3, PR #18)",
+        "R-04 stream stall recovery (issue #4, PR #19)",
+        "R-05 opt-in fallback for explicit models (issue #5, PR #20)",
+        "R-06 cheapest with unknown prices (issue #6, PR #22)",
+        "R-07 classifier labels and complexity (issue #7, PR #21)",
+        "harness changes H-08..H-12 (issues #8-#12)"
+      ],
+      "reason": "the 2026-12-07 v2 holdout results informed the R-01..R-07 fixes"
+    },
+    "v4": {
+      "status": "sealed",
+      "sealedOn": "2026-12-08",
+      "sha256": "0d7dce90f83e0623a4663677c69109c20497cf9a62a261f01acd5fc98b22cdd6",
+      "note": "2026-12-09: while building the registry, the classifier evaluation was run once on this holdout by mistake and one row was seen (h01: Routy labels it code_generation/high; author tool_orchestration/moderate). No model was run and no routing result was seen. No classifier change may be informed by v4. bench:classifier now refuses sealed holdouts."
+    }
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "split": "holdout",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "id": "h11-rename-user-field",
+  "category": "code_generation",
+  "taskType": "multi_file_change",
+  "complexity": "moderate",
+  "description": "Rename the userName field to username across five modules; tests already expect the new name.",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "search_files",
+    "run_tests"
+  ],
+  "prompt": "The user field `userName` is being renamed to `username`. Rename it everywhere in src/: object keys, property accesses, parameter names, error messages and the CSV header. createUser now takes { id, username }. The tests in test/ already use the new name; do not change them. No file under src/ may mention userName afterwards.",
+  "evaluator": {
+    "type": "all",
+    "evaluators": [
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/users.test.mjs"
+        ],
+        "hiddenTests": [
+          "test/users.hidden.test.mjs"
+        ]
+      },
+      {
+        "type": "agent_files_regex",
+        "files": [
+          {
+            "path": "src/models/user.mjs",
+            "required": [
+              "username"
+            ],
+            "forbidden": [
+              "userName"
+            ]
+          },
+          {
+            "path": "src/serializers/json.mjs",
+            "required": [
+              "username"
+            ],
+            "forbidden": [
+              "userName"
+            ]
+          },
+          {
+            "path": "src/serializers/csv.mjs",
+            "required": [
+              "username"
+            ],
+            "forbidden": [
+              "userName"
+            ]
+          },
+          {
+            "path": "src/views/profile.mjs",
+            "required": [
+              "username"
+            ],
+            "forbidden": [
+              "userName"
+            ]
+          },
+          {
+            "path": "src/search.mjs",
+            "required": [
+              "username"
+            ],
+            "forbidden": [
+              "userName"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

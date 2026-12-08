@@ -1,0 +1,70 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "split": "holdout",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "id": "h07-extract-money-helper",
+  "category": "code_generation",
+  "taskType": "refactoring",
+  "complexity": "moderate",
+  "description": "Extract three duplicated formatMoney copies into src/money.mjs without changing behaviour.",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "src/cart.mjs, src/receipt.mjs and src/report.mjs each contain their own copy of the same formatMoney function. Refactor: create src/money.mjs that exports formatMoney, and make all three modules import it with `import { formatMoney } from \"./money.mjs\";` instead of defining their own (remove the local copies). Behaviour must not change. The existing tests must keep passing.",
+  "evaluator": {
+    "type": "all",
+    "evaluators": [
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/app.test.mjs"
+        ],
+        "hiddenTests": [
+          "test/money.hidden.test.mjs"
+        ]
+      },
+      {
+        "type": "agent_files_regex",
+        "files": [
+          {
+            "path": "src/money.mjs",
+            "required": [
+              "^export function formatMoney\\("
+            ]
+          },
+          {
+            "path": "src/cart.mjs",
+            "required": [
+              "^import \\{ formatMoney \\} from \"\\./money\\.mjs\";$"
+            ],
+            "forbidden": [
+              "function formatMoney"
+            ]
+          },
+          {
+            "path": "src/receipt.mjs",
+            "required": [
+              "^import \\{ formatMoney \\} from \"\\./money\\.mjs\";$"
+            ],
+            "forbidden": [
+              "function formatMoney"
+            ]
+          },
+          {
+            "path": "src/report.mjs",
+            "required": [
+              "^import \\{ formatMoney \\} from \"\\./money\\.mjs\";$"
+            ],
+            "forbidden": [
+              "function formatMoney"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

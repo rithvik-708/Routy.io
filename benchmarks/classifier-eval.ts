@@ -19,6 +19,7 @@ import type { ComplexityLevel, RoutingRequest } from "../src/core/routing/routin
 import type { ChatMessage, ToolDefinition } from "../src/core/inference/inference.types.js";
 import { AGENT_SYSTEM_PROMPT, AGENT_TOOLS, DEFAULT_TOOLSET, v2Toolset } from "./lib/agent.js";
 import { benchArgv } from "./lib/cli-args.js";
+import { loadRegistry } from "./lib/holdouts.js";
 import { loadTasks, type BenchTask } from "./lib/tasks.js";
 
 const { values: args } = parseArgs({
@@ -64,6 +65,14 @@ export function firstRequest(t: BenchTask, dataset: string): RoutingRequest {
 }
 
 export function evaluateClassifier(datasets: string[], split: string, configPath: string): ClassifierEvalRow[] {
+  if (split !== "dev") {
+    // Issue #14: a sealed holdout's labels must not be seen before its one run.
+    const reg = loadRegistry();
+    for (const d of datasets) {
+      const sealed = reg.datasets[d]?.status === "sealed" && loadTasks(d).some((t) => t.split === "holdout");
+      if (sealed) throw new Error(`the ${d} holdout is sealed (never run): evaluating the classifier on it would expose its labels. Use the dev split.`);
+    }
+  }
   const cfg = loadRoutingConfigFile(configPath);
   const rows: ClassifierEvalRow[] = [];
   for (const dataset of datasets) {
@@ -100,7 +109,12 @@ function main() {
     console.log(JSON.stringify(rows, null, 2));
     return;
   }
-  if (split !== "dev") console.log("NOTE: holdout tasks are for evaluation only. Do not tune the classifier on these results.\n");
+  if (split !== "dev") {
+    console.log("NOTE: holdout tasks are for evaluation only. Do not tune the classifier on these results.");
+    const reg = loadRegistry();
+    for (const d of datasets) console.log(`  ${d} holdout: ${reg.datasets[d]?.status ?? "not registered"}`);
+    console.log("");
+  }
   console.log("| Task | Author category | Routy category | Author complexity | Routy complexity (score) |");
   console.log("|---|---|---|---|---|");
   for (const r of rows) {

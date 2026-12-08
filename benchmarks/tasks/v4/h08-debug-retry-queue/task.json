@@ -1,0 +1,27 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "split": "holdout",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "id": "h08-debug-retry-queue",
+  "category": "code_debugging",
+  "taskType": "debugging",
+  "complexity": "moderate",
+  "description": "Find and fix the bugs in a retry queue so it follows its documentation.",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "The retry queue in src/queue.mjs gives up too early, reports failures in the wrong shape and ignores work added while it runs. Debug it and fix src/queue.mjs so that it behaves exactly as its documentation comment describes. The visible test reproduces one of the problems.",
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/queue.test.mjs"
+    ],
+    "hiddenTests": [
+      "test/queue.hidden.test.mjs"
+    ]
+  }
+}

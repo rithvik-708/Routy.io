@@ -1,0 +1,9 @@
+{
+  "name": "@acme/web",
+  "version": "1.0.0",
+  "app": true,
+  "dependencies": {
+    "@acme/api": "workspace:*",
+    "@acme/ui": "workspace:*"
+  }
+}

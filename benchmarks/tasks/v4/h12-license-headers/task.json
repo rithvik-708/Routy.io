@@ -1,0 +1,89 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "split": "holdout",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "id": "h12-license-headers",
+  "category": "tool_orchestration",
+  "taskType": "repeated_tool_calls",
+  "complexity": "simple",
+  "description": "Add an SPDX license header to every source module that lacks one.",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "Every .mjs file under src/ must start with the exact line `// SPDX-License-Identifier: MIT`. Add that line as the first line of each file under src/ that does not have it yet, change nothing else, and do not add it twice to files that already have it. Do not change files outside src/. Keep the tests passing.",
+  "evaluator": {
+    "type": "all",
+    "evaluators": [
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/modules.test.mjs"
+        ]
+      },
+      {
+        "type": "agent_files_regex",
+        "files": [
+          {
+            "path": "src/index.mjs",
+            "required": [
+              "(?<![\\s\\S])// SPDX-License-Identifier: MIT\\nexport const"
+            ]
+          },
+          {
+            "path": "src/a.mjs",
+            "required": [
+              "(?<![\\s\\S])// SPDX-License-Identifier: MIT\\nexport const"
+            ]
+          },
+          {
+            "path": "src/b.mjs",
+            "required": [
+              "(?<![\\s\\S])// SPDX-License-Identifier: MIT\\nexport const"
+            ]
+          },
+          {
+            "path": "src/c.mjs",
+            "required": [
+              "(?<![\\s\\S])// SPDX-License-Identifier: MIT\\nexport const"
+            ]
+          },
+          {
+            "path": "src/util/one.mjs",
+            "required": [
+              "(?<![\\s\\S])// SPDX-License-Identifier: MIT\\nexport const"
+            ]
+          },
+          {
+            "path": "src/util/two.mjs",
+            "required": [
+              "(?<![\\s\\S])// SPDX-License-Identifier: MIT\\nexport const"
+            ]
+          },
+          {
+            "path": "src/util/three.mjs",
+            "required": [
+              "(?<![\\s\\S])// SPDX-License-Identifier: MIT\\nexport const"
+            ]
+          },
+          {
+            "path": "src/io/read.mjs",
+            "required": [
+              "(?<![\\s\\S])// SPDX-License-Identifier: MIT\\nexport const"
+            ]
+          },
+          {
+            "path": "src/io/write.mjs",
+            "required": [
+              "(?<![\\s\\S])// SPDX-License-Identifier: MIT\\nexport const"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

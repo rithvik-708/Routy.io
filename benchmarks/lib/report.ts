@@ -320,6 +320,8 @@ export interface ReportMeta {
   notes: string[];
   /** v2: what the harness did with an agent reply cut off at max_tokens without tool calls (issue #8). */
   onTruncation?: "end" | "continue";
+  /** Issue #14: the holdout's registry status when the run started, and the burned-holdout warning. */
+  holdout?: { version: string; status: "sealed" | "burned"; warning?: string };
   /** v2: the agent tool set (issue #10). */
   toolset?: "edit" | "write-only";
   /** Benchmark-client limits (v2): one per-request timeout for every strategy and model. */
@@ -332,6 +334,8 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
   L.push(`# Routy routing benchmark: ${meta.datasetVersion} / ${meta.split}`);
   L.push("");
   L.push(`- Run: ${meta.startedAt} → ${meta.finishedAt}, ${meta.runs} run(s) per task, temperature ${meta.temperature}`);
+  if (meta.holdout?.warning) L.push(`- **${meta.holdout.warning}**`);
+  else if (meta.holdout) L.push(`- Holdout: the ${meta.holdout.version} holdout was ${meta.holdout.status} when this run started${meta.holdout.status === "sealed" ? "; this run burns it" : ""}.`);
   if (meta.toolset)
     L.push(
       `- Agent tools: \`--toolset ${meta.toolset}\` (${meta.toolset === "edit" ? "write_file plus edit_file for exact-text edits" : "whole-file write_file only, as in the committed 2026-12-07 results"}). Runs with different tool sets are not comparable.`,

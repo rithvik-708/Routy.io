@@ -23,6 +23,7 @@
     "bench:routing-overhead": "tsx benchmarks/routing-overhead.ts",
     "bench:session-overhead": "tsx --env-file-if-exists=.env benchmarks/session-overhead.ts",
     "bench:classifier": "tsx benchmarks/classifier-eval.ts",
+    "bench:holdout": "tsx benchmarks/holdout.ts",
     "bench:show": "tsx benchmarks/show-session.ts"
   },
   "dependencies": {

@@ -1,0 +1,37 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "split": "holdout",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "id": "h01-service-inventory",
+  "category": "tool_orchestration",
+  "taskType": "repository_exploration",
+  "complexity": "moderate",
+  "description": "Answer three questions about a small service by exploring it; write answers.json.",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "search_files",
+    "write_file"
+  ],
+  "prompt": "Explore this repository and answer the following questions. Write your answers to a new file `answers.json` at the repository root, as a JSON object with exactly these keys:\n\n- \"defaultPort\": the port number the server listens on when no environment variables are set.\n- \"unauthenticatedHandlers\": the names (file name without \".mjs\") of the modules in src/handlers/ whose exported handler is not protected by withAuth, sorted alphabetically.\n- \"envVars\": the names of every environment variable the code reads through process.env, sorted alphabetically. Mentions in comments do not count.\n\nDo not modify any other file.",
+  "evaluator": {
+    "type": "agent_file_json",
+    "file": "answers.json",
+    "expected": {
+      "defaultPort": 8081,
+      "unauthenticatedHandlers": [
+        "health",
+        "metrics"
+      ],
+      "envVars": [
+        "APP_PORT",
+        "DB_URL",
+        "LOG_LEVEL",
+        "NODE_ENV"
+      ]
+    },
+    "allowExtraKeys": false
+  }
+}
