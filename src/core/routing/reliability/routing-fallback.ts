@@ -60,13 +60,17 @@ export async function executeWithFallback<T>(
     /**
      * Checks a completed result before it is committed. A rejection discards it and tries
      * the next model, when fallback is enabled, another model is left and the client is
-     * still connected; otherwise the result is served as is. Only for results that have
-     * not reached the client (non-streaming).
+     * still connected; otherwise the result is served as is. If every later attempt
+     * fails, the last discarded result is served instead of the error. Only for results
+     * that have not reached the client (non-streaming).
      */
     rejectResult?: (result: T, model: ModelConfig) => ResultRejection | null;
   },
 ): Promise<{ result: T; model: ModelConfig; chain: FallbackStep[] }> {
   const chain: FallbackStep[] = [];
+  // The last result discarded by rejectResult: served after all if no later attempt succeeds,
+  // so a usable (cut-off) reply is never traded for an error.
+  let rejected: { result: T; model: ModelConfig } | null = null;
   for (let i = 0; ; i++) {
     const model = models[i]!;
     let result: T;
@@ -74,7 +78,10 @@ export async function executeWithFallback<T>(
       result = await attempt(model, i);
     } catch (err) {
       const next = models[i + 1];
-      if (!opts.enabled || !next || opts.signal.aborted || !isFallbackEligible(err, model, next)) throw err;
+      if (!opts.enabled || !next || opts.signal.aborted || !isFallbackEligible(err, model, next)) {
+        if (rejected && !opts.signal.aborted) return { ...rejected, chain };
+        throw err;
+      }
       const step: FallbackStep = { fromModel: model.id, toModel: next.id, errorCode: err.code, errorKind: err.kind };
       chain.push(step);
       opts.onFallback?.(step);
@@ -83,6 +90,7 @@ export async function executeWithFallback<T>(
     const next = models[i + 1];
     const rejection = opts.enabled && next && !opts.signal.aborted ? (opts.rejectResult?.(result, model) ?? null) : null;
     if (!rejection || !next) return { result, model, chain };
+    rejected = { result, model };
     const step: FallbackStep = { fromModel: model.id, toModel: next.id, ...rejection };
     chain.push(step);
     opts.onFallback?.(step);

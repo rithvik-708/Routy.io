@@ -156,6 +156,29 @@ describe("executeWithFallback with rejectResult", () => {
     expect((await executeWithFallback([m("a"), m("b")], attempt, { signal: ac.signal, enabled: true, rejectResult: rejectCut })).chain).toEqual([]);
   });
 
+  it("serves the discarded result when every later attempt fails, rather than the error", async () => {
+    const attempt = async (model: ModelConfig) => {
+      if (model.id === "a") return "cut";
+      throw new ProviderError({ kind: model.id === "b" ? "timeout" : "invalid_request", providerId: "p2" });
+    };
+    // The next model fails with nothing after it.
+    const last = await executeWithFallback([m("a"), m("b")], attempt, { signal: never, enabled: true, rejectResult: rejectCut });
+    expect(last).toMatchObject({ result: "cut" });
+    expect(last.model.id).toBe("a");
+    // A later model fails with an error that never falls back.
+    const ineligible = await executeWithFallback([m("a"), m("b"), m("c")], attempt, { signal: never, enabled: true, rejectResult: rejectCut });
+    expect(ineligible.result).toBe("cut");
+    expect(ineligible.chain.map((s) => s.toModel)).toEqual(["b", "c"]);
+    // The client left: the error stands.
+    const ac = new AbortController();
+    const leaving = async (model: ModelConfig) => {
+      if (model.id === "a") return "cut";
+      ac.abort();
+      throw new ProviderError({ kind: "cancelled", providerId: "p2" });
+    };
+    await expect(executeWithFallback([m("a"), m("b")], leaving, { signal: ac.signal, enabled: true, rejectResult: rejectCut })).rejects.toThrow();
+  });
+
   it("mixes provider failures and rejections in one chain", async () => {
     const out = await executeWithFallback(
       [m("a"), m("b"), m("c")],

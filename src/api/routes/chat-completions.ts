@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { InferenceTracker } from "../../core/inference/inference.tracker.js";
+import { InferenceTracker, type AttemptSnapshot } from "../../core/inference/inference.tracker.js";
 import type { InferenceRequest, InferenceService, PreparedInference } from "../../core/inference/inference.service.js";
 import type { NormalizedResponse, NormalizedStreamEvent } from "../../core/inference/inference.types.js";
 import { isCutOffReply, LENGTH_TRUNCATION_CODE } from "../../core/inference/truncation.js";
@@ -177,7 +177,8 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
     // Non-streaming automatic routing: a cut-off agent reply has not reached the client
     // yet, so it can be discarded in favour of the next ranked model (never max_tokens).
     const truncationFallback = fallbackEnabled && deps.routing!.config.fallback.onTruncation && tracker.requestHadTools;
-    const rejectCutOff = ({ res }: { res: NormalizedResponse }): ResultRejection | null => {
+    const rejectCutOff = (r: { res: NormalizedResponse; snap?: AttemptSnapshot }): ResultRejection | null => {
+      const { res } = r;
       const choice = res.choices[0];
       const cutOff = isCutOffReply({
         status: "success",
@@ -187,6 +188,9 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
         requestHadTools: tracker.requestHadTools,
       });
       if (!cutOff) return null;
+      // Discarded: measure the next attempt on its own, but keep this one's state in case
+      // every later attempt fails and this reply is served after all.
+      r.snap = tracker.takeAttempt();
       return { errorCode: LENGTH_TRUNCATION_CODE, errorKind: "length", discardedInputTokens: res.usage.inputTokens, discardedOutputTokens: res.usage.outputTokens };
     };
 
@@ -196,7 +200,8 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
           attemptModels,
           async (model, i) => {
             const p = prepareAttempt(model, i);
-            return { p, res: await deps.inference.complete(p, tracker, client.signal) };
+            const res = await deps.inference.complete(p, tracker, client.signal);
+            return { p, res } as { p: PreparedInference; res: NormalizedResponse; snap?: AttemptSnapshot };
           },
           {
             signal: client.signal,
@@ -205,6 +210,8 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
             ...(truncationFallback ? { rejectResult: rejectCutOff } : {}),
           },
         );
+        // A discarded reply served after all later attempts failed: report its own numbers.
+        if (result.snap) tracker.restoreAttempt(result.snap);
         if (plan && routing) deps.routing!.noteFallbackForHeaders(session, routing, plan, chain, result.p.model.id);
         tracker.succeed(200);
         void reply.headers(routyHeaders(request.id, result.p, routing, session));

@@ -4,6 +4,18 @@ import type { RequestTelemetry, TelemetryService } from "../../observability/tel
 import { ProviderError, type RoutyError } from "../../utils/errors.js";
 import { UNAVAILABLE_USAGE, type FinishReason, type TokenUsage } from "./inference.types.js";
 
+/** Per-attempt tracker state, kept aside while another model is tried. */
+export interface AttemptSnapshot {
+  model: ModelConfig | null;
+  upstreamStart: number | null;
+  upstreamEnd: number | null;
+  firstToken: number | null;
+  upstreamStatus: number | null;
+  usage: TokenUsage;
+  finishReason: FinishReason | null;
+  toolCallCount: number;
+}
+
 /**
  * Collects the lifecycle of one inference request and emits exactly one telemetry
  * record when it finishes. Timing uses a monotonic clock.
@@ -44,6 +56,43 @@ export class InferenceTracker {
   }
   markFirstToken() {
     this.firstToken ??= performance.now();
+  }
+
+  /**
+   * Takes the per-attempt state (model, timing, usage, finish) of an attempt whose result
+   * was discarded, and clears it so the next attempt is measured on its own. Pass the
+   * snapshot to restoreAttempt if that discarded result ends up being served.
+   */
+  takeAttempt(): AttemptSnapshot {
+    const snap: AttemptSnapshot = {
+      model: this.model,
+      upstreamStart: this.upstreamStart,
+      upstreamEnd: this.upstreamEnd,
+      firstToken: this.firstToken,
+      upstreamStatus: this.upstreamStatus,
+      usage: this.usage,
+      finishReason: this.finishReason,
+      toolCallCount: this.toolCallCount,
+    };
+    this.upstreamStart = null;
+    this.upstreamEnd = null;
+    this.firstToken = null;
+    this.upstreamStatus = null;
+    this.usage = { ...UNAVAILABLE_USAGE };
+    this.finishReason = null;
+    this.toolCallCount = 0;
+    return snap;
+  }
+
+  restoreAttempt(snap: AttemptSnapshot): void {
+    this.model = snap.model;
+    this.upstreamStart = snap.upstreamStart;
+    this.upstreamEnd = snap.upstreamEnd;
+    this.firstToken = snap.firstToken;
+    this.upstreamStatus = snap.upstreamStatus;
+    this.usage = snap.usage;
+    this.finishReason = snap.finishReason;
+    this.toolCallCount = snap.toolCallCount;
   }
 
   /** Called once with the final telemetry record (routing telemetry, stats). Errors are contained. */

@@ -86,6 +86,8 @@ describe("truncation-aware routing (issue #2)", () => {
         ],
       });
       expect(app.memory!.records[0]).toMatchObject({ resolvedModel: served, finishReason: "stop", requestHadTools: true, status: "success" });
+      // The served model's numbers are its own, not the discarded reply's.
+      expect(app.memory!.records[0]!.usage.outputTokens).not.toBe(4096);
 
       // The discarded reply counts towards the cut-off rate, not against reliability.
       const stats = app.routingStats.snapshot().models.get(first)!;
@@ -102,6 +104,20 @@ describe("truncation-aware routing (issue #2)", () => {
       expect(upstream.requests).toHaveLength(2); // maxAttempts = 1: one extra model
       await routingSettled(app, 1);
       expect(app.routingMemory!.records[0]!.fallbackChain).toHaveLength(1);
+    });
+
+    it("serves the discarded cut-off reply when the next model fails, rather than the error", async () => {
+      const { app, upstream } = await start();
+      const first = await firstChoice(app, upstream);
+      upstream.setHandlers(cutOffJson, (_r, res) => sendJson(res, 400, { error: { message: "bad request", type: "invalid_request_error" } }));
+      const res = await post(app, agentTurn());
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as any).choices[0].finish_reason).toBe("length");
+      expect(res.headers.get("x-routy-model")).toBe(first);
+      expect(upstream.requests).toHaveLength(2);
+      await routingSettled(app, 1);
+      expect(app.memory!.records[0]).toMatchObject({ resolvedModel: first, status: "success", finishReason: "length" });
+      expect(app.memory!.records[0]!.usage.outputTokens).toBe(4096);
     });
 
     it("does not fall back for streaming replies: they already reached the client", async () => {
