@@ -394,15 +394,21 @@ describe("session-aware routing through the gateway", () => {
       expect(r2.headers.get("x-routy-session-action")).toBe("no_affinity");
     });
 
-    it("affinity disabled: a cut-off does not change request-level routing", async () => {
-      const disabled = { routing: { session_affinity: "disabled" } };
-      upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "", finish: "length" })));
-      const r1 = await post(app, agentTurn(disabled), TEST_KEY, undefined, sess("trunc-disabled"));
+    it("affinity disabled: a cut-off does not trigger a session switch", async () => {
+      // Streaming: a non-streaming cut-off would be replaced by the pre-response truncation fallback.
+      // The model itself may still change: request-level routing learns from cut-off rates (issue #2),
+      // and earlier tests in this file fed this app's stats. Only the session mechanism is under test.
+      const disabled = { stream: true, routing: { session_affinity: "disabled" } };
+      upstream.setHandlers(cutOff);
+      await readSse(await post(app, agentTurn(disabled), TEST_KEY, undefined, sess("trunc-disabled")));
       await routingSettled(app, 1);
-      upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+      upstream.setHandlers(ok);
       const r2 = await post(app, agentTurn(disabled), TEST_KEY, undefined, sess("trunc-disabled"));
+      await readSse(r2);
       expect(r2.headers.get("x-routy-session-action")).toBe("no_affinity");
-      expect(r2.headers.get("x-routy-model")).toBe(r1.headers.get("x-routy-model"));
+      await routingSettled(app, 2);
+      expect(app.routingMemory!.records[1]!.sessionReason ?? "").not.toMatch(/length_truncation/);
+      expect(store.rows.get("trunc-disabled")).toMatchObject({ forcedSwitches: 0, modelSwitches: 0 });
     });
   });
 

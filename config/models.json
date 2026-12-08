@@ -28,7 +28,8 @@
       "providerModelId": "minimaxai/minimax-m3.1-flash",
       "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": false },
       "pricing": null,
-      "enabled": true
+      "enabled": true,
+      "timeouts": { "firstByteMs": 120000 }
     },
     {
       "id": "nim-nemotron-ultra",
@@ -38,7 +39,8 @@
       "providerModelId": "nvidia/nemotron-3-ultra-550b-a55b",
       "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": false },
       "pricing": null,
-      "enabled": true
+      "enabled": true,
+      "timeouts": { "firstByteMs": 120000 }
     },
     {
       "id": "nim-kimi-k3.1-pro",

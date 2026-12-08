@@ -55,13 +55,17 @@ describe.skipIf(!url)("routing telemetry persistence and analytics (PostgreSQL)"
       (_r, res) => sendJson(res, 503, {}),
       (_r, res) => sendJson(res, 200, completion({})),
     );
-    expect((await post(app, { model: "auto", messages: [{ role: "user", content: "hi" }] })).status).toBe(200);
-    expect((await post(app, { model: "auto", messages: [{ role: "user", content: "hi" }], routing: { excluded_providers: ["nvidia-nim", "openai"] } })).status).toBe(400);
+    const fallback = await post(app, { model: "auto", messages: [{ role: "user", content: "hi" }] });
+    expect(fallback.status).toBe(200);
+    const refused = await post(app, { model: "auto", messages: [{ role: "user", content: "hi" }], routing: { excluded_providers: ["nvidia-nim", "openai"] } });
+    expect(refused.status).toBe(400);
     await flush();
 
+    // Decisions are written asynchronously, so insertion (id) order need not match request order.
     const rows = await db.db.select().from(routingDecisions).orderBy(routingDecisions.id);
     expect(rows).toHaveLength(4);
-    const [a, s, f, n] = rows;
+    const byRequest = (r: Response) => rows.find((row) => row.requestId === r.headers.get("x-request-id"));
+    const [a, s, f, n] = [byRequest(auto), byRequest(shadow), byRequest(fallback), byRequest(refused)];
     expect(a).toMatchObject({
       requestId: auto.headers.get("x-request-id"),
       decisionId: auto.headers.get("x-routy-decision-id"),
@@ -135,6 +139,56 @@ describe.skipIf(!url)("routing telemetry persistence and analytics (PostgreSQL)"
     expect(nim.successRate).toBeLessThan(1); // the 503 counts as a provider failure
     expect(nim.latencyP50Ms).toBeGreaterThanOrEqual(0);
     expect(snap.outputTokens.size).toBeGreaterThan(0);
+    await stats.stop();
+  });
+
+  it("computes cut-off rates from telemetry, including replies discarded by the truncation fallback (issue #2)", async () => {
+    await db.sql`truncate table inference_requests, routing_decisions`;
+    const tools = [{ type: "function", function: { name: "read_file", parameters: { type: "object", properties: {} } } }];
+    const agent = (model: string) => ({ model, messages: [{ role: "user", content: "Fix the failing test in src/a.mjs" }], tools });
+    const cutOff = (_r: unknown, res: Parameters<typeof sendJson>[0]) => sendJson(res, 200, completion({ content: "", finish: "length" }));
+    const ok = (_r: unknown, res: Parameters<typeof sendJson>[0]) => sendJson(res, 200, completion({ content: "done" }));
+
+    // Explicit model (fixed mode): one cut-off agent turn, one normal agent turn, one cut-off side request.
+    upstream.setHandlers(cutOff);
+    await (await post(app, agent("nim-test"))).text();
+    await (await post(app, { model: "nim-test", max_tokens: 3, messages: [{ role: "user", content: "title" }] })).text();
+    upstream.setHandlers(ok);
+    await (await post(app, agent("nim-test"))).text();
+    // Automatic routing: the first choice is cut off and discarded, the next model serves.
+    upstream.setHandlers(cutOff, ok);
+    await (await post(app, agent("auto"))).text();
+    await flush();
+
+    const [rd] = await db.db.select().from(routingDecisions);
+    const [step] = rd!.fallbackChain as Array<{ fromModel: string; toModel: string; errorCode: string }>;
+    expect(step).toMatchObject({ errorCode: "length_truncation" });
+    const rows = await db.sql<Array<{ had: boolean | null }>>`select request_had_tools as had from inference_requests order by id`;
+    expect(rows.map((r) => r.had)).toEqual([true, false, true, true]);
+
+    const stats = new PostgresRoutingStats(db, pino({ level: "silent" }), { windowHours: 1, refreshMs: 60_000 });
+    await stats.refresh();
+    const snap = stats.snapshot();
+    const nimFromFallback = step!.fromModel === "nim-test" ? 1 : 0;
+    const nimServed = step!.toModel === "nim-test" ? 1 : 0;
+    // nim-test: 2 explicit agent turns (1 cut off) + the discarded or served auto attempt. The side request never counts.
+    expect(snap.models.get("nim-test")!.truncation).toEqual({
+      sampleCount: 2 + nimFromFallback + nimServed,
+      truncatedCount: 1 + nimFromFallback,
+      rate: (1 + nimFromFallback) / (2 + nimFromFallback + nimServed),
+    });
+    // The discarded reply is not a provider failure.
+    expect(snap.models.get("nim-test")!.successRate).toBe(1);
+    expect(snap.models.get(step!.fromModel)!.truncation!.truncatedCount).toBeGreaterThanOrEqual(1);
+    expect(snap.truncationByCategory.get(`${step!.fromModel}|${rd!.taskCategory}`)).toEqual({ sampleCount: 1, truncatedCount: 1, rate: 1 });
+    expect(snap.truncationByCategory.get(`${step!.toModel}|${rd!.taskCategory}`)).toEqual({ sampleCount: 1, truncatedCount: 0, rate: 0 });
+
+    // Rows written before request_had_tools existed (NULL) are not counted.
+    await db.sql`update inference_requests set request_had_tools = null`;
+    await stats.refresh();
+    const after = stats.snapshot();
+    expect(after.models.get(step!.toModel)?.truncation).toBeUndefined();
+    expect(after.models.get(step!.fromModel)!.truncation).toEqual({ sampleCount: 1, truncatedCount: 1, rate: 1 });
     await stats.stop();
   });
 });
