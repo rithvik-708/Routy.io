@@ -26,12 +26,16 @@ export const CLASSIFIER_RULES: readonly Rule[] = [
   // Generation: build/implement verbs + software nouns.
   { category: "code_generation", signal: "code_generation_intent", weight: 3.0, when: (f) => f.codeGenerationIntent },
   { category: "code_generation", signal: "generation_with_files", weight: 0.5, when: (f) => f.codeGenerationIntent && f.fileReferences },
-  // Review.
+  // Review. Asked to review (find, explain) rather than to fix: a bug mentioned in a review
+  // request is what to look for, not a repair to make.
   { category: "code_review", signal: "review_language", weight: 2.0, when: (f) => f.codeReviewIntent },
   { category: "code_review", signal: "review_with_code", weight: 1.5, when: (f) => f.codeReviewIntent && f.containsCode },
-  // Generic coding: code present without a more specific intent.
-  { category: "coding", signal: "contains_code", weight: 2.0, when: (f) => f.containsCode },
-  { category: "coding", signal: "file_references", weight: 1.0, when: (f) => f.fileReferences },
+  { category: "code_review", signal: "review_without_fix", weight: 1.0, when: (f) => f.codeReviewIntent && !f.fixRequested },
+  // Code present without a more specific intent counts towards code generation (producing or
+  // changing code), with less weight than any explicit intent. There is no separate generic
+  // "coding" category any more: it overlapped every code category (issue #7).
+  { category: "code_generation", signal: "contains_code", weight: 1.25, when: (f) => f.containsCode },
+  { category: "code_generation", signal: "file_references", weight: 0.5, when: (f) => f.fileReferences },
   // Mathematics.
   { category: "mathematics", signal: "math_notation_or_terms", weight: 3.0, when: (f) => f.containsMath },
   { category: "mathematics", signal: "math_with_reasoning_request", weight: 0.5, when: (f) => f.containsMath && f.reasoningInstructions },
@@ -42,11 +46,15 @@ export const CLASSIFIER_RULES: readonly Rule[] = [
   { category: "data_extraction", signal: "structured_data_input", weight: 1.0, when: (f) => f.extractionIntent && f.containsStructuredData },
   // Structured output.
   { category: "structured_output", signal: "structured_output_required", weight: 2.5, when: (f) => f.structuredOutputRequired },
+  { category: "structured_output", signal: "strict_output_format", weight: 1.0, when: (f) => f.strictOutputFormat },
   // Tool orchestration: tools available plus an agent loop or a required call.
   { category: "tool_orchestration", signal: "tools_available", weight: 1.0, when: (f) => f.toolsAvailable },
   { category: "tool_orchestration", signal: "tool_call_required", weight: 1.5, when: (f) => f.toolCallRequired },
   { category: "tool_orchestration", signal: "agent_loop_in_progress", weight: 2.0, when: (f) => f.toolsAvailable && (f.continuingAgentLoop || f.priorToolCalls > 0) },
   { category: "tool_orchestration", signal: "many_tools", weight: 0.5, when: (f) => f.toolDefinitionCount >= 5 },
+  // Agent work that explores or analyses a codebase and reports, rather than changing code.
+  { category: "tool_orchestration", signal: "tool_exploration_task", weight: 2.5, when: (f) => f.toolsAvailable && f.explorationIntent },
+  { category: "tool_orchestration", signal: "read_only_agent_task", weight: 1.0, when: (f) => f.toolsAvailable && f.noCodeChange && !f.codeGenerationIntent },
   // Long context.
   { category: "long_context", signal: "long_context_input", weight: 2.5, when: (f) => f.longContext },
   // General reasoning.

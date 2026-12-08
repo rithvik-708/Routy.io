@@ -98,6 +98,52 @@ reference, not a strategy.
 - Temperature is 0. The models are hosted, so outputs can still vary between runs.
   Use `--runs` and read the per-run variability.
 
+## Classifier evaluation
+
+`pnpm bench:classifier` runs Routy's feature extraction, task classifier and complexity
+estimator on the exact first request the benchmark sends for each task (same system prompt
+and tools), and compares the result with the author's labels. It is offline: no gateway, no
+network, no cost.
+
+```
+pnpm bench:classifier                    # dev split of v1 and v2 (default)
+pnpm bench:classifier --split holdout    # evaluation only: never tune on it
+pnpm bench:classifier --json
+```
+
+Only v2 tasks have an author complexity (`simple`, `moderate`, `complex`). It is compared as
+simple ~ `low`, moderate ~ `medium`, complex ~ `high` or `very_high`.
+
+**Label conventions differ between the datasets.** v1 labels every agent task
+`tool_orchestration`. v2 labels agent tasks by the work they do (`code_generation`,
+`code_debugging`), and keeps `tool_orchestration` for exploration and analysis. Routy follows
+the v2 convention, so the v1 agent tasks that change code count as disagreements. The
+benchmark report's "classifier disagreed" note now compares labels exactly. It used to treat
+all code categories (including `coding`) as one family, which hid debugging-vs-generation
+mistakes.
+
+**Issue #7 results.** The classifier was changed using the dev split only. The holdout split
+was then evaluated once, and nothing was tuned on it afterwards.
+
+| | Before | After |
+|---|---|---|
+| Category agreement, dev (v1 + v2) | 12/20 | 18/20 |
+| Category agreement, holdout (v1 + v2) | 12/24 | 17/24 |
+| Complexity agreement, dev (v2) | 3/8 | 4/8 |
+| Complexity agreement, holdout (v2) | 6/12 | 5/12 |
+| Holdout tasks rated `high` or `very_high` | 12/24 | 6/24 |
+
+- Categories improved on both splits, and the generic `coding` label (for example v2 h05) is
+  gone.
+- Complexity no longer piles up at the top, but holdout agreement did not improve: three
+  tasks the author rated `complex` (h04, h11, h12) now score `medium`, and h05 (a rename
+  across the codebase) scores `low`, because "rename" is not read as a code change. These
+  are holdout findings and were deliberately not tuned on.
+- Routing impact, measured offline with the shipped config and quality scores and no latency
+  history: `auto:balanced` picks the same first-turn model for 43 of 44 tasks. The exception
+  is v2 h05, which moves from minimax to laguna. A live dev run is needed before drawing
+  conclusions about pass rates.
+
 ## Metrics
 
 Each `report.md` contains, per strategy:

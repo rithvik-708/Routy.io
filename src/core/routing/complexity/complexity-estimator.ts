@@ -3,9 +3,20 @@ import type { RoutingConfig } from "../routing.config.js";
 import type { ComplexityLevel, ComplexityResult } from "../routing.types.js";
 
 /**
- * Transparent heuristic complexity score: a weighted sum of signal contributions,
- * every one reported in `reasons`. Weights and level thresholds come from the
- * routing config. Independent of models and providers.
+ * Transparent heuristic complexity score, every contribution reported in `reasons`.
+ * Weights and level thresholds come from the routing config. Independent of models
+ * and providers.
+ *
+ * Signals that describe the same thing are not added up (issue #7: almost every task
+ * scored high or very_high because they were):
+ * - task kind (code generation, debugging, review, analysis, reasoning instructions,
+ *   mathematics): only the strongest one counts. A review that mentions a bug and asks for
+ *   an explanation is one task, not three.
+ * - working context (code in the request, file references, tools offered): only the
+ *   strongest one counts. They describe where the task happens (an agent in a repository
+ *   always has tools and file paths), not how hard it is.
+ * Everything else (advanced topic, subtasks, prior tool calls, structured output, input
+ * size) adds.
  */
 export function estimateComplexity(f: RequestFeatures, cfg: RoutingConfig["complexity"]): ComplexityResult {
   const w = cfg.weights;
@@ -17,19 +28,32 @@ export function estimateComplexity(f: RequestFeatures, cfg: RoutingConfig["compl
     reasons.push(`${reason} (+${round2(amount)})`);
   };
 
-  if (f.codeGenerationIntent) add(w.codeGeneration, "code generation requested");
-  if (f.containsCode) add(w.containsCode, "code in context");
-  if (f.debuggingInstructions) add(w.debugging, "debugging instructions");
-  if (f.codeReviewIntent) add(w.codeReview, "code review requested");
+  /** Adds only the strongest present signal of a group, and says which ones it subsumed. */
+  const strongest = (group: string, items: Array<[present: boolean, weight: number, label: string]>) => {
+    const present = items.filter(([p, wt]) => p && wt > 0).sort((a, b) => b[1] - a[1]);
+    if (present.length === 0) return;
+    const [, weight, label] = present[0]!;
+    const others = present.slice(1).map(([, , l]) => l);
+    add(weight, others.length ? `${label}; strongest ${group} signal, also: ${others.join(", ")}` : label);
+  };
+
+  strongest("task-kind", [
+    [f.codeGenerationIntent, w.codeGeneration, "code generation requested"],
+    [f.debuggingInstructions, w.debugging, "debugging instructions"],
+    [f.codeReviewIntent, w.codeReview, "code review requested"],
+    [f.generalReasoningIntent, w.generalReasoning, "explanation/analysis requested"],
+    [f.reasoningInstructions, w.reasoningInstructions, "explicit reasoning instructions"],
+    [f.containsMath, w.mathematics, "mathematical content"],
+  ]);
+  strongest("working-context", [
+    [f.containsCode, w.containsCode, "code in context"],
+    [f.fileReferences, w.fileReferences, "references files"],
+    [f.toolsAvailable, w.toolsAvailable, `${f.toolDefinitionCount} tools available`],
+  ]);
   if (f.advancedTopic) add(w.advancedTopic, "advanced engineering topic");
-  if (f.generalReasoningIntent) add(w.generalReasoning, "explanation/analysis requested");
-  if (f.reasoningInstructions) add(w.reasoningInstructions, "explicit reasoning instructions");
-  if (f.containsMath) add(w.mathematics, "mathematical content");
   if (f.subtaskCount > 1) add(Math.min(w.maxSubtaskContribution, (f.subtaskCount - 1) * w.perExtraSubtask), `${f.subtaskCount} subtasks`);
-  if (f.toolsAvailable) add(w.toolsAvailable, `${f.toolDefinitionCount} tools available`);
   if (f.priorToolCalls > 0) add(w.priorToolCalls, `${f.priorToolCalls} prior tool calls`);
   if (f.structuredOutputRequired) add(w.structuredOutput, "structured output constraint");
-  if (f.fileReferences) add(w.fileReferences, "references files");
   const tokens = f.estimatedInputTokens.value;
   if (tokens > 32_000) add(w.inputOver32kTokens, "input > 32k estimated tokens");
   else if (tokens > 8_000) add(w.inputOver8kTokens, "input > 8k estimated tokens");

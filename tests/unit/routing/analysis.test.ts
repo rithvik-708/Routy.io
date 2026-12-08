@@ -98,7 +98,8 @@ describe("task classification", () => {
     ["code_generation", req("Implement a TypeScript function that parses ISO dates and write unit tests for it."), "code_generation"],
     ["code_debugging", req(`This function crashes with TypeError, fix it:\n${BUGGY}`), "code_debugging"],
     ["code_review", req(`Please review this code and point out code smells:\n${BUGGY}`), "code_review"],
-    ["coding", req(BUGGY), "coding"],
+    // Issue #7: there is no generic "coding" label any more; code without a stated intent is code generation.
+    ["code without a stated intent", req(BUGGY), "code_generation"],
     ["mathematics", req("Solve for x: 3x + 7 = 22. Show the equation steps."), "mathematics"],
     ["summarization", req(`Summarize the key points of this article:\n${"The quarterly report shows growth. ".repeat(100)}`), "summarization"],
     ["data_extraction", req("Extract all email addresses from the following text: contact a@b.com or c@d.org"), "data_extraction"],
@@ -202,5 +203,93 @@ describe("complexity estimation", () => {
     expect(c.level).toBe("very_high");
     expect(c.reasons[0]).toContain("+10");
     expect(c.confidenceKind).toBe("heuristic");
+  });
+});
+
+// Issue #7 (R-07): the classifier labelled tasks inconsistently and put almost everything in
+// high or very_high. Each case is a detector that used to fire on the wrong thing.
+describe("classifier and complexity separation (issue #7)", () => {
+  const agent = (content: string) => req([{ role: "user", content }], { tools: [...TOOLS, ...TOOLS.slice(0, 2).map((t) => ({ ...t, function: { ...t.function, name: `${t.function.name}_2` } }))] });
+
+  it("never produces the retired generic coding label", () => {
+    const inputs = [BUGGY, "see src/a.ts", "Here is my code:\n" + BUGGY + "\nthoughts?", "Refactor src/app.mjs", "what does `x.map(f)` do in `y.ts`?"];
+    for (const text of inputs) expect(classify(req(text)).primaryCategory).not.toBe("coding");
+  });
+
+  it("does not read specification language as debugging", () => {
+    expect(features(req("Write parseDuration(input). Any invalid input must throw an Error.")).debuggingInstructions).toBe(false);
+    expect(features(req("Write tests that would fail if any documented behaviour broke.")).debuggingInstructions).toBe(false);
+    expect(features(req("Error messages must not change.")).debuggingInstructions).toBe(false);
+    expect(features(req("The loader is failing its tests. Find and fix the bugs.")).debuggingInstructions).toBe(true);
+    expect(features(req("I keep getting an error when I start the server")).debuggingInstructions).toBe(true);
+  });
+
+  it("needs numbers before counting phrases count as maths, and ignores numbers inside code", () => {
+    expect(features(req("How many places in src/ call legacyFormat(...)?")).containsMath).toBe(false);
+    expect(features(req("How many integers below 100 are divisible by 3 or 7?")).containsMath).toBe(true);
+    expect(features(req("Review it:\n```\n1 a\n2 b\n```\nReturns the average of the scores.")).containsMath).toBe(false);
+    expect(features(req("Solve for x: 3x + 7 = 22")).containsMath).toBe(true);
+  });
+
+  it("needs a code object near the generation verb", () => {
+    expect(features(req("Write your answers to a new file `answers.json`. List the functions exported from src/util/.")).codeGenerationIntent).toBe(false);
+    expect(features(req("Implement the unfinished functions in src/stats.mjs")).codeGenerationIntent).toBe(true);
+    expect(features(req("Add a `--json` option to the CLI in src/cli.mjs")).codeGenerationIntent).toBe(true);
+    expect(features(req("Create src/validate.mjs exporting isEmail")).codeGenerationIntent).toBe(true);
+    expect(features(req("Refactor the duplicated helpers into one place")).codeGenerationIntent).toBe(true);
+    expect(features(req("Write a thorough test suite for parseRange")).codeGenerationIntent).toBe(true);
+  });
+
+  it("a review that mentions a bug is a review unless it asks for a fix", () => {
+    expect(classify(req(`Review this function. Exactly one line contains a bug. Explain the bug briefly.\n${BUGGY}`)).primaryCategory).toBe("code_review");
+    expect(classify(req(`Review this function and fix the bug.\n${BUGGY}`)).primaryCategory).toBe("code_debugging");
+  });
+
+  it("a strict output contract makes extraction structured output", () => {
+    expect(classify(req("Extract the contractor's details. Return only a JSON object with exactly these keys: name, age.")).primaryCategory).toBe("structured_output");
+    expect(classify(req("Extract all email addresses from the following text: a@b.com or c@d.org")).primaryCategory).toBe("data_extraction");
+  });
+
+  it("agent work that explores a codebase and reports is tool orchestration, agent coding is not", () => {
+    expect(classify(agent("Analyse the import graph of the modules in src/ and write deps.json. Do not modify the source files.")).primaryCategory).toBe("tool_orchestration");
+    expect(classify(agent("Explore this repository and answer the following questions in answers.json.")).primaryCategory).toBe("tool_orchestration");
+    expect(classify(agent("Implement the unfinished functions in src/stats.mjs so the tests pass.")).primaryCategory).toBe("code_generation");
+    expect(classify(agent("The loader in src/ is failing its tests. Find and fix the bugs.")).primaryCategory).toBe("code_debugging");
+  });
+
+  it("takes intent from the instruction, not from a large pasted block", () => {
+    const log = Array.from({ length: 80 }, (_, i) => `ts=${i} level=ERROR service=billing msg="request failed: crash in handler"`).join("\n");
+    const f = features(req(`Below is an application log.\n<log>\n${log}\n</log>\nHow many lines have level=ERROR AND service=billing?`));
+    expect(f.debuggingInstructions).toBe(false);
+    // A short block (code under review) is still part of the request.
+    expect(features(req(`<code>if (!e.score) continue;</code> Review it: is there a bug?`)).codeReviewIntent).toBe(true);
+  });
+
+  it("an answer-format instruction after 'then' is not another subtask", () => {
+    expect(features(req("What is the chemical symbol for gold? Think it through, then end your reply with a final line `ANSWER: <symbol>`.")).subtaskCount).toBe(1);
+    expect(features(req("Implement the parser, then add tests for it.")).subtaskCount).toBe(2);
+  });
+
+  it("does not add up signals that describe the same task kind", () => {
+    const c = complexity(req(`Review this function. Exactly one line contains a bug. Explain why.\n${BUGGY}`));
+    expect(c.level).toBe("medium");
+    expect(c.reasons.filter((r) => r.includes("strongest task-kind signal"))).toHaveLength(1);
+  });
+
+  it("counts the agent environment (tools, files, code) once", () => {
+    const c = complexity(agent("Implement the unfinished functions in src/stats.mjs so the tests pass."));
+    expect(c.level).toBe("medium");
+    expect(c.reasons.some((r) => r.includes("strongest working-context signal"))).toBe(true);
+    expect(c.reasons.some((r) => /tools available \(\+/.test(r))).toBe(false);
+  });
+
+  it("still separates a trivial question from a large multi-part engineering task", () => {
+    expect(complexity(req("What is the capital of France?")).level).toBe("low");
+    const big = complexity(
+      req(
+        "Implement a distributed, fault-tolerant job scheduler service with retries and backoff:\n1. leader election\n2. persistence in sql\n3. a cli\n4. metrics\n5. end-to-end tests",
+      ),
+    );
+    expect(["high", "very_high"]).toContain(big.level);
   });
 });
