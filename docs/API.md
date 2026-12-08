@@ -20,7 +20,7 @@ OpenAI Chat Completions compatible.
 | Parameter | Support |
 |---|---|
 | `model` | required; a public Routy model id or alias (`GET /v1/models`), or `auto` / `routy/auto` for automatic routing |
-| `routing` | optional Routy extension (never forwarded): `mode`, `strategy`, `max_cost_usd`, `max_latency_ms`, `min_quality_score`, `preferred_providers`, `excluded_providers`, `excluded_models`, and (Phase 3) `session_id`, `session_affinity` (`strict`/`adaptive`/`disabled`), `session_metadata`. See [ROUTING_POLICIES.md](ROUTING_POLICIES.md) and [SESSION_ROUTING.md](SESSION_ROUTING.md) |
+| `routing` | optional Routy extension (never forwarded): `mode`, `strategy`, `max_cost_usd`, `max_latency_ms`, `min_quality_score`, `preferred_providers`, `excluded_providers`, `excluded_models`, `fallback_models` (explicit models only: opt-in pre-response fallback), and (Phase 3) `session_id`, `session_affinity` (`strict`/`adaptive`/`disabled`), `session_metadata`. See [ROUTING_POLICIES.md](ROUTING_POLICIES.md) and [SESSION_ROUTING.md](SESSION_ROUTING.md) |
 | `messages` | required; roles `system`, `developer` (treated as system), `user`, `assistant`, `tool`. Content may be a string or parts (`text`, `image_url` for vision models) |
 | `temperature`, `top_p` | forwarded |
 | `max_tokens` / `max_completion_tokens` | either one (same value if both); mapped to the provider's field |

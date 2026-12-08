@@ -58,6 +58,8 @@ export interface ClientRoutingControls {
   excludedModels?: string[];
   /** Phase 3: session affinity for this request (sessions only). */
   sessionAffinity?: SessionAffinityMode;
+  /** Opt-in pre-response fallback models for an explicit model, in order. */
+  fallbackModels?: string[];
 }
 
 export interface RoutingRequest {

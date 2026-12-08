@@ -188,6 +188,11 @@ export const routingConfigSchema = z
         allowClientShadow: z.boolean().default(true),
         /** Clients may set routing.session_affinity. */
         allowClientAffinity: z.boolean().default(true),
+        /**
+         * Clients may send routing.fallback_models with an explicit model: an opt-in list
+         * of models to try when the requested one fails before responding.
+         */
+        allowClientFallbackModels: z.boolean().default(true),
         /** Administrator limits. Client constraints can only tighten these. */
         hardLimits: z
           .object({

@@ -23,7 +23,8 @@ Phase 2 adds an **intelligent routing engine** on top. It does not change explic
   quality estimates, then a strategy (`balanced`, `cheapest` or `quality_first`).
 - shadow mode: compute what routing *would* choose for explicit-model traffic,
   without changing execution
-- pre-response fallback to the next-ranked model, and per-model health with a cooldown
+- pre-response fallback to the next-ranked model, and per-model health with a cooldown.
+  An explicit model is never replaced unless the client opts in with `routing.fallback_models`
 - a `routing_decisions` table, admin analytics endpoints, and a dry-run `POST /v1/routing/explain`
 - a reproducible benchmark (24 tasks, dev/holdout split, sandboxed code evaluation)
 - an interface for a learned predictor. It is not deployed; see the research doc.

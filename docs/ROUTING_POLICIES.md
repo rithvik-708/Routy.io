@@ -32,10 +32,46 @@ A request may include an optional `routing` object. It is never forwarded to pro
 | `preferred_providers` | A small utility bonus (balanced) or tie-break preference |
 | `excluded_providers`, `excluded_models` | Hard exclusions |
 
+| `fallback_models` | Explicit models only: up to `fallback.maxAttempts` models (ids or aliases) to try, in order, if the requested model fails before responding. See [Explicit models and fallback](#explicit-models-and-fallback). |
 | `session_id`, `session_affinity`, `session_metadata` | Phase 3 session controls. `session_affinity` (`strict`, `adaptive` or `disabled`) is allowed only when `policy.allowClientAffinity` is true. See [SESSION_ROUTING.md](SESSION_ROUTING.md). |
 
 Strategy and constraints are only valid with `model: "auto"` or in shadow mode. With
 an explicit model they return 400, because an explicit model is used as requested.
+
+### Explicit models and fallback
+
+**Decision (issue #5):** an explicit model is exact by default. If it fails, the client gets
+that model's error; Routy never substitutes another model on its own. This is intentional:
+a client that names a model (an OpenAI-compatible contract, a benchmark's `fixed:` configuration,
+an evaluation) must get that model or a clear error, and pre-response fallback stays a
+feature of `model: "auto"`.
+
+A client that prefers availability can opt in per request:
+
+```json
+{
+  "model": "nim-nemotron-ultra",
+  "messages": [{ "role": "user", "content": "..." }],
+  "routing": { "fallback_models": ["nim-minimax-m3.1-flash"] }
+}
+```
+
+- The listed models are tried in order, under the same rules as automatic fallback: only on
+  provider failures **before any response bytes** (unavailable, timeout, rate limit, network,
+  bad response, model not found, and auth on another provider), never after a stream has
+  started, never when the provider rejected the request itself, never after the client left.
+- The response's `model` and `x-routy-model` name the model that served it. Telemetry keeps
+  `requested_model` and records the list and the chain in `metadata.fallback`. A failed attempt
+  counts against the requested model's reliability.
+- Validated before anything runs, with `400 invalid_routing_control` (param
+  `routing.fallback_models`): not allowed with `model: "auto"` (it already falls back), every
+  entry must be a servable model that supports what the request needs (streaming, tools, JSON
+  mode, images), no entry may repeat the requested model or another entry, and the list may not
+  be longer than `fallback.maxAttempts`.
+- Administrators can refuse it with `policy.allowClientFallbackModels: false`, and it is refused
+  when `fallback.enabled` is false.
+- In shadow mode the routing row records the model that executed and the fallback chain; shadow
+  agreement still compares routing's choice with the model the client asked for.
 
 ## Administrator policy (`policy`)
 
@@ -45,6 +81,8 @@ an explicit model they return 400, because an explicit model is used as requeste
   "allowedStrategies": ["balanced", "cheapest", "quality_first"],
   "allowClientConstraints": true,
   "allowClientShadow": true,
+  "allowClientAffinity": true,
+  "allowClientFallbackModels": true,
   "hardLimits": {
     "maxEstimatedCostUsd": 0.05,
     "maxLatencyMs": 60000,
@@ -143,7 +181,7 @@ also be listed in `allowedStrategies`. See [RESEARCH_MODEL_INTEGRATION.md](RESEA
 | `shadowSampleRate` | 0.1 | Deterministic fraction, by request-id hash |
 | `safeDefaultModel` | `nim-laguna-xs` (shipped) | Used when routing itself fails, and by the safe fallback order |
 | `routingTimeoutMs` | 250 | Bounds async routing work |
-| `fallback.enabled` / `maxAttempts` | true / 1 | Pre-response fallback to the next-ranked candidate |
+| `fallback.enabled` / `maxAttempts` | true / 1 | Pre-response fallback to the next-ranked candidate; `maxAttempts` also caps `routing.fallback_models` |
 | `health.cooldownMs` | 30000 | How long a `down` model is excluded before half-open |
 | `quality.tierScores` | small .55 / medium .65 / large .75 | **Provisional heuristic priors**, not measured correctness |
 | `quality.minSamples` / `priorStrength` | 3 / 2 | Backoff threshold and smoothing for benchmark scores |

@@ -274,6 +274,7 @@ Primary comparison (named before the run), paired by (task, run) against `auto:b
   - So all 32 client retries were `fixed:nim-minimax-m3.1-flash` rate limits in run 2, and fixed models absorbed 60 s stalls as session-ending errors.
   - Routed strategies recorded 43 fallbacks (7 in run 1, 36 in run 2). In the session strategies these appear as 20 `forced_switch` decisions: 16 `provider_rate_limited`, 3 `provider_timeout`, 1 `provider_unavailable`.
   - Infrastructure-error counts therefore partly reflect this difference in handling, not only provider luck. Routed configurations had 2–4 errors each; `fixed:nim-nemotron-ultra` had 7.
+  - **This is intentional (issue #5).** A `fixed:` configuration measures one model, so it must never be served by another. Explicit models stay exact by default; clients can opt in per request with `routing.fallback_models` ([ROUTING_POLICIES.md](ROUTING_POLICIES.md#explicit-models-and-fallback)). The benchmark does not use it, so fixed configurations keep measuring a single model. Compare fixed and routed configurations on the rates that exclude infrastructure errors.
 - The paired comparisons excluding infrastructure errors (above) lead to the same conclusions. Because of the difference in handling, those exclusions are not perfectly like-for-like between fixed and routed configurations.
 
 **Timeouts and slow requests**

@@ -1,5 +1,5 @@
 import type { Logger } from "../../observability/logger.js";
-import { ProviderError, capabilityNotSupported, internalError } from "../../utils/errors.js";
+import { ProviderError, RoutyError, capabilityNotSupported, internalError, invalidRoutingControl } from "../../utils/errors.js";
 import { missingCapabilities, requiredCapabilities } from "../models/capabilities.js";
 import type { ModelRegistry } from "../models/model-registry.js";
 import type { ModelConfig } from "../models/model.types.js";
@@ -115,6 +115,35 @@ export class InferenceService {
       ...(req.user !== undefined ? { user: req.user } : {}),
     };
     return { model, provider, normalized };
+  }
+
+  /**
+   * Resolve a client's opt-in fallback models for an explicit model (routing.fallback_models)
+   * and check, before anything runs, that each one can serve this request. Rejects with
+   * 400 invalid_routing_control naming the offending entry; never drops one silently.
+   */
+  resolveFallbackModels(ids: string[], primary: ModelConfig, req: InferenceRequest): ModelConfig[] {
+    const param = "routing.fallback_models";
+    const seen = new Set([primary.id]);
+    const reqs = requiredCapabilities(req);
+    return ids.map((id, i) => {
+      let model: ModelConfig;
+      try {
+        model = this.deps.models.resolve(id).config;
+      } catch (err) {
+        const reason = err instanceof RoutyError ? err.message : "it cannot be resolved";
+        throw invalidRoutingControl(`routing.fallback_models[${i}] '${id}' cannot be used: ${reason}`, param);
+      }
+      if (seen.has(model.id)) {
+        throw invalidRoutingControl(`routing.fallback_models[${i}] '${id}' repeats '${model.id}', which is already the requested model or an earlier fallback.`, param);
+      }
+      seen.add(model.id);
+      const missing = missingCapabilities(model, reqs);
+      if (missing.length > 0) {
+        throw invalidRoutingControl(`routing.fallback_models[${i}] '${id}' cannot serve this request: missing ${missing.join(", ")}.`, param);
+      }
+      return model;
+    });
   }
 
   private recordSuccess(p: PreparedInference) {

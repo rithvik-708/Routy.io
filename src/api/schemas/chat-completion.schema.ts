@@ -90,6 +90,11 @@ export const routingControlsSchema = z
     preferred_providers: idList(16).optional(),
     excluded_providers: idList(16).optional(),
     excluded_models: idList(64).optional(),
+    /**
+     * Opt-in fallback for an explicit model: models (ids or aliases) to try, in order,
+     * when the requested model fails before any response bytes. Never used unless sent.
+     */
+    fallback_models: idList(3).min(1).optional(),
     // Phase 3: session-aware routing.
     /** Explicit Routy session id (takes precedence over the X-Routy-Session-ID header). Validated by the session layer. */
     session_id: z.string().max(256).optional(),
