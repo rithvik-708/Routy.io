@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { fmtPartial, partialTotal, percentile, tokensComplete, type RunRecord } from "./report.js";
+import { fmtEstimated, fmtEstimates, fmtPartial, partialTotal, percentile, tokenEstimateSummary, tokensComplete, type RunRecord, type TokenEstimateSummary } from "./report.js";
+import { TOKEN_ESTIMATE_METHOD } from "./token-estimate.js";
 import type { BenchTask } from "./tasks.js";
 
 /** Routy's session id pattern (src/core/sessions/session-id.ts). */
@@ -100,6 +101,8 @@ export interface SessionSummary {
   tokensPartial: boolean;
   /** Sessions whose token counts are complete, of all scored sessions. */
   tokenSessionsComplete: number;
+  /** Issue #11: estimates for the requests without provider usage (never part of the provider totals above). */
+  tokenEstimates: TokenEstimateSummary;
   /** Requests slower than SLOW_REQUEST_MS, and the sessions containing one. */
   slowRequests: number;
   sessionsWithSlowRequest: number;
@@ -242,6 +245,7 @@ export function sessionSummary(strategy: string, all: RunRecord[]): SessionSumma
     tokensPerSuccess: passed && (inTok.value !== null || outTok.value !== null) ? ((inTok.value ?? 0) + (outTok.value ?? 0)) / passed : null,
     tokensPartial,
     tokenSessionsComplete: rs.filter((r) => typeof r.inputTokens === "number" && typeof r.outputTokens === "number" && tokensComplete(r)).length,
+    tokenEstimates: tokenEstimateSummary(rs),
     slowRequests: sum(rs.map((r) => r.slowTurns?.length ?? 0)),
     sessionsWithSlowRequest: rs.filter((r) => (r.slowTurns?.length ?? 0) > 0).length,
     maxRequestMs: rs.some((r) => typeof r.maxTurnLatencyMs === "number") ? Math.max(...rs.map((r) => r.maxTurnLatencyMs ?? 0)) : null,
@@ -305,6 +309,30 @@ export function renderSessionReport(records: RunRecord[], strategies: string[], 
     );
   }
   L.push("");
+
+  // Issue #11: provider counts and estimates side by side, never mixed in one figure.
+  if (sums.some((s) => s.tokenEstimates.runsMissingUsage > 0)) {
+    L.push("### Token counts");
+    L.push("");
+    L.push(
+      `Provider-reported counts (\`≥N\`: lower bound) next to estimates for the requests whose provider reported no usage, made with ${TOKEN_ESTIMATE_METHOD}. Estimates are marked \`~\` and are not provider counts; for a stream that failed midway the output estimate covers only what arrived.`,
+    );
+    L.push("");
+    L.push("| Strategy | Input tok (provider) | Output tok (provider) | Without provider usage | Estimated for those requests (in / out) | Total incl. estimates (in / out) |");
+    L.push("|---|---|---|---|---|---|");
+    for (const s of sums) {
+      const e = s.tokenEstimates;
+      L.push(
+        `| \`${s.strategy}\` | ${fmtPartial(s.inputTokens, !s.tokensPartial)} | ${fmtPartial(s.outputTokens, !s.tokensPartial)} | ${e.runsMissingUsage ? `${e.runsMissingUsage} of ${s.runs} sessions, ${e.turnsMissingUsage} request(s)` : "none"} | ${fmtEstimates(e)} | ${fmtEstimated(e.totalInput, e)} / ${fmtEstimated(e.totalOutput, e)} |`,
+      );
+    }
+    const old = sums.reduce((a, s) => a + s.tokenEstimates.runsWithoutEstimate, 0);
+    if (old) {
+      L.push("");
+      L.push(`${old} session(s) without usage predate token estimates: totals that include them are still lower bounds (\`≥N\`, or \`≥~N\` where other sessions were estimated).`);
+    }
+    L.push("");
+  }
 
   L.push("### Cut-off replies");
   L.push("");

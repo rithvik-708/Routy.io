@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type { ChatResult, RoutyClient, ToolCall } from "./client.js";
+import { estimateMissingUsage } from "./token-estimate.js";
 import { resolveInside, runNodeTests } from "./sandbox.js";
 import { agentMaxTurns, type BenchTask } from "./tasks.js";
 
@@ -108,6 +109,11 @@ export interface AgentTurn {
   routingMode?: string | null;
   sessionAction?: string | null;
   reasoningTokens?: number | null;
+  /**
+   * Issue #11: estimates for counts the provider did not report for this turn (a failed or
+   * timed-out request reports none). Absent when the provider reported them. Never a provider count.
+   */
+  estimatedTokens?: { input: number | null; output: number | null };
   /** Time spent executing this turn's tool calls (ms). */
   toolMs?: number;
 }
@@ -322,7 +328,10 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
   const maxTurns = agentMaxTurns(task);
   for (let i = 0; i < maxTurns; i++) {
     if (task.timeoutMs !== undefined && now() - started > task.timeoutMs) return done({ endedBy: "timeout", finalContent: "" });
-    const r: ChatResult = await client.chat({ ...requestBase, messages, tools: opts.tools ?? AGENT_TOOLS, tool_choice: "auto", max_tokens: task.maxTokens }, opts.headers ?? {});
+    const offeredTools = opts.tools ?? AGENT_TOOLS;
+    const r: ChatResult = await client.chat({ ...requestBase, messages, tools: offeredTools, tool_choice: "auto", max_tokens: task.maxTokens }, opts.headers ?? {});
+    // Before the conversation grows: the estimate is of the request that was actually sent.
+    const estimate = estimateMissingUsage(r, messages, offeredTools);
     const turn: AgentTurn = {
       ttftMs: r.ttftMs,
       latencyMs: r.latencyMs,
@@ -338,6 +347,7 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
       routingMode: r.routingMode,
       sessionAction: r.sessionAction,
       reasoningTokens: r.usage?.reasoning_tokens ?? null,
+      ...(estimate ? { estimatedTokens: estimate } : {}),
     };
     turns.push(turn);
     if (r.finishReason === "length") lengthTruncations++;
@@ -371,6 +381,7 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
       latencyMs: r.latencyMs,
       ttftMs: r.ttftMs,
       usage: { prompt: turn.promptTokens, completion: turn.completionTokens, reasoning: turn.reasoningTokens ?? null },
+      ...(turn.estimatedTokens ? { estimatedTokens: turn.estimatedTokens } : {}),
       retries: r.retries,
     });
     if (r.toolCalls.length === 0) {

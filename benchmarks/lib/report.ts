@@ -1,3 +1,4 @@
+import { TOKEN_ESTIMATE_METHOD, type EstimatedTokens } from "./token-estimate.js";
 import type { RunStatus } from "./evaluate.js";
 
 export interface RunRecord {
@@ -66,6 +67,11 @@ export interface RunRecord {
   endedBy?: string;
   /** Turns that reported token usage, of all turns. Fewer than all: the run's token counts are lower bounds. */
   tokenCoverage?: { turnsWithUsage: number; turns: number };
+  /**
+   * Issue #11: ESTIMATED tokens for the requests whose provider usage was missing, kept apart from
+   * the provider-reported inputTokens / outputTokens (which never include estimates).
+   */
+  estimatedTokens?: EstimatedTokens;
   /** Requests slower than the slow-request threshold (300 s), recorded separately (v2). */
   slowTurns?: { turn: number; model: string | null; latencyMs: number }[];
   /** Slowest single request of the run. */
@@ -96,6 +102,57 @@ export function partialTotal(records: RunRecord[], pick: (r: RunRecord) => numbe
     runsWithValue: known.length,
     runs: records.length,
   };
+}
+
+/**
+ * Issue #11: provider-reported totals plus ESTIMATES for the requests without provider usage.
+ * Estimates are summed separately and only ever shown labelled ("~N").
+ */
+export interface TokenEstimateSummary {
+  /** Runs with at least one request whose provider usage was missing. */
+  runsMissingUsage: number;
+  /** Requests (turns) without provider usage, across those runs. */
+  turnsMissingUsage: number;
+  /** Estimated tokens for those requests only. */
+  estimatedInput: number;
+  estimatedOutput: number;
+  /** Provider-reported tokens plus the estimates. */
+  totalInput: number;
+  totalOutput: number;
+  /** Runs missing usage that carry no estimate (written before estimates existed): totals stay lower bounds. */
+  runsWithoutEstimate: number;
+}
+
+/** Runs whose token counts are incomplete: no provider count for some requests. */
+export const missingUsage = (r: RunRecord) => !(typeof r.inputTokens === "number" && typeof r.outputTokens === "number" && tokensComplete(r));
+
+export function tokenEstimateSummary(records: RunRecord[]): TokenEstimateSummary {
+  const missing = records.filter(missingUsage);
+  const est = (r: RunRecord) => r.estimatedTokens;
+  return {
+    runsMissingUsage: missing.length,
+    turnsMissingUsage: missing.reduce((a, r) => a + (est(r)?.turns ?? (r.tokenCoverage ? r.tokenCoverage.turns - r.tokenCoverage.turnsWithUsage : r.turns)), 0),
+    estimatedInput: records.reduce((a, r) => a + (est(r)?.input ?? 0), 0),
+    estimatedOutput: records.reduce((a, r) => a + (est(r)?.output ?? 0), 0),
+    totalInput: records.reduce((a, r) => a + (r.inputTokens ?? 0) + (est(r)?.input ?? 0), 0),
+    totalOutput: records.reduce((a, r) => a + (r.outputTokens ?? 0) + (est(r)?.output ?? 0), 0),
+    runsWithoutEstimate: missing.filter((r) => !est(r)).length,
+  };
+}
+
+/** The estimates for the requests without usage: "~in / ~out", "not estimated" when every such run predates estimates, "–" when none is missing. */
+export function fmtEstimates(s: Pick<TokenEstimateSummary, "runsMissingUsage" | "runsWithoutEstimate" | "estimatedInput" | "estimatedOutput">): string {
+  if (s.runsMissingUsage === 0) return "–";
+  if (s.runsWithoutEstimate === s.runsMissingUsage) return "not estimated (records predate estimates)";
+  return `~${s.estimatedInput} / ~${s.estimatedOutput}${s.runsWithoutEstimate ? ` (${s.runsMissingUsage - s.runsWithoutEstimate} of ${s.runsMissingUsage} runs)` : ""}`;
+}
+
+/** "~N" for a total that includes estimates ("≥~N" if some missing usage has no estimate); plain N when nothing was estimated. */
+export function fmtEstimated(total: number, s: Pick<TokenEstimateSummary, "runsMissingUsage" | "runsWithoutEstimate">): string {
+  const n = Math.round(total);
+  if (s.runsMissingUsage === 0) return String(n);
+  if (s.runsWithoutEstimate === s.runsMissingUsage) return `≥${n}`; // nothing estimated: still the provider lower bound
+  return `${s.runsWithoutEstimate > 0 ? "≥" : ""}~${n}`;
 }
 
 /** "–" when nothing is known, "≥N" for a lower bound, "N" when complete. */
@@ -129,6 +186,10 @@ export interface StrategySummary {
   ttftP50Ms: number | null;
   avgInputTokens: number | null;
   avgOutputTokens: number | null;
+  /** Runs whose provider reported both token counts for every request (the averages above use those with a count). */
+  runsWithCompleteTokens: number;
+  /** Issue #11: estimates for the requests without provider usage. */
+  tokenEstimates: TokenEstimateSummary;
   avgToolCalls: number;
   avgToolCallsAgentTasks: number | null;
   retryFrequency: number;
@@ -205,6 +266,8 @@ export function summarize(strategy: string, records: RunRecord[], agentTaskIds: 
     ttftP50Ms: percentile(nums(responded.map((r) => r.ttftMs)), 0.5),
     avgInputTokens: avg(nums(records.map((r) => r.inputTokens))),
     avgOutputTokens: avg(nums(records.map((r) => r.outputTokens))),
+    runsWithCompleteTokens: records.filter((r) => !missingUsage(r)).length,
+    tokenEstimates: tokenEstimateSummary(records),
     avgToolCalls: avg(records.map((r) => r.toolCalls)) ?? 0,
     avgToolCallsAgentTasks: avg(agent.map((r) => r.toolCalls)),
     retryFrequency: n ? records.reduce((a, r) => a + r.retries, 0) / n : 0,
@@ -292,10 +355,25 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
   L.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const s of [...summaries, ...(oracle ? [oracle] : [])]) {
     L.push(
-      `| ${s.strategy === "oracle" ? "_oracle (hindsight, fixed best-of)_" : `\`${s.strategy}\``} | ${pct(s.passRate)} | ${pct(s.completionRate)} | ${s.passed} | ${s.failed} | ${s.invalid} | ${s.incomplete} | ${s.error} | ${ms(s.latencyP50Ms)} | ${ms(s.latencyP95Ms)} | ${ms(s.ttftP50Ms)} | ${num(s.avgInputTokens)} | ${num(s.avgOutputTokens)} | ${fmtPartial(s.tokensPerSuccess, !s.tokensPerSuccessPartial)} | ${num(s.avgToolCallsAgentTasks, 1)} | ${s.retryFrequency.toFixed(2)} |`,
+      `| ${s.strategy === "oracle" ? "_oracle (hindsight, fixed best-of)_" : `\`${s.strategy}\``} | ${pct(s.passRate)} | ${pct(s.completionRate)} | ${s.passed} | ${s.failed} | ${s.invalid} | ${s.incomplete} | ${s.error} | ${ms(s.latencyP50Ms)} | ${ms(s.latencyP95Ms)} | ${ms(s.ttftP50Ms)} | ${tokAvg(s.avgInputTokens, s)} | ${tokAvg(s.avgOutputTokens, s)} | ${fmtPartial(s.tokensPerSuccess, !s.tokensPerSuccessPartial)} | ${num(s.avgToolCallsAgentTasks, 1)} | ${s.retryFrequency.toFixed(2)} |`,
     );
   }
   L.push("");
+  // Issue #11: say which token figures are incomplete, and give estimates separately.
+  const withMissing = summaries.filter((s) => s.tokenEstimates.runsMissingUsage > 0);
+  if (withMissing.length) {
+    L.push(
+      `Token columns are provider-reported only. Where some runs lack provider usage (a request that failed or timed out reports none), the averages cover the runs with any count and say how many runs are complete (\`k/n runs complete\`), and \`≥N\` marks a lower bound. Estimates for the missing requests (${TOKEN_ESTIMATE_METHOD}; not provider counts):`,
+    );
+    L.push("");
+    for (const s of withMissing) {
+      const e = s.tokenEstimates;
+      L.push(
+        `- \`${s.strategy}\`: ${e.runsMissingUsage} run(s), ${e.turnsMissingUsage} request(s) without usage; estimates for them (input / output): ${fmtEstimates(e)}; total incl. estimates ${fmtEstimated(e.totalInput, e)} input / ${fmtEstimated(e.totalOutput, e)} output${e.runsWithoutEstimate ? ` (${e.runsWithoutEstimate} run(s) predate estimates: still lower bounds)` : ""}.`,
+      );
+    }
+    L.push("");
+  }
   if (meta.runs > 1) {
     L.push("Pass rate per run (variability):");
     L.push("");
@@ -382,4 +460,11 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
   L.push("- Retries = client-side HTTP 429 / network retries. Gateway fallbacks are counted separately when routing telemetry is available.");
   L.push("");
   return L.join("\n");
+}
+
+/** Average token count, with its coverage when some runs lack provider counts (issue #11). */
+function tokAvg(value: number | null, s: Pick<StrategySummary, "runs" | "runsWithCompleteTokens">): string {
+  if (value === null) return "–";
+  const v = Math.round(value).toString();
+  return s.runsWithCompleteTokens < s.runs ? `${v} (${s.runsWithCompleteTokens}/${s.runs} runs complete)` : v;
 }
