@@ -49,6 +49,8 @@ export interface RequestFeatures {
   multipleSubtasks: boolean;
   fileReferences: boolean;
   debuggingInstructions: boolean;
+  /** Asks for a repair (fix, patch, make the tests pass), not only to find or explain a problem. */
+  fixRequested: boolean;
   codeGenerationIntent: boolean;
   codeReviewIntent: boolean;
   summarizationIntent: boolean;
@@ -56,6 +58,12 @@ export interface RequestFeatures {
   generalReasoningIntent: boolean;
   advancedTopic: boolean;
   questionForm: boolean;
+  /** Explore or analyse an existing codebase and report, rather than change it. */
+  explorationIntent: boolean;
+  /** Explicitly forbids changing the code ("do not modify the source files"). */
+  noCodeChange: boolean;
+  /** The response must follow an exact format ("only a JSON object", "exactly these keys"). */
+  strictOutputFormat: boolean;
   shortRequest: boolean;
 
   /** True when pattern scanning saw only part of the text (head + tail). */

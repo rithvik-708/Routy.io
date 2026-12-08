@@ -2,7 +2,7 @@ import type { RoutingConfig } from "../routing.config.js";
 import type { RoutingRequest } from "../routing.types.js";
 import { analyzeContext } from "./context-analyzer.js";
 import type { RequestFeatures } from "./feature.types.js";
-import { analyzeTaskText, detectCode, looksStructuredData, scanSlice, textOf } from "./message-analyzer.js";
+import { analyzeTaskText, detectCode, instructionText, looksStructuredData, scanSlice, textOf } from "./message-analyzer.js";
 import { analyzeTools } from "./tool-analyzer.js";
 
 /** Per-message overhead in the token heuristic (role markers etc.). */
@@ -38,7 +38,8 @@ export function extractFeatures(req: RoutingRequest, cfg: RoutingConfig["feature
   }
   if (budget <= 0) truncated = true;
 
-  const task = scanSlice(ctx.lastUserText, cfg.maxScanCharsPerMessage);
+  // Intent comes from the instruction, not from data pasted alongside it.
+  const task = scanSlice(instructionText(ctx.lastUserText), cfg.maxScanCharsPerMessage);
   truncated ||= task.truncated;
   const t = analyzeTaskText(task.text);
 
@@ -81,6 +82,7 @@ export function extractFeatures(req: RoutingRequest, cfg: RoutingConfig["feature
     multipleSubtasks: t.subtaskCount > 1,
     fileReferences: t.fileReferences,
     debuggingInstructions: t.debuggingInstructions,
+    fixRequested: t.fixRequested,
     codeGenerationIntent: t.codeGenerationIntent,
     codeReviewIntent: t.codeReviewIntent,
     summarizationIntent: t.summarizationIntent,
@@ -88,6 +90,9 @@ export function extractFeatures(req: RoutingRequest, cfg: RoutingConfig["feature
     generalReasoningIntent: t.generalReasoningIntent,
     advancedTopic: t.advancedTopic,
     questionForm: t.questionForm,
+    explorationIntent: t.explorationIntent,
+    noCodeChange: t.noCodeChange,
+    strictOutputFormat: t.strictOutputFormat,
     shortRequest: ctx.lastUserChars > 0 && ctx.lastUserChars <= 200,
 
     scanTruncated: truncated,

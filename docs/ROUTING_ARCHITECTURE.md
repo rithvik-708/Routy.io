@@ -44,18 +44,52 @@ The optional research predictor is the only async step.
    - heuristic token estimate (`method: heuristic_chars_per_token`; Routy's models don't share a tokenizer)
    - turns, history, tool outputs, prior tool calls, tool count and schema size, images
    - code, math, structured data, structured output requested, reasoning instructions
-   - subtasks, file references, debugging, generation, review, long context
+   - subtasks, file references, debugging, fix requested, generation, review, exploration,
+     "do not modify the code", strict output format, long context
 
    Scans are capped per message (head and tail, 8,000 chars) and in total (64,000 chars).
    Character totals still count everything. All regexes are linear-time. Raw text
    never leaves the extractor.
+
+   Intent signals are read from the **instruction**, not from data pasted with it: fenced or
+   tag-wrapped blocks of 1,000+ characters (a pasted log, a document) are skipped for intent,
+   but still count for code detection and size. Detectors require evidence of what they name
+   (issue #7):
+   - debugging needs a problem report (bug, broken, fix, failing tests, "I get an error"); spec
+     wording such as "must throw an Error" or "would fail if" is not debugging
+   - code generation needs a code object within a few words of the verb ("implement the
+     unfinished functions", "create src/validate.mjs", "add a `--json` option to the CLI"), or
+     any form of "refactor"; writing `answers.json` is not code
+   - counting phrases ("how many", "average of") are maths only with at least two numbers
+     outside code blocks
+   - a connector that only introduces the answer format ("then end your reply with …") is not
+     another subtask
 2. **Task classification** (`classification/task-classifier.ts`): weighted rules per
    category. It reports the primary and secondary categories, the fired signals,
    and a confidence that is the margin between the top two scores. That confidence
    is labelled `confidenceKind: "heuristic"` because it is **not calibrated**.
-3. **Complexity** (`complexity/complexity-estimator.ts`): a transparent weighted sum
-   giving `low | medium | high | very_high`. Every contribution is a reason.
-   Weights and thresholds live in `config/routing.json`.
+   - There is no generic `coding` category any more: code without a stated intent counts
+     towards `code_generation`, below any explicit intent. `coding` stays in the type list only
+     so stored decisions and existing configs still parse.
+   - A review request is `code_review` even when it mentions a bug, unless it asks for a fix.
+   - A strict output contract ("only a JSON object with exactly these keys") makes extraction
+     `structured_output`.
+   - Agent work that explores or analyses a codebase and reports (with tools; "explore this
+     repository", "analyse the import graph", "do not modify the source files") is
+     `tool_orchestration`. Agent work that changes code is classified by that work
+     (`code_generation`, `code_debugging`).
+3. **Complexity** (`complexity/complexity-estimator.ts`): a transparent score giving
+   `low | medium | high | very_high`. Every contribution is a reason. Weights and thresholds
+   live in `config/routing.json`. Signals that describe the same thing are not added up:
+   - **task kind** (generation, debugging, review, explanation, reasoning instructions,
+     maths): only the strongest counts
+   - **working context** (code in the request, file references, tools offered): only the
+     strongest counts, because an agent in a repository always has all three
+   - everything else (advanced topic, subtasks, prior tool calls, structured output, input
+     size) adds up
+
+   `pnpm bench:classifier` compares the classifier with the benchmark authors' labels offline
+   (see [BENCHMARKING.md](BENCHMARKING.md#classifier-evaluation)).
 4. **Candidates** (`candidates/`): every configured model is evaluated and **rejections
    are explicit**. The possible reasons are:
    - `model_disabled`, `provider_not_configured`, `model_down`

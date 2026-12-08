@@ -17,6 +17,7 @@ export type RoutingMode = "fixed" | "intelligent" | "shadow";
 export const TASK_CATEGORIES = [
   "simple_qa",
   "general_reasoning",
+  /** Deprecated (issue #7): never produced by the classifier any more. Kept so existing configs and stored decisions still parse. */
   "coding",
   "code_generation",
   "code_debugging",

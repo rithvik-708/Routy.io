@@ -558,18 +558,12 @@ function buildNotes(
   if (unpriced.length) notes.push(`${unpriced.length}/${servableCount} servable models have no pricing (NVIDIA NIM free tier: \`pricing: null\`). Monetary cost and cost per successful task are therefore UNKNOWN, not zero; a token-count proxy is shown instead. The \`cheapest\` strategy cannot rank by price: it uses its safe fallback order (safeDefaultModel first), so \`auto:cheapest\` effectively runs the safe default model.`);
   if (skipped.some((s) => s.strategy === "auto:research")) notes.push("Research-model routing was not run: no predictor is deployed (docs/RESEARCH_MODEL_INTEGRATION.md). No numbers are reported for it.");
   if (!loadedDataset) notes.push("The gateway had no benchmark quality scores loaded: routed strategies used provisional tier heuristics.");
-  const mismatched = tasks.filter((t) => cls.get(t.id) && !sameFamily(t.category, cls.get(t.id)!.category));
+  const mismatched = tasks.filter((t) => cls.get(t.id) && t.category !== cls.get(t.id)!.category);
   if (mismatched.length) notes.push(`Routy's classifier disagreed with the author's label on ${mismatched.length}/${n} tasks (${mismatched.map((t) => `${t.id}: ${cls.get(t.id)!.category}`).join(", ")}).`);
   const errs = summaries.reduce((a, s) => a + s.error, 0);
   if (errs) notes.push(`${errs} run(s) ended in infrastructure errors (rate limits, timeouts, upstream failures). They are counted as non-passing in every rate.`);
   notes.push("Model-written code ran in a temporary directory under Node's permission model (no reads/writes outside the workspace, no child processes) with a scrubbed environment and a hard timeout.");
   return notes;
-}
-
-function sameFamily(author: string, routed: string): boolean {
-  if (author === routed) return true;
-  const code = ["coding", "code_generation", "code_debugging", "code_review"];
-  return code.includes(author) && code.includes(routed);
 }
 
 type QualityModels = Record<string, { overall: { passed: number; total: number }; categories: Record<string, { passed: number; total: number }> }>;

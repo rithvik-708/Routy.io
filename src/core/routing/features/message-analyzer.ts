@@ -36,31 +36,57 @@ const INLINE_CODE = /`[^`\n]{2,80}`/g;
 const MATH_EXPR = /\d[ \t]*[-+*/^×÷=][ \t]*\d/;
 const MATH_LATEX = /\\(?:frac|sum|int|sqrt|prod|lim|cdot|binom)\b|\$[^$\n]{1,200}\$/;
 const MATH_SYMBOLS = /[∑∫√≤≥≠∞π∂]/;
+// Terms that are mathematical on their own.
 const MATH_WORDS =
-  /\b(?:integral|derivative|equation|solve for|probability|prime numbers?|factorial|modulo|matrix|matrices|theorem|prove that|eigen\w*|polynomial|arithmetic|calculate|compute the (?:value|sum|product)|how many|percent(?:age)?|average of|expected value)\b/i;
+  /\b(?:integral|derivative|equation|solve for|probability|prime numbers?|factorial|modulo|matrix|matrices|theorem|prove that|eigen\w*|polynomial|arithmetic|expected value)\b/i;
+// Counting and averaging phrases are mathematical only with numbers to work on: "how many
+// places call legacyFormat" is a code-search question, "how many are divisible by 3 below 100" is not.
+const MATH_WORDS_WEAK = /\b(?:calculate|compute the (?:value|sum|product)|how many|percent(?:age)?|average of)\b/i;
+const NUMBER = /\b\d+(?:\.\d+)?\b/g;
+const FENCED_BLOCK = /```[^`]*```/g;
 
 const STRUCTURED_FORMAT = /\b(?:json|yaml|csv|xml|markdown table|a table|schema|key-value)\b/i;
 const OUTPUT_VERB = /\b(?:return|respond|output|format|produce|give|reply|answer|emit|generate)\b/i;
 const ONLY_FORMAT = /\b(?:only (?:valid )?json|as json|in json|json object|json format|valid json)\b/i;
 
 const REASONING_INSTR =
-  /\b(?:step[- ]by[- ]step|think (?:carefully|through|hard)|explain (?:your|the) reasoning|show your work|reason about|justify|walk me through)\b/i;
+  /\b(?:step[- ]by[- ]step|think (?:carefully|through|hard|it through)|explain (?:your|the) reasoning|show your work|reason about|justify|walk me through)\b/i;
 const GENERAL_REASONING =
   /\b(?:why|explain|compare|trade-?offs?|pros and cons|analy[sz]e|evaluate|reasoning|implications?|difference between|how does|how do)\b/i;
 
 const SUBTASK_LIST_LINE = /^[ \t]*(?:\d{1,2}[.)]|[-*•])[ \t]+\S/gm;
-const SUBTASK_CONNECTOR = /\b(?:then|also|additionally|finally|after that|and make sure|as well as)\b/gi;
+// A connector that only introduces the answer format ("then end your reply with ANSWER: ...")
+// does not start another subtask.
+const SUBTASK_CONNECTOR =
+  /\b(?:then|also|additionally|finally|after that|and make sure|as well as)\b(?![ \t,]+(?:end|reply|respond|answer|return|output|format|give (?:your|the|a) (?:final )?answer))/gi;
 
 // Linear: one word character, a dot and a known extension; or a relative path prefix.
 const FILE_REF =
   /\w\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|c|cc|cpp|h|hpp|cs|rb|php|json|ya?ml|md|toml|sql|sh|css|scss|html|vue|svelte)\b|(?:\.\/|\bsrc\/|\blib\/|\btests?\/)\w/;
 
+// A report of something going wrong. "error", "exception" and "fail" alone are not enough:
+// specifications use them too ("must throw an Error", "would fail if a behaviour broke").
 const DEBUGGING =
-  /\b(?:bug|bugs|error|errors|exception|stack ?trace|traceback|fails?|failing|failed|crash(?:es|ing)?|broken|doesn'?t work|not working|wrong (?:output|result)|fix|debug|TypeError|ReferenceError|SyntaxError|undefined is not|segfault|NullPointer\w*|off-by-one|regression)\b/i;
+  /\b(?:bugs?|buggy|broken|crash(?:es|ed|ing)?|debug(?:ging)?|stack ?trace|traceback|regression|not working|doesn'?t work|isn'?t working|wrong (?:output|outputs|result|results|answer|totals?|values?)|fix(?:es|ed|ing)?|fail(?:s|ed|ing)? (?:\w+ ){0,2}tests?|tests? (?:are|is) failing|TypeError|ReferenceError|SyntaxError|undefined is not|segfault|NullPointer\w*|off-by-one|(?:i|we) (?:get|got|am getting|are getting|see|keep getting) (?:an? |this |the )?(?:error|exception))\b/i;
+/** The request asks for a change that repairs something (not just to find or explain it). */
+const FIX_REQUEST = /\b(?:fix(?:es|ed|ing)?|repair|patch|make (?:it|them|the (?:\w+ )?tests?) pass)\b/i;
 
-const CODE_GEN_VERB = /\b(?:implement|write|create|build|add|generate|refactor|develop|code up|scaffold|port)\b/i;
+const CODE_GEN_VERBS = new Set(["implement", "write", "create", "build", "add", "generate", "develop", "scaffold", "port"]);
+/** Refactoring is code work whatever it is applied to. */
+const REFACTOR = /\brefactor(?:s|ed|ing)?\b/i;
 const CODE_NOUN =
-  /\b(?:function|functions|class|classes|module|api|endpoint|script|program|component|unit tests?|tests|cli|library|service|scheduler|parser|algorithm|method|feature|server|handler|hook|query|regex|typescript|javascript|python|rust|golang|java|sql)\b/i;
+  /^(?:function|functions|class|classes|module|modules|api|endpoint|script|program|component|test|tests|suite|cli|library|service|scheduler|parser|algorithm|method|methods|feature|server|handler|hook|query|regex|typescript|javascript|python|rust|golang|java|sql|option|flag|implementation)$/i;
+// Source files only: writing answers.json or notes.md is producing data or prose, not code.
+const SOURCE_FILE = /\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|c|cc|cpp|h|hpp|cs|rb|php|sh|css|scss|html|vue|svelte|sql)$/i;
+/** How many words after a generation verb its object may start (e.g. "add a `--json` option to the CLI"). */
+const CODE_GEN_WINDOW = 6;
+
+/** Asks to explore or analyse an existing codebase and report, rather than to change code. */
+const EXPLORATION =
+  /\b(?:explore (?:this|the) (?:repo|repository|codebase|project)|investigate|look through|answer the following questions|find out|analy[sz]e the (?:import|dependency|module|call) (?:graph|structure|tree)|map (?:out )?the (?:dependencies|imports|modules)|which (?:files|modules) (?:import|use|call|reference)|how many (?:files|places|modules|call sites))\b/i;
+const NO_CODE_CHANGE = /\b(?:do not|don'?t|without) (?:modify|modifying|change|changing|edit|editing) (?:the |any )?(?:source|code|files|src)\b/i;
+/** The response must be exactly a given format (strict output contract). */
+const STRICT_FORMAT = /\b(?:only (?:a |valid |one )?json|exactly these keys|with exactly (?:the following|these) (?:keys|fields))\b/i;
 
 const CODE_REVIEW = /\b(?:review|critique|code smells?|improve (?:this|the|my) code|feedback on|audit|security issues|what'?s wrong with this code|is this code)\b/i;
 const SUMMARIZE = /\b(?:summari[sz]e|summary|tl;?dr|key points|condense|main points|in brief|abstract of)\b/i;
@@ -75,6 +101,48 @@ function countMatches(re: RegExp, text: string, cap = 1_000): number {
   while (re.exec(text) !== null && n < cap) n++;
   re.lastIndex = 0;
   return n;
+}
+
+/** Pasted blocks at least this long are data to work on, not instructions. */
+const PASTED_BLOCK_MIN_CHARS = 1_000;
+const MAX_BLOCKS = 32;
+
+/**
+ * The instruction part of a message: large pasted blocks (fenced with ``` or wrapped in a
+ * tag such as <log>...</log>) are replaced by a placeholder, so words inside a pasted log or
+ * document ("ERROR", "failed", numbers) are not read as what the user asks for. Short blocks
+ * stay: a 10-line function under review is part of the request. Linear in the text length.
+ */
+export function instructionText(text: string): string {
+  const cut: Array<[number, number]> = [];
+  let from = 0;
+  for (let n = 0; n < MAX_BLOCKS; n++) {
+    const start = text.indexOf("```", from);
+    if (start < 0) break;
+    const end = text.indexOf("```", start + 3);
+    if (end < 0) break;
+    if (end - start >= PASTED_BLOCK_MIN_CHARS) cut.push([start, end + 3]);
+    from = end + 3;
+  }
+  const TAG_OPEN = /<([A-Za-z][\w-]{0,30})>/g;
+  for (let n = 0; n < MAX_BLOCKS; n++) {
+    const m = TAG_OPEN.exec(text);
+    if (!m) break;
+    const close = text.indexOf(`</${m[1]}>`, m.index + m[0].length);
+    if (close < 0) continue;
+    if (close - m.index >= PASTED_BLOCK_MIN_CHARS) cut.push([m.index, close + m[1]!.length + 3]);
+    TAG_OPEN.lastIndex = close;
+  }
+  if (cut.length === 0) return text;
+  cut.sort((a, b) => a[0] - b[0]);
+  let out = "";
+  let pos = 0;
+  for (const [s, e] of cut) {
+    if (s < pos) continue; // nested or overlapping block already removed
+    out += `${text.slice(pos, s)}\n[pasted content]\n`;
+    pos = e;
+  }
+  return out + text.slice(pos);
 }
 
 export interface CodeSignals {
@@ -104,6 +172,34 @@ export function looksStructuredData(text: string): boolean {
   return /<\?xml|^\s*<\w+[^>]*>[\s\S]{0,200}<\/\w+>/.test(text.slice(0, 2_000));
 }
 
+/**
+ * A code-generation verb whose object, within a few words, is a code noun or a source
+ * file ("implement the unfinished functions", "create src/validate.mjs"), or any form of
+ * "refactor". A verb and a code noun far apart in unrelated sentences is not enough.
+ */
+export function detectCodeGeneration(text: string): boolean {
+  if (REFACTOR.test(text)) return true;
+  const words = text.split(/\s+/, 5_000);
+  for (let i = 0; i < words.length; i++) {
+    if (!CODE_GEN_VERBS.has(clean(words[i]!).toLowerCase())) continue;
+    for (let j = i + 1; j <= Math.min(words.length - 1, i + CODE_GEN_WINDOW); j++) {
+      const raw = words[j]!.replace(/^[`'"(]+|[`'".,:;)!?]+$/g, "");
+      if (SOURCE_FILE.test(raw) || CODE_NOUN.test(clean(raw))) return true;
+      if (/[.!?;:]$/.test(words[j]!)) break; // the object ends with the clause
+    }
+  }
+  return false;
+}
+
+const clean = (w: string) => w.replace(/[^A-Za-z0-9_-]/g, "");
+
+/** Math words and notation, outside fenced code (line numbers and code arithmetic are not maths). */
+function detectMath(text: string): boolean {
+  const prose = text.replace(FENCED_BLOCK, " ");
+  if (MATH_EXPR.test(prose) || MATH_LATEX.test(prose) || MATH_SYMBOLS.test(prose) || MATH_WORDS.test(prose)) return true;
+  return MATH_WORDS_WEAK.test(prose) && countMatches(NUMBER, prose, 3) >= 2;
+}
+
 export interface TaskTextSignals {
   containsMath: boolean;
   structuredOutputRequired: boolean;
@@ -111,6 +207,8 @@ export interface TaskTextSignals {
   subtaskCount: number;
   fileReferences: boolean;
   debuggingInstructions: boolean;
+  /** Asks for a repair (fix, patch, make the tests pass), as opposed to finding or explaining a problem. */
+  fixRequested: boolean;
   codeGenerationIntent: boolean;
   codeReviewIntent: boolean;
   summarizationIntent: boolean;
@@ -118,6 +216,12 @@ export interface TaskTextSignals {
   generalReasoningIntent: boolean;
   advancedTopic: boolean;
   questionForm: boolean;
+  /** Explore or analyse an existing codebase and report (e.g. dependency analysis, inventories). */
+  explorationIntent: boolean;
+  /** Explicitly forbids changing the code ("do not modify the source files"). */
+  noCodeChange: boolean;
+  /** The response must follow an exact format ("only a JSON object", "exactly these keys"). */
+  strictOutputFormat: boolean;
 }
 
 /** Signals about what the latest instruction asks for. `text` must already be bounded. */
@@ -127,18 +231,22 @@ export function analyzeTaskText(text: string): TaskTextSignals {
   const subtaskCount = text.trim() ? Math.max(1, listItems, Math.min(connectors + 1, 6)) : 0;
   const structuredOutputRequired = ONLY_FORMAT.test(text) || (STRUCTURED_FORMAT.test(text) && OUTPUT_VERB.test(text));
   return {
-    containsMath: MATH_EXPR.test(text) || MATH_LATEX.test(text) || MATH_SYMBOLS.test(text) || MATH_WORDS.test(text),
+    containsMath: detectMath(text),
     structuredOutputRequired,
     reasoningInstructions: REASONING_INSTR.test(text),
     subtaskCount,
     fileReferences: FILE_REF.test(text),
     debuggingInstructions: DEBUGGING.test(text),
-    codeGenerationIntent: CODE_GEN_VERB.test(text) && CODE_NOUN.test(text),
+    fixRequested: FIX_REQUEST.test(text),
+    codeGenerationIntent: detectCodeGeneration(text),
     codeReviewIntent: CODE_REVIEW.test(text),
     summarizationIntent: SUMMARIZE.test(text),
     extractionIntent: EXTRACT.test(text),
     generalReasoningIntent: GENERAL_REASONING.test(text),
     advancedTopic: ADVANCED.test(text),
     questionForm: text.includes("?") || QUESTION_START.test(text),
+    explorationIntent: EXPLORATION.test(text),
+    noCodeChange: NO_CODE_CHANGE.test(text),
+    strictOutputFormat: STRICT_FORMAT.test(text),
   };
 }
