@@ -219,6 +219,15 @@ The automated suite uses a mock upstream HTTP server and never calls paid APIs. 
 Postgres persistence tests run when `TEST_DATABASE_URL` is set (they truncate that
 database) and are skipped otherwise.
 
+**Git hooks** (husky, installed by `pnpm install`):
+
+- **pre-commit:** runs `pnpm typecheck` and the tests related to the staged files.
+- **pre-push:** runs `pnpm verify`, which is exactly what CI runs: typecheck, the full test
+  suite and the build. It includes the Postgres tests: if `TEST_DATABASE_URL` is unset, it starts
+  a throwaway `postgres:16-alpine` container, so Docker must be running.
+  - Set `ROUTY_VERIFY_SKIP_PG=1` to run without the Postgres tests.
+  - Use `--no-verify` to skip a hook once.
+
 ### Layout
 
 ```

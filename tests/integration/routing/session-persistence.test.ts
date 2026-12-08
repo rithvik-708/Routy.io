@@ -72,7 +72,8 @@ describe.skipIf(!url)("session persistence and analytics (PostgreSQL)", () => {
     const reqs = await db.sql`select session_id, count(*)::int as n from inference_requests group by 1 order by 1 nulls last`;
     expect(reqs.map((r) => [r["session_id"], r["n"]])).toEqual([["pg-a", 3], ["pg-b", 1], [null, 1]]);
 
-    const rds = await db.sql`select session_id, session_action, task_phase, session_context from routing_decisions where session_id = 'pg-a' order by id`;
+    // Decisions are inserted asynchronously, so insertion (id) order is not request order: order by request number.
+    const rds = await db.sql`select session_id, session_action, task_phase, session_context from routing_decisions where session_id = 'pg-a' order by (session_context->>'requestNumber')::int, id`;
     expect(rds.map((r) => r["session_action"])).toEqual(["initial", "retain", "retain"]);
     expect(rds[2]!["session_context"]).toMatchObject({ requestNumber: 3 });
     expect(rds[0]!["task_phase"]).toBe("debugging");

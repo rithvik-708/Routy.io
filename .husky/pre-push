@@ -1,0 +1,3 @@
+# Everything CI runs (typecheck, full tests including Postgres, build) before anything reaches GitHub.
+# See scripts/verify-ci.sh. Skip once with `git push --no-verify`.
+sh scripts/verify-ci.sh

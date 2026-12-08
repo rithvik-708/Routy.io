@@ -1,0 +1,8 @@
+# Fast checks on every commit: typecheck, and the tests related to the staged source files.
+# The full CI suite (with Postgres) runs on pre-push. Skip once with `git commit --no-verify`.
+pnpm -s typecheck
+staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.ts' '*.mts' '*.mjs' '*.js' '*.json')
+if [ -n "$staged" ]; then
+  # shellcheck disable=SC2086
+  pnpm -s exec vitest related --run --passWithNoTests $staged
+fi
