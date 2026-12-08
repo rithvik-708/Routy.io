@@ -99,6 +99,8 @@ Routy chooses a model per request (see [ROUTING_ARCHITECTURE.md](ROUTING_ARCHITE
 
 - The response `model` field and `x-routy-model` name the model that actually served the request.
 - A model that fails **before** any response bytes are sent is replaced by the next-ranked candidate. Fallback never happens mid-stream.
+- Non-streaming agent turns (the request carries `tools`): a reply cut off at the token limit (`finish_reason: "length"`, no tool calls) is discarded and the next-ranked candidate answers instead, within the same fallback budget. If every attempt is cut off, the last reply is returned unchanged. Your `max_tokens` is always sent as is. Streaming replies are never replaced.
+- Models whose agent turns are often cut off rank lower over time: routing quality is scaled by each model's recent cut-off rate.
 - If no model satisfies the request's hard requirements (capabilities, context window, constraints), the response is `400 no_eligible_model`. It is `503 no_available_model` when only health or configuration excluded models. Both have type `routing_error`, and the message summarises the rejection reasons.
 - Telemetry keeps `requested_model = "auto"`.
 
@@ -135,7 +137,7 @@ its aliases (`routy/auto`), the union of servable capabilities, and `candidates`
 | Route | Auth | Purpose |
 |---|---|---|
 | `GET /v1/routing/strategies` | client key | Strategies, the default, and the client-selectable list. The research predictor's status shows here. |
-| `GET /v1/routing/models` | client key | The routing view of each model: servable, capabilities, tier, quality estimate and its source, pricing status, latency estimate and its source, historical p50/p95, health. It includes the provider id but no provider model ids or secrets. |
+| `GET /v1/routing/models` | client key | The routing view of each model: servable, capabilities, tier, quality estimate and its source, pricing status, latency estimate and its source, historical p50/p95, cut-off rate of agent turns (`truncation`), health. It includes the provider id but no provider model ids or secrets. |
 | `POST /v1/routing/explain` | admin key | Dry run: the same body as chat completions. Returns the full `RoutingDecision` (classification, complexity, every candidate with rejection reasons and score components) **without** calling a provider. |
 | `GET /v1/analytics/routing/summary` | admin key | Totals, mode, model, category and complexity distributions, fallback rate, unknown-pricing rate, decision-latency percentiles, shadow agreement and deltas |
 | `GET /v1/analytics/routing/models` | admin key | Per-model selection and outcome statistics |

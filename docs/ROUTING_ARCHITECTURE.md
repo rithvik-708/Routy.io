@@ -67,6 +67,7 @@ The optional research predictor is the only async step.
    - **Cost:** `input/1e6 × price_in + output/1e6 × price_out`, with a range. If a model has no pricing, its cost is **unknown**. It is never 0.
    - **Latency:** `TTFT p50 + tokens / decode throughput` from precomputed history, or the historical p50, or the configured fallback, and the source is recorded. Degraded and down health apply multiplicative penalties.
    - **Quality:** the benchmark **dev-split** pass rate for the (model, category) pair, then the model's overall dev pass rate, then the configured tier prior, then unknown. Measured rates are smoothed toward the tier prior. Unknown quality is never given a maximum.
+     - **Cut-off adjustment** (`quality/truncation-adjustment.ts`): the estimate is then multiplied by `1 − cut-off rate`, where the cut-off rate is the share of the model's recent agent turns that stopped at the token limit (`finish_reason: "length"`, no tool calls). The rate for the request's task category is used when it has `stats.minSamples` samples, otherwise the model's overall rate; without enough samples nothing changes. The candidate evaluation records `qualityRawScore`, `truncationRate`, `truncationSampleCount` and `truncationScope`, and a reason line names every model whose score dropped. The adjusted score is the one hard constraints (`min_quality_score`) and strategies see. Toggle: `quality.truncationAdjustment.enabled` (default `true`).
    Phase 3 adds **task phase** (`lifecycle/task-phase-classifier.ts`) to analysis. It is deterministic and uses tool names, the role of the last message and test-output patterns. Its confidence is heuristic.
 6. **Strategy** (`strategies/`) ranks the eligible candidates. See [ROUTING_POLICIES.md](ROUTING_POLICIES.md).
 6b. **Session affinity** (Phase 3, `session/session-affinity.ts`, only when the request has a session) re-orders the eligible ranking: strict, adaptive with hysteresis, or disabled. Because it only re-orders models that are already eligible, it can never override a hard constraint. See [SESSION_ROUTING.md](SESSION_ROUTING.md).
@@ -82,6 +83,7 @@ The optional research predictor is the only async step.
   tried, up to `fallback.maxAttempts`.
   - Retried error kinds: unavailable, timeout, rate_limit, network, model_not_found, bad_response, and auth when the next model is on another provider.
   - Fallback never happens after the first SSE byte, and never for invalid requests or cancellations.
+  - **Cut-off replies** (non-streaming only, `fallback.onTruncation`, default `true`): an agent turn whose reply stopped at the token limit with no tool calls has not reached the client yet, so it is discarded and the next-ranked model is tried, within the same `maxAttempts`. The step is recorded with `errorCode: "length_truncation"`, `errorKind: "length"` and the discarded reply's provider-reported tokens (`discardedInputTokens`, `discardedOutputTokens`): they were spent but are not in the served request's usage or cost. If the last model is also cut off, its reply is served as is. Streaming replies are already delivered and are never replaced. The client's `max_tokens` is never changed: raising it turned cut-offs into timeouts in the h04 probe (commit `112f4dc`).
   - The chain is recorded, and the request id stays the same.
 - **Per-model health**: a second health tracker keyed by model id.
   - A model is excluded while it is `down` and inside `health.cooldownMs`, then becomes half-open.
@@ -103,7 +105,8 @@ The optional research predictor is the only async step.
 - Rows are written asynchronously when the request finishes. Telemetry failures are logged and never fail a request.
 - `PostgresRoutingStats` refreshes per-model aggregates on a timer (one SQL pass every `stats.refreshMs`), so routing never queries the database per request.
   - Throughput is decode throughput: `output_tokens / (latency − TTFT)`.
-  - Failures recovered by fallback still count against the model that failed.
+  - Failures recovered by fallback still count against the model that failed. Replies discarded because they were cut off do not: they count only towards that model's cut-off rate.
+  - **Cut-off rate** per model and per (model, task category): cut-off agent turns over successful agent turns, plus discarded cut-off replies from `fallback_chain`. It needs `inference_requests.request_had_tools` (migration `0004`); rows written before it are `NULL` and are not counted. The in-memory source (no database) computes the same rates.
 - Analytics (`GET /v1/analytics/routing/{summary,models,decisions}`) need the admin key. They report:
   - mode, model, category and complexity distributions
   - fallback rate, unknown-pricing rate, decision-latency percentiles

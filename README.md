@@ -34,6 +34,7 @@ Phase 3 adds **session-aware routing** for coding agents:
 - **Affinity.** `strict`, `adaptive` (the default) or `disabled`. Switching uses margins, a minimum dwell and a cooldown, and every decision has a recorded explanation. Hard constraints always win.
 - **Task phase.** A deterministic task-phase classifier (planning, exploration, implementation, debugging, testing, …) is used as one routing signal.
 - **Analytics.** Session analytics, a session explain endpoint, session termination, a sweeper and `pnpm sessions:cleanup`.
+- **Cut-off replies.** Agent turns cut off at `max_tokens` (`finish_reason: "length"`, no tool calls) lower a model's routing quality by its recent cut-off rate, and a non-streaming cut-off reply is replaced by the next-ranked model before responding. `max_tokens` is never changed. See [docs/ROUTING_ARCHITECTURE.md](docs/ROUTING_ARCHITECTURE.md).
 - **Benchmark v2.** 20 multi-turn agent tasks on repository fixtures (8 dev, 12 holdout) with hidden tests, mutant-based test-generation scoring and session-level metrics. `pnpm bench:session-overhead` measures the in-process cost.
 
 Docs:
@@ -164,7 +165,7 @@ Two models that were overloaded or timed out are registered with `enabled: false
 Every authenticated request to `/v1/chat/completions` produces one row in
 `inference_requests`. Each row holds: requested and resolved model, provider, streaming
 flag, status, HTTP and upstream status, error code, finish reason, tool-call count,
-retries, client disconnects, input/output/total/reasoning/cached tokens, usage source,
+retries, client disconnects, whether the request carried tools, input/output/total/reasoning/cached tokens, usage source,
 latency, time to first token, generation time, estimated cost, pricing version and
 snapshot, and a `metadata` jsonb column for future routing experiments.
 

@@ -16,6 +16,19 @@ export interface ModelStats {
   ttftP50Ms?: number;
   /** Median decode throughput: output tokens / (latency - TTFT), streamed successful calls with usage. */
   outputTokensPerSec?: number;
+  /** Cut-off rate over all of this model's agent turns in the window; see TruncationStats. */
+  truncation?: TruncationStats;
+}
+
+/**
+ * How often a model's agent turns were cut off at the token limit (isCutOffReply).
+ * The denominator is agent turns the model answered successfully, including replies
+ * that were cut off and then discarded by the pre-response truncation fallback.
+ */
+export interface TruncationStats {
+  sampleCount: number;
+  truncatedCount: number;
+  rate: number;
 }
 
 export interface OutputTokenStats {
@@ -32,6 +45,8 @@ export interface RoutingStatsSnapshot {
   models: ReadonlyMap<string, ModelStats>;
   /** Keyed by `${modelId}|${category}`. */
   outputTokens: ReadonlyMap<string, OutputTokenStats>;
+  /** Cut-off rate per model and task category, keyed by `${modelId}|${category}`. */
+  truncationByCategory: ReadonlyMap<string, TruncationStats>;
 }
 
 export interface StatsObservation {
@@ -45,6 +60,16 @@ export interface StatsObservation {
   generationMs: number | null;
   outputTokens: number | null;
   timestamp: number;
+  /** The request carried tool definitions (an agent turn). */
+  agentTurn?: boolean;
+  /** The reply was cut off at the token limit (isCutOffReply). */
+  truncated?: boolean;
+  /**
+   * A cut-off reply that the pre-response truncation fallback discarded. It counts
+   * towards the cut-off rate only: it has no telemetry row of its own, and it is
+   * neither a provider failure nor a latency sample.
+   */
+  truncationOnly?: boolean;
 }
 
 export interface RoutingStatsSource {
@@ -83,7 +108,12 @@ export const EMPTY_STATS: RoutingStatsSnapshot = {
   windowHours: 0,
   models: new Map(),
   outputTokens: new Map(),
+  truncationByCategory: new Map(),
 };
+
+export function truncationStats(sampleCount: number, truncatedCount: number): TruncationStats | undefined {
+  return sampleCount > 0 ? { sampleCount, truncatedCount, rate: truncatedCount / sampleCount } : undefined;
+}
 
 /**
  * Rolling-window statistics kept in process memory. Used when there is no
@@ -93,6 +123,9 @@ export class InMemoryRoutingStats implements RoutingStatsSource {
   readonly name = "memory";
   private readonly byModel = new Map<string, StatsObservation[]>();
   private readonly byModelCategory = new Map<string, number[]>();
+  /** Agent-turn outcomes, per model and per model|category. */
+  private readonly cutOffsByModel = new Map<string, CutOffSample[]>();
+  private readonly cutOffsByCategory = new Map<string, CutOffSample[]>();
   private cached: RoutingStatsSnapshot | null = null;
 
   constructor(
@@ -102,6 +135,13 @@ export class InMemoryRoutingStats implements RoutingStatsSource {
 
   observe(o: StatsObservation): void {
     if (!o.success && !o.providerFailure) return; // client errors say nothing about the model
+    if (o.success && o.agentTurn) {
+      const sample = { truncated: o.truncated === true, timestamp: o.timestamp };
+      push(this.cutOffsByModel, o.modelId, sample, this.windowSize);
+      if (o.category) push(this.cutOffsByCategory, outputKey(o.modelId, o.category), sample, this.windowSize);
+    }
+    this.cached = null;
+    if (o.truncationOnly) return;
     push(this.byModel, o.modelId, o, this.windowSize);
     if (o.success && o.category && o.outputTokens !== null) {
       push(this.byModelCategory, outputKey(o.modelId, o.category), o.outputTokens, this.windowSize);
@@ -133,17 +173,35 @@ export class InMemoryRoutingStats implements RoutingStatsSource {
         ...(tps.length ? { outputTokensPerSec: percentile(tps, 0.5) } : {}),
       });
     }
+    const rate = (samples: CutOffSample[]) => {
+      const s = samples.filter((x) => x.timestamp >= cutoff);
+      return truncationStats(s.length, s.filter((x) => x.truncated).length);
+    };
+    for (const [modelId, samples] of this.cutOffsByModel) {
+      const t = rate(samples);
+      if (t) models.set(modelId, { ...(models.get(modelId) ?? { modelId, sampleCount: 0 }), truncation: t });
+    }
+    const truncationByCategory = new Map<string, TruncationStats>();
+    for (const [key, samples] of this.cutOffsByCategory) {
+      const t = rate(samples);
+      if (t) truncationByCategory.set(key, t);
+    }
     const outputTokens = new Map<string, OutputTokenStats>();
     for (const [key, values] of this.byModelCategory) {
       const s = [...values].sort((a, b) => a - b);
       outputTokens.set(key, { sampleCount: s.length, p10: percentile(s, 0.1), p50: percentile(s, 0.5), p90: percentile(s, 0.9) });
     }
-    this.cached = { generatedAt: new Date(), source: "memory", windowHours: this.windowHours, models, outputTokens };
+    this.cached = { generatedAt: new Date(), source: "memory", windowHours: this.windowHours, models, outputTokens, truncationByCategory };
     return this.cached;
   }
 
   start(): void {}
   async stop(): Promise<void> {}
+}
+
+interface CutOffSample {
+  truncated: boolean;
+  timestamp: number;
 }
 
 function push<T>(map: Map<string, T[]>, key: string, value: T, max: number) {

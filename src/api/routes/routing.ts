@@ -73,6 +73,13 @@ export function registerRoutingInfoRoutes(app: FastifyInstance, deps: RoutingRou
             ttft_p50_ms: s?.ttftP50Ms ?? null,
             success_rate: s?.successRate ?? null,
           },
+          // Agent turns cut off at the token limit in the stats window (scales routing quality).
+          truncation: {
+            rate: s?.truncation?.rate ?? null,
+            agent_turns: s?.truncation?.sampleCount ?? 0,
+            cut_off: s?.truncation?.truncatedCount ?? 0,
+            applied_to_quality: cfg.quality.truncationAdjustment.enabled && (s?.truncation?.sampleCount ?? 0) >= cfg.stats.minSamples,
+          },
           health: deps.modelHealth.get(m.id)?.status ?? "unknown",
         };
       }),

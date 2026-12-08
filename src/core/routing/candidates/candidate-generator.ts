@@ -3,6 +3,7 @@ import type { ProviderHealthSnapshot } from "../../providers/health-tracker.js";
 import { estimateLatency, type HealthLevel } from "../latency/latency-estimator.js";
 import { estimateCandidateCost, estimateOutputLength } from "../pricing/candidate-cost-estimator.js";
 import type { QualityStore } from "../quality/quality-store.js";
+import { applyTruncationAdjustment } from "../quality/truncation-adjustment.js";
 import type { RoutingConfig } from "../routing.config.js";
 import type { AnalyzedRoutingRequest, Availability, CandidateEvaluation, ModelCandidate, RejectionReason } from "../routing.types.js";
 import type { RoutingStatsSnapshot } from "../stats/routing-stats.js";
@@ -70,7 +71,13 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
     });
     const cost = estimateCandidateCost(inputTokens, output, model.pricing);
     const latency = estimateLatency({ modelId: model.id, expectedOutputTokens: output.expectedTokens, stats, minSamples: cfg.stats.minSamples, health, cfg });
-    const quality = input.quality.estimate(model.id, classification.primaryCategory);
+    const quality = applyTruncationAdjustment(input.quality.estimate(model.id, classification.primaryCategory), {
+      modelId: model.id,
+      category: classification.primaryCategory,
+      stats,
+      minSamples: cfg.stats.minSamples,
+      enabled: cfg.quality.truncationAdjustment.enabled,
+    });
     const ms = stats.models.get(model.id);
     const successRate = ms && ms.sampleCount >= cfg.stats.minSamples ? ms.successRate : undefined;
     const availability: Availability = health === "healthy" ? "available" : health === "degraded" ? "degraded" : "unavailable";
@@ -103,7 +110,21 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
       latencySource: latency.source,
       estimatedOutputTokens: output.expectedTokens,
       ...(quality ? { qualityScore: quality.score, qualitySource: quality.source } : {}),
+      ...(quality?.truncation
+        ? {
+            qualityRawScore: quality.truncation.rawScore,
+            truncationRate: quality.truncation.rate,
+            truncationSampleCount: quality.truncation.sampleCount,
+            truncationScope: quality.truncation.scope,
+          }
+        : {}),
     };
+    if (quality?.truncation && quality.truncation.rate > 0) {
+      const t = quality.truncation;
+      notes.push(
+        `${model.id}: ${Math.round(t.rate * 100)}% of ${t.sampleCount} recent agent turns${t.scope === "category" ? ` (${classification.primaryCategory})` : ""} were cut off at the token limit; quality ${t.rawScore} -> ${quality.score}`,
+      );
+    }
 
     const cons = constraintRejections({
       constraints: request.constraints,
