@@ -259,6 +259,40 @@ Nothing is excluded from any denominator.
 cost is reported as **unknown**, never zero. "Tokens per successful task" is shown as
 a clearly labelled proxy.
 
+### Token counts: provider-reported, flagged, and estimated separately
+
+A request that fails or times out reports no token usage, so the token figures of any run
+containing one are lower bounds (issue #11; 29 sessions in the 2026-12-07 v2 holdout).
+
+- **Provider counts are never mixed with estimates.** A run record's `inputTokens`,
+  `outputTokens` and `reasoningTokens` are the sums of what the provider reported, and
+  `tokenCoverage` says how many requests reported usage. Routy's own telemetry never
+  estimates tokens either.
+- **Flagged in both reports:**
+  - v2 marks lower bounds with `≥N` and lists every affected session.
+  - v1 averages state their coverage when some runs are incomplete (`750 (1/3 runs complete)`),
+    and tokens per success is `≥N`.
+- **Estimates, kept separate:** for each request without provider usage, the harness records an
+  estimate in the turn and in the run's `estimatedTokens` (`input`, `output`, `turns`, `method`).
+  - Input is the request as sent: messages, tool calls, tool results and the tool definitions
+    offered. A request that never reached a provider (a connection failure, a 4xx such as a
+    429 after the retries, or another gateway error) consumed nothing, so its input estimate
+    is 0. Timeouts count as reached: the provider was still working.
+  - Output is what arrived before the request ended: content, reasoning and tool calls. For a
+    stream that failed midway this is a lower bound, because the provider may have generated
+    more than reached the client.
+  - The method is the gateway's routing heuristic: characters ÷ 4, plus 4 tokens per message.
+    Models use different tokenizers, so an estimate can be off by tens of percent.
+- **Where they appear:**
+  - The v2 session report has a **Token counts** table per strategy: provider counts, how many
+    sessions and requests lacked usage, the estimates for those requests, and totals including
+    estimates (`~N`).
+  - The v1 report lists the same per strategy under the summary table.
+  - Records written before estimates existed have none. Their totals stay lower bounds (`≥N`, or
+    `≥~N` when mixed with estimated runs), and the report says so.
+- Only the final attempt of a retried request is estimated. Earlier attempts were rejected
+  before any output (429s, network errors) and are counted in the retry figures.
+
 ## Interpreting results
 
 - One task is 8.3 percentage points of a 12-task split. Differences of one or two

@@ -54,6 +54,7 @@ import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord
 import { redactLocalPaths } from "./lib/redact.js";
 import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf, qualityToolsetConflict, toolsetConflict, truncationPolicyConflict } from "./lib/report-v2.js";
 import { createWorkspace } from "./lib/sandbox.js";
+import { estimateMissingUsage, sumEstimates } from "./lib/token-estimate.js";
 import { artifactFileName, shouldSaveArtifact, workspaceDiff, writeSessionArtifact, type ArtifactsMode, type SessionArtifact } from "./lib/session-artifacts.js";
 import { benchArgv } from "./lib/cli-args.js";
 import { BENCH_ROOT, loadManifest, loadTasks, type BenchTask } from "./lib/tasks.js";
@@ -446,7 +447,9 @@ async function runOne(
   };
 
   if (task.kind === "chat") {
-    const r = await client.chat({ ...base, messages: firstMessages(task), max_tokens: task.maxTokens });
+    const messages = firstMessages(task);
+    const r = await client.chat({ ...base, messages, max_tokens: task.maxTokens });
+    const estimatedTokens = sumEstimates([estimateMissingUsage(r, messages)]);
     const inTok = r.usage?.prompt_tokens ?? null;
     const outTok = r.usage?.completion_tokens ?? null;
     const cost = costOf(r.executedModel, inTok, outTok, pricing);
@@ -463,6 +466,7 @@ async function runOne(
       inputTokens: inTok,
       outputTokens: outTok,
       reasoningTokens: r.usage?.reasoning_tokens ?? null,
+      ...(estimatedTokens ? { estimatedTokens } : {}),
       costUsd: cost,
       costKnown: cost !== null,
       finishReason: r.finishReason,
@@ -504,6 +508,8 @@ async function runOne(
     // Sum the turns that reported usage (a failed or timed-out request reports none); coverage says how many did.
     const sum = (k: "promptTokens" | "completionTokens") => (out.turns.some((t) => t[k] !== null) ? out.turns.reduce((a, t) => a + (t[k] ?? 0), 0) : null);
     const turnsWithUsage = out.turns.filter((t) => t.promptTokens !== null && t.completionTokens !== null).length;
+    // Estimates for the turns without provider usage, kept apart from the provider counts above.
+    const estimatedTokens = sumEstimates(out.turns.map((t) => t.estimatedTokens));
     const slowTurns = slowTurnsOf(out.turns);
     const costs = out.turns.map((t) => costOf(t.executedModel, t.promptTokens, t.completionTokens, pricing));
     const cost = costs.every((c) => c !== null) ? costs.reduce((a, c) => a + c!, 0) : null;
@@ -525,6 +531,7 @@ async function runOne(
       outputTokens: sum("completionTokens"),
       reasoningTokens: reasoning,
       tokenCoverage: { turnsWithUsage, turns: out.turns.length },
+      ...(estimatedTokens ? { estimatedTokens } : {}),
       ...(slowTurns.length ? { slowTurns } : {}),
       maxTurnLatencyMs: out.turns.length ? Math.round(Math.max(...out.turns.map((t) => t.latencyMs))) : null,
       costUsd: cost,
