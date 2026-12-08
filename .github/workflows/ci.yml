@@ -1,11 +1,11 @@
 # Typecheck, full test suite (including the Postgres persistence tests) and build,
-# on every push and on pull requests to main. Needs no secrets: tests use a mock upstream.
+# on every push and on pull requests to dev and main. Needs no secrets: tests use a mock upstream.
 name: CI
 
 on:
   push:
   pull_request:
-    branches: [main]
+    branches: [dev, main]
 
 concurrency:
   group: ci-${{ github.ref }}
