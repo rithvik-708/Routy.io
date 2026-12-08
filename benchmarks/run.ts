@@ -418,7 +418,7 @@ async function runOne(
   sessionId: string | null = null,
 ): Promise<{ rec: RunRecord; artifact: SessionArtifact }> {
   const base = requestBase(strategy);
-  const request = { base, maxTokens: task.maxTokens, ...(task.kind === "agent" ? { onTruncation } : {}) };
+  const request = { base, maxTokens: task.maxTokens, ...(task.kind === "agent" ? { onTruncation, ...(V2 ? { toolset } : {}) } : {}) };
   const artifact = (transcript: SessionArtifact["transcript"], workspace: SessionArtifact["workspace"], evaluation: SessionArtifact["evaluation"]): SessionArtifact => ({
     version: 1,
     record: null,

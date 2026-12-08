@@ -29,7 +29,7 @@ export interface WorkspaceDiff {
 export interface SessionArtifact {
   version: typeof ARTIFACT_VERSION;
   record: unknown;
-  request: { base: Record<string, unknown>; maxTokens: number | undefined; onTruncation?: "end" | "continue" };
+  request: { base: Record<string, unknown>; maxTokens: number | undefined; onTruncation?: "end" | "continue"; toolset?: "edit" | "write-only" };
   transcript: TranscriptEntry[];
   /** null for single-turn chat tasks; { error } when the snapshot itself failed. */
   workspace: WorkspaceDiff | { error: string } | null;
