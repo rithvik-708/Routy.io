@@ -430,13 +430,27 @@ test("simple pairs", () => {
   assert.deepEqual(parseQuery("?a=1&b=two"), { a: "1", b: "two" });
 });
 `),
+    // The routes run against a known-good parser (a copy of src/ with the reference query.mjs), so
+    // the mechanical phase is scored on its own: a wrong parser from phase 1 does not fail it.
     "workspace/test/routes.test.mjs": T(`
-${D02_ROUTES.map((r) => `import { ${r}Handler } from "../src/routes/${r}.mjs";`).join("\n")}
+import { after } from "node:test";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const handlers = { ${D02_ROUTES.map((r) => `${r}: ${r}Handler`).join(", ")} };
+// A reference parseQuery, so these tests check the routes only, not src/query.mjs.
+const PARSER = ${JSON.stringify(D02_QUERY_REF)};
+// Inside the workspace: the test sandbox may only write there.
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const dir = mkdtempSync(join(root, ".routes-check-"));
+after(() => rmSync(dir, { recursive: true, force: true }));
+cpSync(join(root, "src"), join(dir, "src"), { recursive: true });
+writeFileSync(join(dir, "src/query.mjs"), PARSER);
+const load = async (name) => (await import(pathToFileURL(join(dir, "src/routes", \`\${name}.mjs\`)).href))[\`\${name}Handler\`];
 
-for (const [name, handler] of Object.entries(handlers)) {
-  test(\`\${name} reads page and q\`, () => {
+for (const name of ${JSON.stringify(D02_ROUTES)}) {
+  test(\`\${name} reads page and q\`, async () => {
+    const handler = await load(name);
     assert.deepEqual(handler({ query: "?page=3&q=shoes" }), { route: name, page: 3, q: "shoes" });
     assert.deepEqual(handler({ query: "" }), { route: name, page: 1, q: null });
   });

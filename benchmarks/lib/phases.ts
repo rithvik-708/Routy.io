@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import type { AgentTurn } from "./agent.js";
 import type { EvalResult } from "./evaluate.js";
 import type { BenchTask } from "./tasks.js";
@@ -8,9 +9,11 @@ import type { BenchTask } from "./tasks.js";
  * where the phase changed. This is what can show a session-affinity effect: the best model differs
  * between the phases by design.
  *
- * A phase ends at the first turn by which every one of its `doneWhenWritten` files has been written
- * successfully (the files the phase produces). The last phase runs to the end of the session. If a
- * phase never produces its files, it runs to the end and the later phases have no turns.
+ * A phase ends at its last write to its `doneWhenWritten` files (the files the phase produces)
+ * before the session first writes any other file once all of them exist: a stub that the first
+ * edit "completes" does not end a phase the model is still fixing. The last phase runs to the end
+ * of the session. If a phase never produces all its files, it runs to the end and the later
+ * phases have no turns.
  */
 export interface PhaseOutcome {
   id: string;
@@ -36,7 +39,9 @@ export interface PhaseSwitch {
   switchesElsewhere: number;
 }
 
-const norm = (p: string) => p.replace(/\\/g, "/").replace(/^(\.\/)+/, "");
+/** A workspace path as the sandbox resolves it: forward slashes, "." and ".." and repeated "/" folded. */
+export const normPath = (p: string) => posix.normalize(p.replace(/\\/g, "/")).replace(/^(\.\/)+/, "");
+const norm = normPath;
 
 /** The turn (1-based) on which each phase but the last ended, or null. */
 export function phaseBoundaries(task: Pick<BenchTask, "phases">, turns: Pick<AgentTurn, "writes">[]): Array<number | null> {
@@ -44,12 +49,22 @@ export function phaseBoundaries(task: Pick<BenchTask, "phases">, turns: Pick<Age
   const out: Array<number | null> = [];
   let from = 0;
   for (const phase of phases.slice(0, -1)) {
-    const need = new Set((phase.doneWhenWritten ?? []).map(norm));
+    const own = new Set((phase.doneWhenWritten ?? []).map(norm));
+    const need = new Set(own);
+    let lastOwn: number | null = null;
     let end: number | null = null;
-    for (let i = from; i < turns.length && need.size; i++) {
-      for (const w of turns[i]!.writes ?? []) need.delete(norm(w));
-      if (need.size === 0) end = i + 1;
+    for (let i = from; i < turns.length; i++) {
+      const writes = (turns[i]!.writes ?? []).map(norm);
+      const mine = writes.filter((w) => own.has(w));
+      // All the phase's files exist and the session now writes another file: the next phase began.
+      if (need.size === 0 && writes.some((w) => !own.has(w))) {
+        end = mine.length ? i + 1 : lastOwn;
+        break;
+      }
+      for (const w of mine) need.delete(w);
+      if (mine.length) lastOwn = i + 1;
     }
+    if (end === null && need.size === 0) end = lastOwn;
     out.push(end);
     if (end === null) {
       // The phase never finished: the later phases did not start.

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type { ChatResult, RoutyClient, ToolCall } from "./client.js";
+import { normPath } from "./phases.js";
 import { estimateMissingUsage } from "./token-estimate.js";
 import { resolveInside, runNodeTests } from "./sandbox.js";
 import { agentMaxTurns, type BenchTask } from "./tasks.js";
@@ -508,14 +509,15 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
 
 /**
  * The workspace path a write_file / edit_file call changed, when it succeeded ("wrote ...",
- * "replaced ..."), normalised to forward slashes without a leading "./". Null otherwise.
+ * "replaced ..."), normalised as the sandbox resolves it (forward slashes, "." and ".." folded).
+ * Null otherwise.
  */
 export function writtenPath(call: ToolCall, result: string): string | null {
   if (call.function.name !== "write_file" && call.function.name !== "edit_file") return null;
   if (!result.startsWith("wrote ") && !result.startsWith("replaced ")) return null;
   try {
     const path = (JSON.parse(call.function.arguments) as { path?: unknown }).path;
-    return typeof path === "string" ? path.replace(/\\/g, "/").replace(/^(\.\/)+/, "") : null;
+    return typeof path === "string" ? normPath(path) : null;
   } catch {
     return null;
   }

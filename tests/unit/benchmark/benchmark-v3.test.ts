@@ -111,6 +111,10 @@ describe("v3 evaluator self-test: phases are scored separately (2x, flakiness ch
       expect(phasePassed(task, first.parts, 0), `phase 1 reference: ${first.detail}`).toBe(true);
       expect(phasePassed(task, first.parts, 1), "phase 1 reference must not pass phase 2").toBe(false);
       expect(first.status).not.toBe("passed");
+      // Each phase is scored on its own: phase 2's reference alone passes phase 2 without phase 1.
+      const second = await evalWith(task, [b!]);
+      expect(phasePassed(task, second.parts, 1), `phase 2 reference alone: ${second.detail}`).toBe(true);
+      expect(phasePassed(task, second.parts, 0), "phase 2 reference must not pass phase 1").toBe(false);
       for (let i = 0; i < 2; i++) {
         const all = await evalWith(task, [a!, b!]);
         expect(all.status, `${all.detail}\n${all.testOutput ?? ""}`).toBe("passed");
@@ -147,11 +151,28 @@ describe("phase attribution", () => {
     expect(writtenPath(call("write_file", { path: "x" }), "error: content too large")).toBeNull();
     expect(writtenPath(call("read_file", { path: "x" }), "wrote")).toBeNull();
     expect(writtenPath({ id: "c", type: "function", function: { name: "write_file", arguments: "{bad" } }, "wrote 1")).toBeNull();
+    // Other spellings the sandbox resolves to the same file.
+    expect(writtenPath(call("write_file", { path: "locales/./fr.json" }), "wrote 2 chars")).toBe("locales/fr.json");
+    expect(writtenPath(call("write_file", { path: "src//query.mjs" }), "wrote 2 chars")).toBe("src/query.mjs");
+    expect(writtenPath(call("edit_file", { path: "src/x/../query.mjs" }), "replaced 1 occurrence")).toBe("src/query.mjs");
   });
 
   it("a phase ends at the turn by which all its files are written", () => {
     expect(phaseBoundaries(task, [turn("m", ["README.md"]), turn("m"), turn("m", ["./out.json"]), turn("m")])).toEqual([3]);
     expect(phaseBoundaries(task, [turn("m", ["out.json"]), turn("m")])).toEqual([null]);
+  });
+
+  it("a phase whose file already exists (a stub) ends at its last write before the next phase's first write", () => {
+    const stub = { phases: [{ ...task.phases[0]!, doneWhenWritten: ["src/diff.mjs"] }, task.phases[1]!] };
+    // Edit the stub on turn 1, keep fixing it on turns 3-4, then move on to another file on turn 6.
+    const turns = [turn("m", ["src/diff.mjs"]), turn("m"), turn("m", ["src/diff.mjs"]), turn("m", ["src/diff.mjs"]), turn("m"), turn("m", ["src/jobs.mjs"])];
+    expect(phaseBoundaries(stub, turns)).toEqual([4]);
+    // A turn that writes both ends the phase on that turn.
+    expect(phaseBoundaries(stub, [turn("m", ["src/diff.mjs"]), turn("m", ["src/diff.mjs", "src/jobs.mjs"])])).toEqual([2]);
+    // Never moving on: the phase ends at its last write.
+    expect(phaseBoundaries(stub, [turn("m", ["src/diff.mjs"]), turn("m", ["src/diff.mjs"]), turn("m")])).toEqual([2]);
+    // Another file written before the phase's own files are all there does not end it.
+    expect(phaseBoundaries(task, [turn("m", ["notes.md"]), turn("m", ["out.json", "README.md"]), turn("m", ["src/b.mjs"])])).toEqual([2]);
   });
 
   it("splits turns, models, time and status by phase, and finds a switch at the boundary", () => {
