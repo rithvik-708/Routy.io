@@ -176,7 +176,7 @@ a clearly labelled proxy.
   so routing usually uses each model's overall dev pass rate. In v1, `code_generation`
   (n=3) and `code_debugging` (n=4) qualify, and their category scores were used
   for 6 of the 24 `auto:balanced` holdout runs.
-- `auto:cheapest` runs the safe default model in this deployment, because there is no pricing.
+- `auto:cheapest` runs the safe default model in this deployment, because there is no pricing. **This no longer applies (issue #6):** `cheapest` now ranks by verified prices or declared `relativeCost` values and is refused otherwise, so it is no longer in the default strategy list. The committed results below were produced under the old behaviour.
 - Hosted free-tier latency includes queueing and varies by time of day.
 
 ## Results

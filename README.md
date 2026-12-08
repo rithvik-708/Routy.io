@@ -20,7 +20,8 @@ Phase 2 adds an **intelligent routing engine** on top. It does not change explic
 - `model: "auto"` (or `routy/auto`): Routy picks the model per request. The pipeline is
   deterministic feature extraction, then task classification and complexity estimation,
   then candidate filtering with explicit rejection reasons, then cost, latency and
-  quality estimates, then a strategy (`balanced`, `cheapest` or `quality_first`).
+  quality estimates, then a strategy (`balanced`, `cheapest` or `quality_first`). `cheapest`
+  needs verified prices or operator-declared relative costs, and is refused without them.
 - shadow mode: compute what routing *would* choose for explicit-model traffic,
   without changing execution
 - pre-response fallback to the next-ranked model, and per-model health with a cooldown.

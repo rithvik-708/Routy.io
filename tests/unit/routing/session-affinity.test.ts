@@ -193,6 +193,17 @@ describe("strategy advantage", () => {
     expect(strategyAdvantage("cheapest", { modelId: "b" }, { modelId: "a" }, cands)).toBe(0.5);
     expect(strategyAdvantage("cheapest", { modelId: "u" }, { modelId: "a" }, cands)).toBeNull();
   });
+
+  it("cheapest: uses the declared relative cost when neither model is priced, never across bases (issue #6)", () => {
+    const proxied = (id: string, units: number) => ({ ...cand(id), costProxy: { relativeCost: units / 100, units } }) as unknown as ModelCandidate;
+    const withProxy = new Map<string, ModelCandidate>([
+      ["p1", proxied("p1", 400)],
+      ["p2", proxied("p2", 100)],
+      ["priced", { ...proxied("priced", 50), cost: { known: true, expectedUsd: 0.01 } } as unknown as ModelCandidate],
+    ]);
+    expect(strategyAdvantage("cheapest", { modelId: "p2" }, { modelId: "p1" }, withProxy)).toBe(0.75);
+    expect(strategyAdvantage("cheapest", { modelId: "priced" }, { modelId: "p1" }, withProxy)).toBeNull();
+  });
 });
 
 describe("session affinity: cut off at max_tokens", () => {

@@ -21,6 +21,11 @@ describe("shipped routing configuration", () => {
     expect(models.filter((m) => m.providerId === "nvidia-nim").every((m) => m.pricing === null)).toBe(true);
   });
 
+  it("declares no relative costs: cheapest is refused until real prices or operator-declared proxies exist (issue #6)", () => {
+    expect(Object.values(routing.models).every((m) => m.relativeCost === undefined)).toBe(true);
+    expect(routing.defaultStrategy).not.toBe("cheapest");
+  });
+
   it("assigns every tier a configured score", () => {
     for (const m of Object.values(routing.models)) if (m.tier) expect(routing.quality.tierScores[m.tier]).toBeTypeOf("number");
   });

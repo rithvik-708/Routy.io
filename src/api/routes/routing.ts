@@ -114,7 +114,7 @@ export function registerRoutingExplainRoute(app: FastifyInstance, deps: RoutingR
       return { object: "routing.decision", dry_run: true, decision };
     } catch (err) {
       if (err instanceof NoEligibleModelError) {
-        const e = deps.routing.noEligibleError(err.evaluations);
+        const e = deps.routing.refusalError(err);
         return reply.code(e.status).send({
           object: "routing.decision",
           dry_run: true,

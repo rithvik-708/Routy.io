@@ -107,6 +107,16 @@ export const noEligibleModel = (detail: string, unavailable: boolean) =>
     message: `Automatic routing found no ${unavailable ? "available" : "eligible"} model: ${detail}`,
   });
 
+/** The requested routing strategy has no data to rank this request's eligible models (e.g. cheapest without prices). */
+export const strategyUnavailable = (strategy: string, detail: string) =>
+  new RoutyError({
+    status: 400,
+    type: "routing_error",
+    code: "strategy_unavailable",
+    param: "routing.strategy",
+    message: `Routing strategy '${strategy}' cannot rank the eligible models: ${detail}`,
+  });
+
 export const invalidRoutingControl = (message: string, param = "routing") =>
   new RoutyError({ status: 400, type: "invalid_request_error", code: "invalid_routing_control", param, message });
 
