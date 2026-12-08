@@ -1,0 +1,14 @@
+{
+  "app.title": "Posteingang",
+  "app.empty": "No messages",
+  "app.search": "Suchen",
+  "msg.unread": "Unread",
+  "msg.archive": "Archivieren",
+  "msg.delete": "Delete",
+  "msg.reply": "Antworten",
+  "msg.forward": "Forward",
+  "settings.title": "Settings",
+  "settings.language": "Sprache",
+  "settings.theme": "Theme",
+  "settings.signout": "Sign out"
+}

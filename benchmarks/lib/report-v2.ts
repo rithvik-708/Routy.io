@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { fmtEstimated, fmtEstimates, fmtPartial, partialTotal, percentile, tokenEstimateSummary, tokensComplete, type RunRecord, type TokenEstimateSummary } from "./report.js";
 import { TOKEN_ESTIMATE_METHOD } from "./token-estimate.js";
+import { phaseSummary } from "./phases.js";
 import type { BenchTask } from "./tasks.js";
 
 /** Routy's session id pattern (src/core/sessions/session-id.ts). */
@@ -358,6 +359,26 @@ export function renderSessionReport(records: RunRecord[], strategies: string[], 
     if (old) {
       L.push("");
       L.push(`${old} session(s) without usage predate token estimates: totals that include them are still lower bounds (\`≥N\`, or \`≥~N\` where other sessions were estimated).`);
+    }
+    L.push("");
+  }
+
+  // v3 (issue #13): what happened in each phase of a two-phase session.
+  const phaseRows = sums.map((s) => ({ s, p: phaseSummary(records.filter((r) => r.strategy === s.strategy && r.failureKind !== "eval_error")) })).filter((x) => x.p);
+  if (phaseRows.length) {
+    L.push("### Two-phase sessions (v3)");
+    L.push("");
+    L.push(
+      "Each v3 task has a mechanical phase (any model passes it; speed matters) and a reasoning phase (only strong models pass it), in either order. A phase ends at the turn by which it has written its output files. Phase pass counts come from each phase's own evaluators; model shares are the share of that phase's turns each model served; \"switched at boundary\" counts sessions whose model changed exactly between the two phases.",
+    );
+    L.push("");
+    L.push("| Strategy | Sessions | Mechanical phase passed | Reasoning phase passed | Both | First phase finished | Median wall: mechanical / reasoning | Mechanical-phase models | Reasoning-phase models | Switched at boundary | Other switches |");
+    L.push("|---|---|---|---|---|---|---|---|---|---|---|");
+    const models = (m: Record<string, number>) => Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k.replace(/^nim-/, "")} ${pct(v)}`).join(", ") || "–";
+    for (const { s, p } of phaseRows) {
+      L.push(
+        `| \`${s.strategy}\` | ${p!.sessions} | ${p!.mechanicalPassed}/${p!.sessions} | ${p!.reasoningPassed}/${p!.sessions} | ${p!.bothPassed}/${p!.sessions} | ${p!.firstPhaseEnded}/${p!.sessions} | ${sec(p!.mechanicalWallMedianMs)} / ${sec(p!.reasoningWallMedianMs)} | ${models(p!.mechanicalModels)} | ${models(p!.reasoningModels)} | ${p!.switchedAtBoundary}/${p!.boundarySessions} | ${p!.switchesElsewhere} |`,
+      );
     }
     L.push("");
   }

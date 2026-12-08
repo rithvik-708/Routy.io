@@ -1,0 +1,85 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "timeoutMs": 1200000,
+  "maxTurns": 28,
+  "id": "d03-config-docs-then-backoff",
+  "split": "dev",
+  "category": "code_generation",
+  "taskType": "two_phase",
+  "complexity": "complex",
+  "description": "Phase 1: document every configuration variable in README.md and .env.example (mechanical). Phase 2: implement a retry-delay policy with jitter and Retry-After (reasoning).",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "search_files",
+    "run_tests"
+  ],
+  "phases": [
+    {
+      "id": "docs",
+      "demands": "mechanical",
+      "taskType": "documentation_update",
+      "description": "Document all six variables in README.md and .env.example.",
+      "evaluators": [
+        0
+      ],
+      "doneWhenWritten": [
+        "README.md",
+        ".env.example"
+      ]
+    },
+    {
+      "id": "backoff",
+      "demands": "reasoning",
+      "taskType": "feature_implementation",
+      "description": "Implement retryDelay() in src/backoff.mjs.",
+      "evaluators": [
+        1
+      ]
+    }
+  ],
+  "prompt": "This task has two parts. Do them in order.\n\n1. src/config.mjs reads several environment variables, but README.md and .env.example document only PORT. Document every variable it reads: add one row per variable to the table under \"## Configuration\" in README.md, in the same format as the PORT row (name in backticks, default in backticks, a short description), and one `NAME=default` line per variable to .env.example.\n\n2. Implement `retryDelay` in src/backoff.mjs exactly as its documentation comment describes. Run the tests when you are done.",
+  "evaluator": {
+    "type": "all",
+    "evaluators": [
+      {
+        "type": "agent_files_regex",
+        "files": [
+          {
+            "path": "README.md",
+            "required": [
+              "^\\| `PORT` \\| `8080` \\| [^|\\n]+\\|$",
+              "^\\| `HOST` \\| `0\\.0\\.0\\.0` \\| [^|\\n]+\\|$",
+              "^\\| `LOG_LEVEL` \\| `info` \\| [^|\\n]+\\|$",
+              "^\\| `MAX_BODY_KB` \\| `512` \\| [^|\\n]+\\|$",
+              "^\\| `CACHE_DIR` \\| `\\.cache` \\| [^|\\n]+\\|$",
+              "^\\| `REQUEST_TIMEOUT_MS` \\| `30000` \\| [^|\\n]+\\|$"
+            ]
+          },
+          {
+            "path": ".env.example",
+            "required": [
+              "^PORT=8080$",
+              "^HOST=0\\.0\\.0\\.0$",
+              "^LOG_LEVEL=info$",
+              "^MAX_BODY_KB=512$",
+              "^CACHE_DIR=\\.cache$",
+              "^REQUEST_TIMEOUT_MS=30000$"
+            ]
+          }
+        ]
+      },
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/backoff.test.mjs"
+        ],
+        "hiddenTests": [
+          "test/backoff.hidden.test.mjs"
+        ]
+      }
+    ]
+  }
+}

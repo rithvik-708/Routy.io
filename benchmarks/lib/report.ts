@@ -1,3 +1,4 @@
+import type { PhaseOutcome, PhaseSwitch } from "./phases.js";
 import { TOKEN_ESTIMATE_METHOD, type EstimatedTokens } from "./token-estimate.js";
 import type { RunStatus } from "./evaluate.js";
 
@@ -34,6 +35,10 @@ export interface RunRecord {
   costKnown: boolean;
   finishReason: string | null;
   startedAt: string;
+  /** v3 two-phase tasks (issue #13): per-phase turns, models, time and status. */
+  phases?: PhaseOutcome[];
+  /** v3: where the phases ended, and whether the model changed there. */
+  phaseSwitch?: PhaseSwitch;
   /** Filled from routing_decisions when DATABASE_URL is available. */
   routing?: {
     selectedModels: string[];

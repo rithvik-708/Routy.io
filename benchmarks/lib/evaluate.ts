@@ -17,6 +17,8 @@ export interface EvalResult {
   status: Exclude<RunStatus, "incomplete" | "error">;
   detail: string;
   testOutput?: string;
+  /** For an "all" evaluator: each sub-evaluator's result, in order (v3 scores phases from these). */
+  parts?: EvalResult[];
 }
 
 /** Remove reasoning blocks some models inline into content. */
@@ -182,6 +184,7 @@ async function evaluateAgent(task: BenchTask, ev: AgentEvaluator, workspace: str
         status: failed.length ? "failed" : "passed",
         detail: results.map((r, i) => `[${(ev.evaluators[i] as SubEvaluator).type}] ${r.status}: ${r.detail}`).join("; "),
         ...(failed.find((r) => r.testOutput) ? { testOutput: failed.find((r) => r.testOutput)!.testOutput! } : {}),
+        parts: results,
       };
     }
   }

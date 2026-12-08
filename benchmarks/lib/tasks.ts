@@ -59,6 +59,40 @@ const evaluatorSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("all"), evaluators: z.array(z.discriminatedUnion("type", [agentTestsSchema, ...agentV2Evaluators])).min(2) }).strict(),
 ]);
 
+const TASK_TYPES = [
+  "repository_exploration",
+  "bug_fix",
+  "feature_implementation",
+  "test_generation",
+  "refactoring",
+  "debugging",
+  "dependency_analysis",
+  "documentation_update",
+  "multi_file_change",
+  "repeated_tool_calls",
+  /** v3: a session with two phases of different demands (see `phases`). */
+  "two_phase",
+] as const;
+
+/**
+ * v3 (issue #13): one phase of a two-phase task. Each phase is scored by its own evaluators (indices
+ * into the task's "all" evaluator), and its end is located in the session by the first turn after
+ * which every `doneWhenWritten` file has been written, so each phase's model and time can be measured.
+ */
+export const phaseSchema = z
+  .object({
+    id: z.string().regex(/^[a-z][a-z0-9_]*$/),
+    description: z.string().min(1),
+    /** mechanical: any model passes it, speed matters. reasoning: only strong models pass it. */
+    demands: z.enum(["mechanical", "reasoning"]),
+    taskType: z.enum(TASK_TYPES).exclude(["two_phase"]),
+    evaluators: z.array(z.number().int().nonnegative()).min(1),
+    /** Required on every phase but the last. */
+    doneWhenWritten: z.array(relPath).min(1).optional(),
+  })
+  .strict();
+export type TaskPhase = z.infer<typeof phaseSchema>;
+
 export const AGENT_EVALUATOR_TYPES = ["agent_tests", "agent_test_generation", "agent_file_json", "agent_files_regex", "all"] as const;
 
 export const taskSchema = z
@@ -86,20 +120,9 @@ export const taskSchema = z
     maxTokens: z.number().int().positive().default(8192),
     evaluator: evaluatorSchema,
     // ---- v2 (multi-turn agent tasks); all optional so v1 parses unchanged.
-    taskType: z
-      .enum([
-        "repository_exploration",
-        "bug_fix",
-        "feature_implementation",
-        "test_generation",
-        "refactoring",
-        "debugging",
-        "dependency_analysis",
-        "documentation_update",
-        "multi_file_change",
-        "repeated_tool_calls",
-      ])
-      .optional(),
+    taskType: z.enum(TASK_TYPES).optional(),
+    /** v3: the phases of a two-phase task, in order. */
+    phases: z.array(phaseSchema).min(2).optional(),
     complexity: z.enum(["simple", "moderate", "complex"]).optional(),
     expectedTools: z.array(z.string()).optional(),
     /** Wall-clock budget for the whole agent session (model time + tool time). */
@@ -111,6 +134,22 @@ export const taskSchema = z
   .refine((t) => (t.prompt === undefined) !== (t.promptFile === undefined), { message: "exactly one of prompt / promptFile" })
   .refine((t) => (t.kind === "agent") === (AGENT_EVALUATOR_TYPES as readonly string[]).includes(t.evaluator.type), {
     message: "agent tasks use agent evaluators and vice versa",
+  })
+  .superRefine((t, ctx) => {
+    if (!t.phases) {
+      if (t.taskType === "two_phase") ctx.addIssue({ code: "custom", message: "a two_phase task needs phases" });
+      return;
+    }
+    if (t.taskType !== "two_phase") ctx.addIssue({ code: "custom", message: "phases need taskType two_phase" });
+    if (t.evaluator.type !== "all") return ctx.addIssue({ code: "custom", message: "phases need an \"all\" evaluator" });
+    const n = t.evaluator.evaluators.length;
+    const used = t.phases.flatMap((p) => p.evaluators);
+    if (used.some((i) => i >= n)) ctx.addIssue({ code: "custom", message: "a phase names an evaluator index that does not exist" });
+    if (new Set(used).size !== used.length || used.length !== n) ctx.addIssue({ code: "custom", message: "every evaluator belongs to exactly one phase" });
+    if (new Set(t.phases.map((p) => p.id)).size !== t.phases.length) ctx.addIssue({ code: "custom", message: "phase ids must be unique" });
+    t.phases.slice(0, -1).forEach((p) => {
+      if (!p.doneWhenWritten) ctx.addIssue({ code: "custom", message: `phase ${p.id} needs doneWhenWritten (every phase but the last)` });
+    });
   });
 
 export type BenchTask = z.infer<typeof taskSchema> & { dir: string; renderedPrompt: string };
