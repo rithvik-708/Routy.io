@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { runAgent, TRUNCATION_CONTINUE_PROMPT } from "../../../benchmarks/lib/agent.js";
 import {
   diffDirectories,
+  nextFreeAttempt,
   safeSegment,
   SessionArtifacts,
   sessionArtifactPath,
@@ -70,6 +71,28 @@ describe("SessionArtifacts", () => {
     writeFileSync(join(dir, "stale.txt"), "old");
     new SessionArtifacts(dir, "sessions/x");
     expect(existsSync(join(dir, "stale.txt"))).toBe(false);
+  });
+
+  it("a resumed attempt never reuses the directory of an attempt that crashed before its record", () => {
+    const out = tempDir();
+    expect(nextFreeAttempt(out, "auto:balanced", "t1", 1, 1)).toBe(1);
+    // Attempt 1 crashed: its transcript is on disk, but runs.jsonl has no record of it.
+    const crashed = join(out, sessionArtifactPath("auto:balanced", "t1", 1, 1));
+    mkdirSync(crashed, { recursive: true });
+    writeFileSync(join(crashed, "transcript.jsonl"), "{}\n");
+    expect(nextFreeAttempt(out, "auto:balanced", "t1", 1, 1)).toBe(2);
+    expect(nextFreeAttempt(out, "auto:balanced", "t1", 2, 1)).toBe(1);
+    expect(existsSync(join(crashed, "transcript.jsonl"))).toBe(true);
+  });
+
+  it("measures atMs with the injected clock", () => {
+    let t = 5_000;
+    const dir = join(tempDir(), "s");
+    const art = new SessionArtifacts(dir, "sessions/x", () => t);
+    t = 5_250;
+    art.event({ type: "end", endedBy: "final_answer" });
+    const ev = JSON.parse(readFileSync(join(dir, "transcript.jsonl"), "utf8").trim()) as StoredTranscriptEvent;
+    expect(ev.atMs).toBe(250);
   });
 
   it("never throws: the first error disables the writer and is kept for the run record", () => {

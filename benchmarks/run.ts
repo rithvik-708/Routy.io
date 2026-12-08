@@ -49,7 +49,7 @@ import { evaluateAgentWorkspace, evaluateChat } from "./lib/evaluate.js";
 import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord } from "./lib/report.js";
 import { redactLocalPaths } from "./lib/redact.js";
 import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf, truncationPolicyConflict } from "./lib/report-v2.js";
-import { ARTIFACT_POLICIES, directoryBytes, SessionArtifacts, sessionArtifactPath, type ArtifactPolicy, type TranscriptEvent } from "./lib/artifacts.js";
+import { ARTIFACT_POLICIES, directoryBytes, nextFreeAttempt, SessionArtifacts, sessionArtifactPath, type ArtifactPolicy, type TranscriptEvent } from "./lib/artifacts.js";
 import { createWorkspace } from "./lib/sandbox.js";
 import { benchArgv } from "./lib/cli-args.js";
 import { BENCH_ROOT, loadManifest, loadTasks, type BenchTask } from "./lib/tasks.js";
@@ -264,7 +264,8 @@ async function main() {
       records.push(prior);
       continue;
     }
-    const attempt = (attempts.get(key) ?? 0) + 1;
+    // Never reuse (and clear) the directory of an attempt that crashed before its record.
+    const attempt = artifactPolicy === "none" ? (attempts.get(key) ?? 0) + 1 : nextFreeAttempt(outDir, strategy, task.id, run, (attempts.get(key) ?? 0) + 1);
     const sessionId = V2 ? sessionIdFor(runTag, strategy, task.id, run, attempt) : null;
     const art = artifactPolicy === "none" ? null : new SessionArtifacts(join(outDir, sessionArtifactPath(strategy, task.id, run, attempt)), sessionArtifactPath(strategy, task.id, run, attempt));
     art?.event({

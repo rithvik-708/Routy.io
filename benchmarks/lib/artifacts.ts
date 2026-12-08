@@ -101,10 +101,21 @@ export function sessionArtifactPath(strategy: string, taskId: string, run: numbe
   return join("sessions", safeSegment(strategy), safeSegment(taskId), `run${run}-a${attempt}`);
 }
 
+/**
+ * The first attempt number from `first` whose artifact directory under `outDir` does not exist.
+ * An attempt that crashed wrote artifacts but no run record, so counting records alone would
+ * hand its number (and directory, which SessionArtifacts clears) to the resumed attempt.
+ */
+export function nextFreeAttempt(outDir: string, strategy: string, taskId: string, run: number, first: number): number {
+  let attempt = first;
+  while (existsSync(join(outDir, sessionArtifactPath(strategy, taskId, run, attempt)))) attempt++;
+  return attempt;
+}
+
 export class SessionArtifacts {
   /** The first write error, if any; after it nothing more is written for this session. */
   error: string | null = null;
-  private readonly started = Date.now();
+  private readonly started: number;
 
   constructor(
     /** Absolute directory of this session's artifacts. */
@@ -113,6 +124,8 @@ export class SessionArtifacts {
     readonly relPath: string,
     private readonly now: () => number = Date.now,
   ) {
+    // The same clock as event(): an injected clock must not be mixed with Date.now().
+    this.started = this.now();
     this.guard(() => {
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
