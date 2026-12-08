@@ -104,6 +104,11 @@ coding agents do.
 - Runs with different tool sets are not comparable. Every v2 run record stores `toolset`
   (records written before this field existed used `write-only`). The report header and notes
   state it, and `--resume` refuses to mix tool sets in one result directory.
+- `--write-quality-scores` records the tool set behind each v2 dataset's counts in
+  `quality-scores.json` (`toolsets`; a file without it came from `write-only` runs). A v2
+  holdout run with routed strategies refuses quality scores from the other tool set
+  (`--allow-toolset-mismatch` overrides). The committed scores predate `edit_file`, so
+  regenerate them on dev with the default tool set before a default holdout run.
 - The offline classifier evaluation (`pnpm bench:classifier`) uses the default tool set, like a
   default run. Adding `edit_file` did not change its results.
 
@@ -174,7 +179,7 @@ reference, not a strategy.
 
 - Quality scores come from the dev split only: fixed runs, first run, infrastructure errors excluded.
 - The runner **refuses a holdout run** while `config/`, `src/` or the benchmark tasks and library have uncommitted changes (`--allow-dirty` overrides this and is reported).
-- It also refuses when the gateway hasn't loaded quality scores for this dataset version (`--allow-tier-quality` overrides).
+- It also refuses when the gateway hasn't loaded quality scores for this dataset version (`--allow-tier-quality` overrides), or, for v2, when they came from the other agent tool set (`--allow-toolset-mismatch` overrides).
 - Each report records:
   - the git sha
   - hashes of `routing.json`, `models.json`, `quality-scores.json` and the rendered dataset

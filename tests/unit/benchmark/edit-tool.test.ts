@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -9,12 +9,13 @@ import {
   AGENT_TOOLS_V2_EDIT,
   DEFAULT_TOOLSET,
   executeTool,
+  occurrences,
   runAgent,
   toolNames,
   v2Toolset,
 } from "../../../benchmarks/lib/agent.js";
 import type { ChatResult, RoutyClient } from "../../../benchmarks/lib/client.js";
-import { toolsetConflict } from "../../../benchmarks/lib/report-v2.js";
+import { qualityToolsetConflict, toolsetConflict } from "../../../benchmarks/lib/report-v2.js";
 import { renderReport, summarize, type ReportMeta, type RunRecord } from "../../../benchmarks/lib/report.js";
 import { createWorkspace } from "../../../benchmarks/lib/sandbox.js";
 import { loadTasks } from "../../../benchmarks/lib/tasks.js";
@@ -62,6 +63,33 @@ describe("edit_file", () => {
       const common = "|"; // the env-var table has many
       expect(await call("edit_file", { path: "README.md", old_text: common, new_text: "!" })).toMatch(/^error: old_text occurs \d+ times in README\.md; no change made\. Include more surrounding text/);
       expect(readFileSync(join(dir, "README.md"), "utf8")).toBe(before);
+    }));
+
+  it("counts overlapping matches: text that matches twice is ambiguous even when the matches overlap", () => {
+    expect(occurrences("aaa", "aa")).toBe(2);
+    expect(occurrences("a----b", "---")).toBe(2);
+    expect(occurrences("abc", "abc")).toBe(1);
+    expect(occurrences("x".repeat(5_000), "x")).toBe(1_000);
+  });
+
+  it("refuses an overlapping ambiguous match and leaves the file as it was", () =>
+    withWorkspace(async (dir, call) => {
+      writeFileSync(join(dir, "table.md"), "| a |\n|----|\n");
+      expect(await call("edit_file", { path: "table.md", old_text: "---", new_text: "=" })).toMatch(/^error: old_text occurs 2 times in table\.md; no change made/);
+      expect(readFileSync(join(dir, "table.md"), "utf8")).toBe("| a |\n|----|\n");
+    }));
+
+  it("reports a capped count as a lower bound", () =>
+    withWorkspace(async (dir, call) => {
+      writeFileSync(join(dir, "many.txt"), "x".repeat(2_000));
+      expect(await call("edit_file", { path: "many.txt", old_text: "x", new_text: "y" })).toMatch(/^error: old_text occurs at least 1000 times/);
+    }));
+
+  it("can shrink a file that is already over the write limit", () =>
+    withWorkspace(async (dir, call) => {
+      writeFileSync(join(dir, "big.txt"), "keep\n" + "y".repeat(120_000) + "\ndrop me\n");
+      expect(await call("edit_file", { path: "big.txt", old_text: "\ndrop me", new_text: "" })).toMatch(/^replaced 1 occurrence/);
+      expect(await call("edit_file", { path: "big.txt", old_text: "keep", new_text: "keep more" })).toMatch(/^error: resulting file too large/);
     }));
 
   it("keeps replacement text literal ($& and friends are not patterns)", () =>
@@ -142,6 +170,17 @@ describe("tool set recorded and enforced per result directory", () => {
     expect(toolsetConflict([rec("edit")], "write-only")).toMatch(/used --toolset edit, but this run uses write-only/);
     expect(toolsetConflict([rec()], "edit")).toMatch(/used --toolset write-only/);
     expect(toolsetConflict([rec()], "write-only")).toBeNull();
+  });
+
+  it("a holdout must not use quality scores from the other tool set", () => {
+    expect(qualityToolsetConflict({ datasetVersion: "v1+v2", toolsets: { v2: "edit" } }, "v2", "edit")).toBeNull();
+    expect(qualityToolsetConflict({ datasetVersion: "v1+v2", toolsets: { v2: "edit" } }, "v2", "write-only")).toBe("edit");
+    // Written before tool sets were recorded: the counts came from write-only runs.
+    expect(qualityToolsetConflict({ datasetVersion: "v1+v2" }, "v2", "edit")).toBe("write-only");
+    expect(qualityToolsetConflict({ datasetVersion: "v1+v2" }, "v2", "write-only")).toBeNull();
+    // No scores for this dataset: nothing to compare (the loaded-scores check covers that case).
+    expect(qualityToolsetConflict({ datasetVersion: "v1" }, "v2", "edit")).toBeNull();
+    expect(qualityToolsetConflict(null, "v2", "edit")).toBeNull();
   });
 
   it("the report header states the tool set", () => {

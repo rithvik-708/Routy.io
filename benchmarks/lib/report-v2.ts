@@ -154,6 +154,22 @@ export function toolsetConflict(previous: RunRecord[], toolset: "edit" | "write-
   return settingConflict(previous, "--toolset", toolset, (r) => r.toolset, "write-only");
 }
 
+/**
+ * The tool set behind the quality scores for `version`, when it differs from this run's (issue
+ * #10): routing must not be tuned on one tool set and measured on another. A file without
+ * `toolsets` predates edit_file, so its counts came from write-only runs. Null when the file
+ * has no scores for `version` or the tool sets match.
+ */
+export function qualityToolsetConflict(
+  quality: { datasetVersion?: string; toolsets?: Record<string, string> } | null,
+  version: string,
+  toolset: "edit" | "write-only",
+): string | null {
+  if (!quality?.datasetVersion?.split("+").includes(version)) return null;
+  const scored = quality.toolsets?.[version] ?? "write-only";
+  return scored === toolset ? null : scored;
+}
+
 export function cutOffSummary(rs: RunRecord[]): CutOffSummary {
   const hit = rs.filter((r) => (r.lengthTruncations ?? 0) > 0);
   return {

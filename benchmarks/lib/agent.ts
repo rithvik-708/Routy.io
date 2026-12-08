@@ -144,10 +144,15 @@ export function toolNames(tools: readonly unknown[]): Set<string> {
   return new Set(tools.map((t) => (t as { function: { name: string } }).function.name));
 }
 
-/** Non-overlapping occurrences of `needle` in `text`, counted up to `cap`. */
-function occurrences(text: string, needle: string, cap = 1_000): number {
+export const OCCURRENCE_CAP = 1_000;
+
+/**
+ * Places where `needle` matches in `text`, overlapping ones included ("aa" matches "aaa"
+ * twice), counted up to `cap`. Overlaps count because any second match makes the edit ambiguous.
+ */
+export function occurrences(text: string, needle: string, cap = OCCURRENCE_CAP): number {
   let n = 0;
-  for (let i = text.indexOf(needle); i !== -1 && n < cap; i = text.indexOf(needle, i + needle.length)) n++;
+  for (let i = text.indexOf(needle); i !== -1 && n < cap; i = text.indexOf(needle, i + 1)) n++;
   return n;
 }
 
@@ -319,11 +324,12 @@ export async function executeTool(task: BenchTask, root: string, call: ToolCall,
         const text = readFileSync(p, "utf8");
         const n = occurrences(text, oldText);
         if (n === 0) return `error: old_text not found in ${rel}; no change made. Read the file and copy the text exactly, including whitespace and line breaks.`;
-        if (n > 1) return `error: old_text occurs ${n} times in ${rel}; no change made. Include more surrounding text so it matches exactly once.`;
+        if (n > 1) return `error: old_text occurs ${n >= OCCURRENCE_CAP ? `at least ${n}` : n} times in ${rel}; no change made. Include more surrounding text so it matches exactly once.`;
         const at = text.indexOf(oldText);
         // Slicing, not String.replace: "$&" and similar in new_text must stay literal.
         const updated = text.slice(0, at) + newText + text.slice(at + oldText.length);
-        if (updated.length > MAX_WRITE) return "error: resulting file too large";
+        // An edit that shrinks an already large file is always allowed.
+        if (updated.length > MAX_WRITE && updated.length > text.length) return `error: resulting file too large (over ${MAX_WRITE} chars); no change made`;
         writeFileSync(p, updated);
         return `replaced 1 occurrence in ${rel} (${updated.length} chars now)`;
       }

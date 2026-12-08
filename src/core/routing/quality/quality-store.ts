@@ -24,6 +24,8 @@ export const qualityScoresFileSchema = z
     models: z.record(z.string(), modelCounts),
     /** Per-dataset counts when several dev datasets are merged (datasetVersion is then "v1+v2"); `models` is their sum. */
     datasets: z.record(z.string(), z.object({ gitSha: z.string(), models: z.record(z.string(), modelCounts) }).strict()).optional(),
+    /** Benchmark agent tool set behind each listed dataset's counts (v2: "edit" or "write-only"); absent means write-only. */
+    toolsets: z.record(z.string(), z.string()).optional(),
   })
   .strict();
 
