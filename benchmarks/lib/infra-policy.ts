@@ -75,6 +75,8 @@ export interface InfraPause {
 export class InfraGuard {
   consecutive = 0;
   pausedMs = 0;
+  /** True when the last attempt ended in a pause: the outage has just had a full pause to clear. */
+  justPaused = false;
   readonly pauses: InfraPause[] = [];
 
   constructor(
@@ -86,6 +88,7 @@ export class InfraGuard {
 
   /** Call after every attempt. Resolves "stop" when the outage outlasted maxPauseMs. */
   async after(rec: RunRecord): Promise<"continue" | "stop"> {
+    this.justPaused = false;
     if (!isInfraError(rec)) {
       this.consecutive = 0;
       return "continue";
@@ -101,6 +104,7 @@ export class InfraGuard {
     await this.sleep(this.policy.pauseMs);
     this.pausedMs += this.policy.pauseMs;
     this.consecutive = 0;
+    this.justPaused = true;
     return "continue";
   }
 }
@@ -154,7 +158,19 @@ export async function runPlan<J extends PlanJob>(
     const r = latest.get(j.key);
     return r !== undefined && isInfraError(r);
   });
-  const stop = (notRun: number) => ({ latest, ran, pauses: guard.pauses, stopped: { at: now().toISOString(), notRun, pendingRetries: pending().length } });
+  /**
+   * Stop after main-pass job `i` (or during re-attempts, i = jobs.length). Jobs after it whose
+   * prior record was already scored are still part of the results; only the others were not run.
+   */
+  const stop = (i: number) => {
+    let notRun = 0;
+    for (const job of jobs.slice(i + 1)) {
+      const prior = deps.prior.get(job.key);
+      if (prior && prior.status !== "error") latest.set(job.key, prior);
+      else notRun++;
+    }
+    return { latest, ran, pauses: guard.pauses, stopped: { at: now().toISOString(), notRun, pendingRetries: pending().length } };
+  };
 
   for (let i = 0; i < jobs.length; i++) {
     const job = jobs[i]!;
@@ -164,16 +180,21 @@ export async function runPlan<J extends PlanJob>(
       continue;
     }
     await deps.beforeJob?.(job);
-    if ((await attempt(job)) === "stop") return stop(jobs.length - i - 1);
+    if ((await attempt(job)) === "stop") return stop(i);
   }
 
   for (let round = 1; round <= deps.policy.retries; round++) {
     const retry = pending();
     if (retry.length === 0) break;
-    log(`re-attempting ${retry.length} session(s) that ended in an infrastructure error (round ${round} of ${deps.policy.retries}) after ${fmtDuration(deps.policy.retryCooldownMs)}`);
-    if (deps.policy.retryCooldownMs > 0) await deps.sleep(deps.policy.retryCooldownMs);
+    // A pause that just ended is already the recovery time: no second wait straight after it.
+    const cooldown = guard.justPaused ? 0 : deps.policy.retryCooldownMs;
+    log(`re-attempting ${retry.length} session(s) that ended in an infrastructure error (round ${round} of ${deps.policy.retries})${cooldown > 0 ? ` after ${fmtDuration(cooldown)}` : ""}`);
+    if (cooldown > 0) await deps.sleep(cooldown);
+    // The round starts after a cooldown or a pause: errors from before it are not part of a
+    // current outage, so one error here does not pause or stop the run.
+    guard.consecutive = 0;
     for (const job of retry) {
-      if ((await attempt(job)) === "stop") return stop(0);
+      if ((await attempt(job)) === "stop") return stop(jobs.length);
     }
   }
   return { latest, ran, pauses: guard.pauses, stopped: null };

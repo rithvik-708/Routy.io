@@ -136,6 +136,39 @@ describe("runPlan", () => {
     expect(r.latest.has("A|e|1")).toBe(false);
   });
 
+  it("an early stop on a resume keeps the already-scored sessions after the stop point, and does not count them as not run", async () => {
+    const prior = new Map<string, RunRecord>([
+      ["A|e|1", rec("A", "e", 1, "passed", { attempt: 1 })],
+      ["A|f|1", rec("A", "f", 1, "error", { attempt: 1 })],
+      ["A|g|1", rec("A", "g", 1, "failed", { attempt: 1 })],
+    ]);
+    const jobs = ["a", "b", "c", "d", "e", "f", "g"].map((t) => job(`A|${t}|1`, "error"));
+    const r = await harness(jobs, { pauseAfter: 2, pauseMs: 100, maxPauseMs: 100, retries: 1 }, prior).result;
+    // Stops at d: e and g were already scored and stay in the results; only f is left to run.
+    expect(r.stopped).toMatchObject({ notRun: 1 });
+    expect(r.latest.get("A|e|1")).toMatchObject({ status: "passed" });
+    expect(r.latest.get("A|g|1")).toMatchObject({ status: "failed" });
+    expect(r.latest.has("A|f|1")).toBe(false);
+    expect([...r.latest.keys()]).toEqual(["A|a|1", "A|b|1", "A|c|1", "A|d|1", "A|e|1", "A|g|1"]);
+  });
+
+  it("a re-attempt round starts with a clean error count: one error there neither pauses nor stops", async () => {
+    // Main pass: 2 trailing errors (one short of a pause). The first retry must not complete the burst.
+    const jobs = [job("A|a|1", "passed"), job("A|b|1", "error", "error", "passed"), job("A|c|1", "error", "passed")];
+    const { result, slept } = harness(jobs, { pauseAfter: 3, pauseMs: 100, maxPauseMs: 100, retries: 2 });
+    const r = await result;
+    expect(r.stopped).toBeNull();
+    expect(slept).toEqual([50, 50]); // only the two cooldowns, no pause
+    expect(r.latest.get("A|b|1")).toMatchObject({ status: "passed", attempt: 3 });
+  });
+
+  it("skips the cooldown when the main pass has just paused", async () => {
+    const jobs = [job("A|a|1", "error", "passed"), job("A|b|1", "error", "passed")];
+    const { result, slept } = harness(jobs, { pauseAfter: 2, pauseMs: 100, maxPauseMs: 1_000, retries: 1 });
+    await result;
+    expect(slept).toEqual([100]); // the pause after the last main-pass job, then straight into re-attempts
+  });
+
   it("on resume keeps scored sessions and runs errored ones again as the next attempt", async () => {
     const prior = new Map<string, RunRecord>([
       ["A|t1|1", rec("A", "t1", 1, "failed", { attempt: 1 })],
