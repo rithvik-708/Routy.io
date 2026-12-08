@@ -26,6 +26,8 @@
  *   --write-quality-scores         dev split only: write config/quality-scores.json from fixed runs
  *   --resume <dir>                 continue a previous run directory (completed non-error runs are kept;
  *                                  it must use the same --on-truncation policy)
+ *   --artifacts all|failed|none    per-session transcript, final workspace and full evaluation output under
+ *                                  <result dir>/sessions/ (default all; failed keeps only sessions that did not pass)
  *   --on-truncation continue|end   v2 agent replies cut off at max_tokens without tool calls: ask the agent
  *                                  to continue (default) or end the session (strict; reproduces the
  *                                  committed 2026-12-07 holdout)
@@ -41,12 +43,13 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { AGENT_SYSTEM_PROMPT, AGENT_SYSTEM_PROMPT_V2, AGENT_TOOLS, AGENT_TOOLS_V2, DEFAULT_TRUNCATION_POLICY, runAgent, type TruncationPolicy } from "./lib/agent.js";
+import { AGENT_SYSTEM_PROMPT, AGENT_SYSTEM_PROMPT_V2, AGENT_TOOLS, AGENT_TOOLS_V2, DEFAULT_TRUNCATION_POLICY, responseEvent, runAgent, type TruncationPolicy } from "./lib/agent.js";
 import { RoutyClient } from "./lib/client.js";
 import { evaluateAgentWorkspace, evaluateChat } from "./lib/evaluate.js";
 import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord } from "./lib/report.js";
 import { redactLocalPaths } from "./lib/redact.js";
 import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf, truncationPolicyConflict } from "./lib/report-v2.js";
+import { ARTIFACT_POLICIES, directoryBytes, SessionArtifacts, sessionArtifactPath, type ArtifactPolicy, type TranscriptEvent } from "./lib/artifacts.js";
 import { createWorkspace } from "./lib/sandbox.js";
 import { benchArgv } from "./lib/cli-args.js";
 import { BENCH_ROOT, loadManifest, loadTasks, type BenchTask } from "./lib/tasks.js";
@@ -75,6 +78,8 @@ const { values: args } = parseArgs({
     merge: { type: "boolean", default: false },
     // continue (default) | end (the committed 2026-12-07 v2 holdout's rule): see AgentOptions.onTruncation.
     "on-truncation": { type: "string", default: DEFAULT_TRUNCATION_POLICY },
+    // all (default) | failed | none: per-session transcripts and workspace snapshots, see lib/artifacts.ts.
+    artifacts: { type: "string", default: "all" },
   },
   allowPositionals: false,
 });
@@ -100,6 +105,8 @@ const agentSystem = V2 ? AGENT_SYSTEM_PROMPT_V2 : AGENT_SYSTEM_PROMPT;
 
 const onTruncation = args["on-truncation"] as TruncationPolicy;
 if (!["end", "continue"].includes(onTruncation)) throw new Error("--on-truncation must be end or continue");
+const artifactPolicy = args.artifacts as ArtifactPolicy;
+if (!ARTIFACT_POLICIES.includes(artifactPolicy)) throw new Error(`--artifacts must be one of ${ARTIFACT_POLICIES.join(", ")}`);
 
 const requestTimeoutMs = Number(args["timeout-ms"]);
 if (!Number.isFinite(requestTimeoutMs) || requestTimeoutMs <= 0) throw new Error("--timeout-ms must be a positive number of milliseconds");
@@ -259,7 +266,20 @@ async function main() {
     }
     const attempt = (attempts.get(key) ?? 0) + 1;
     const sessionId = V2 ? sessionIdFor(runTag, strategy, task.id, run, attempt) : null;
-    const rec = redactRecord(await runOne(strategy, task, run, classification.get(task.id), pricing, sessionId));
+    const art = artifactPolicy === "none" ? null : new SessionArtifacts(join(outDir, sessionArtifactPath(strategy, task.id, run, attempt)), sessionArtifactPath(strategy, task.id, run, attempt));
+    art?.event({
+      type: "session",
+      strategy,
+      taskId: task.id,
+      run,
+      attempt,
+      sessionId,
+      kind: task.kind,
+      request: requestBase(strategy),
+      maxTokens: task.maxTokens ?? null,
+      ...(task.kind === "agent" && V2 ? { onTruncation } : {}),
+    });
+    const rec = finishArtifacts(redactRecord(await runOne(strategy, task, run, classification.get(task.id), pricing, sessionId, art)), art);
     records.push(rec);
     appendFileSync(jsonl, JSON.stringify(rec) + "\n");
     const models = [...new Set(rec.modelPerTurn.filter(Boolean))].join("→") || "–";
@@ -281,6 +301,12 @@ async function main() {
   for (const m of routingModels.data) if (m.servable) qualitySources[m.id] = m.quality.overall?.source ?? null;
   const gitSha = git("rev-parse", "HEAD");
   const notes = buildNotes(tasks, classification, summaries, servable.length, pricing, skipped, runs, split, loadedDataset);
+  const artifactFailures = records.filter((r) => r.artifactError);
+  notes.push(
+    artifactPolicy === "none"
+      ? "Per-session artifacts were not saved (--artifacts none)."
+      : `Per-session artifacts (--artifacts ${artifactPolicy}${artifactPolicy === "failed" ? ": sessions that did not pass only" : ""}): transcript, final workspace before evaluation, changes versus the seed workspace and full evaluation output, under \`sessions/<strategy>/<task>/run<N>-a<attempt>/\` of the result directory (each run record's \`artifacts\` field). They are not committed with the results (gitignored); CI runs upload them with the result directory.${artifactFailures.length ? ` ${artifactFailures.length} session(s) have missing or partial artifacts (\`artifactError\`).` : ""}`,
+  );
   if (V2) {
     notes.push(
       order === "interleaved"
@@ -328,10 +354,31 @@ async function main() {
   writeFileSync(join(outDir, "report.md"), renderReport(meta, scored, summaries, oracle) + sessionPart);
   if (V2) writeFileSync(join(outDir, "sessions.json"), JSON.stringify(strategies.map((st) => sessionSummary(st, records.filter((r) => r.strategy === st))), null, 2));
   console.log(`\nWrote ${join(outDir, "report.md")}`);
+  if (artifactPolicy !== "none") console.log(`Session artifacts: ${join(outDir, "sessions")} (${(directoryBytes(join(outDir, "sessions")) / 1e6).toFixed(1)} MB)`);
   for (const s of summaries) console.log(`  ${s.strategy.padEnd(34)} pass ${(s.passRate * 100).toFixed(1)}%  p95 ${s.latencyP95Ms ? (s.latencyP95Ms / 1000).toFixed(1) : "–"} s  errors ${s.error}`);
   if (oracle) console.log(`  ${"oracle (hindsight)".padEnd(34)} pass ${(oracle.passRate * 100).toFixed(1)}%`);
 
   if (args["write-quality-scores"]) writeQualityScores(scored, manifest.version, gitSha, qualityPath, args.merge);
+}
+
+/** Full evaluator result for evaluation.txt (the run record keeps only a tail of the test output). */
+function evaluationText(ev: { status: string; detail: string; testOutput?: string }): string {
+  return `status: ${ev.status}\ndetail: ${ev.detail}\n${ev.testOutput ? `\n--- test output ---\n${ev.testOutput}\n` : ""}`;
+}
+
+/**
+ * Record where a session's artifacts are, or why they are missing, and apply --artifacts failed.
+ * Never throws: artifacts are diagnostics, not results.
+ */
+function finishArtifacts(rec: RunRecord, art: SessionArtifacts | null): RunRecord {
+  if (!art) return rec;
+  if (artifactPolicy === "failed" && rec.status === "passed") {
+    art.discard();
+    return rec;
+  }
+  const withPath: RunRecord = art.error ? { ...rec, artifactError: art.error } : { ...rec, artifacts: art.relPath };
+  art.json("record.json", withPath);
+  return art.error && !withPath.artifactError ? { ...withPath, artifactError: art.error } : withPath;
 }
 
 /** Stored and published text must not carry local paths (they include the OS user name). Grading is unaffected. */
@@ -373,6 +420,7 @@ async function runOne(
   cls: { category: string; complexity: string } | undefined,
   pricing: Map<string, { input_per_million_tokens: number; output_per_million_tokens: number } | null>,
   sessionId: string | null = null,
+  art: SessionArtifacts | null = null,
 ): Promise<RunRecord> {
   const base = requestBase(strategy);
   const startedAt = new Date().toISOString();
@@ -390,7 +438,11 @@ async function runOne(
   };
 
   if (task.kind === "chat") {
-    const r = await client.chat({ ...base, messages: firstMessages(task), max_tokens: task.maxTokens });
+    const messages = firstMessages(task);
+    for (const m of messages) art?.event({ type: "message", role: m.role as "system" | "user", content: m.content });
+    const r = await client.chat({ ...base, messages, max_tokens: task.maxTokens });
+    art?.event(responseEvent(1, r));
+    art?.event({ type: "end", endedBy: !r.ok ? "error" : r.finishReason === "length" ? "truncated" : "final_answer" });
     const inTok = r.usage?.prompt_tokens ?? null;
     const outTok = r.usage?.completion_tokens ?? null;
     const cost = costOf(r.executedModel, inTok, outTok, pricing);
@@ -414,12 +466,21 @@ async function runOne(
     if (!r.ok) return { ...shared, status: "error", detail: `${r.errorCode}: ${r.errorMessage ?? ""}`, errorCode: r.errorCode ?? "error", httpStatus: r.httpStatus };
     if (r.finishReason === "length") return { ...shared, status: "incomplete", detail: `truncated at max_tokens=${task.maxTokens}` };
     const ev = await evaluateChat(task, r.content);
+    art?.text("evaluation.txt", evaluationText(ev));
     return { ...shared, status: ev.status, detail: ev.detail, ...(ev.testOutput && ev.status !== "passed" ? { testOutputTail: ev.testOutput.slice(-1500) } : {}) };
   }
 
   const ws = createWorkspace(join(task.dir, "workspace"));
   try {
-    const out = await runAgent(client, task, ws.dir, base, { tools, system: agentSystem, onTruncation, ...(sessionId ? { headers: { "x-routy-session-id": sessionId } } : {}) });
+    const out = await runAgent(client, task, ws.dir, base, {
+      tools,
+      system: agentSystem,
+      onTruncation,
+      ...(sessionId ? { headers: { "x-routy-session-id": sessionId } } : {}),
+      ...(art ? { onEvent: (e: TranscriptEvent) => art.event(e) } : {}),
+    });
+    // The agent's final state, before the evaluator copies hidden tests in.
+    art?.snapshotWorkspace(join(task.dir, "workspace"), ws.dir);
     // Sum the turns that reported usage (a failed or timed-out request reports none); coverage says how many did.
     const sum = (k: "promptTokens" | "completionTokens") => (out.turns.some((t) => t[k] !== null) ? out.turns.reduce((a, t) => a + (t[k] ?? 0), 0) : null);
     const turnsWithUsage = out.turns.filter((t) => t.promptTokens !== null && t.completionTokens !== null).length;
@@ -475,9 +536,11 @@ async function runOne(
     try {
       ev = await evaluateAgentWorkspace(task, ws.dir);
     } catch (err) {
+      art?.text("evaluation.txt", `status: evaluator error\n${(err as Error).stack ?? (err as Error).message}\n`);
       if (!V2) throw err;
       return { ...shared, status: "error", failureKind: "eval_error", detail: `evaluator error: ${(err as Error).message}` };
     }
+    art?.text("evaluation.txt", evaluationText(ev));
     if (ev.status === "passed") return { ...shared, status: "passed", detail: `${ev.detail}; ended by ${out.endedBy} after ${out.turns.length} turns` };
     const status = out.endedBy === "final_answer" ? (ev.status === "invalid" ? "invalid" : "failed") : "incomplete";
     const failureKind = !V2

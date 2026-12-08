@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import type { TranscriptEvent } from "./artifacts.js";
 import type { ChatResult, RoutyClient, ToolCall } from "./client.js";
 import { resolveInside, runNodeTests } from "./sandbox.js";
 import { agentMaxTurns, type BenchTask } from "./tasks.js";
@@ -263,6 +264,12 @@ export interface AgentOptions {
    * `truncated`: the strict rule the committed 2026-12-07 v2 holdout used.
    */
   onTruncation?: TruncationPolicy;
+  /**
+   * Called with every transcript event as the session runs (issue #9): the prompts, each
+   * response, each tool result, continuation prompts and how the session ended. Errors thrown
+   * by the callback are not caught here: the caller must not throw.
+   */
+  onEvent?: (ev: TranscriptEvent) => void;
 }
 
 export type TruncationPolicy = "end" | "continue";
@@ -275,14 +282,21 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
   if (task.kind !== "agent") throw new Error("not an agent task");
   const now = opts.now ?? (() => performance.now());
   const started = now();
+  const system = task.system ?? opts.system ?? AGENT_SYSTEM_PROMPT;
   const messages: Record<string, unknown>[] = [
-    { role: "system", content: task.system ?? opts.system ?? AGENT_SYSTEM_PROMPT },
+    { role: "system", content: system },
     { role: "user", content: task.renderedPrompt },
   ];
+  const emit = opts.onEvent ?? (() => {});
+  emit({ type: "message", role: "system", content: system });
+  emit({ type: "message", role: "user", content: task.renderedPrompt });
   const turns: AgentTurn[] = [];
   let toolCallCount = 0;
   let lengthTruncations = 0;
-  const done = (o: Omit<AgentOutcome, "turns" | "toolCallCount" | "lengthTruncations" | "wallMs">): AgentOutcome => ({ ...o, turns, toolCallCount, lengthTruncations, wallMs: now() - started });
+  const done = (o: Omit<AgentOutcome, "turns" | "toolCallCount" | "lengthTruncations" | "wallMs">): AgentOutcome => {
+    emit({ type: "end", endedBy: o.endedBy, ...(o.error ? { error: o.error } : {}) });
+    return { ...o, turns, toolCallCount, lengthTruncations, wallMs: now() - started };
+  };
   const maxTurns = agentMaxTurns(task);
   for (let i = 0; i < maxTurns; i++) {
     if (task.timeoutMs !== undefined && now() - started > task.timeoutMs) return done({ endedBy: "timeout", finalContent: "" });
@@ -304,6 +318,7 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
       reasoningTokens: r.usage?.reasoning_tokens ?? null,
     };
     turns.push(turn);
+    emit(responseEvent(turns.length, r));
     if (r.finishReason === "length") lengthTruncations++;
     if (!r.ok) {
       return done({ endedBy: "error", error: { code: r.errorCode ?? "error", message: r.errorMessage ?? "", httpStatus: r.httpStatus }, finalContent: "" });
@@ -313,6 +328,7 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
         // An assistant message with neither content nor tool calls is rejected by providers: skip it when empty.
         if (r.content) messages.push({ role: "assistant", content: r.content });
         messages.push({ role: "user", content: TRUNCATION_CONTINUE_PROMPT });
+        emit({ type: "continuation", turn: turns.length, content: TRUNCATION_CONTINUE_PROMPT });
         continue;
       }
       return done({ endedBy: r.finishReason === "length" ? "truncated" : "final_answer", finalContent: r.content });
@@ -321,9 +337,38 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
     const t0 = now();
     for (const call of r.toolCalls) {
       toolCallCount++;
-      messages.push({ role: "tool", tool_call_id: call.id, content: await executeTool(task, workspace, call) });
+      const t1 = now();
+      const output = await executeTool(task, workspace, call);
+      messages.push({ role: "tool", tool_call_id: call.id, content: output });
+      emit({ type: "tool_result", turn: turns.length, toolCallId: call.id, name: call.function.name, output, durationMs: Math.round(now() - t1) });
     }
     turn.toolMs = now() - t0;
   }
   return done({ endedBy: "max_turns", finalContent: "" });
+}
+
+/** A model response as a transcript event (everything the client saw, except headers it does not keep). */
+export function responseEvent(turn: number, r: ChatResult): TranscriptEvent {
+  return {
+    type: "response",
+    turn,
+    ok: r.ok,
+    httpStatus: r.httpStatus,
+    ...(r.errorCode !== undefined ? { errorCode: r.errorCode } : {}),
+    ...(r.errorMessage !== undefined ? { errorMessage: r.errorMessage } : {}),
+    content: r.content,
+    reasoning: r.reasoning,
+    toolCalls: r.toolCalls.map((c) => ({ id: c.id, name: c.function.name, arguments: c.function.arguments })),
+    finishReason: r.finishReason,
+    usage: r.usage,
+    ttftMs: r.ttftMs,
+    latencyMs: r.latencyMs,
+    retries: r.retries,
+    executedModel: r.executedModel,
+    provider: r.provider,
+    routingMode: r.routingMode,
+    decisionId: r.decisionId,
+    requestId: r.requestId,
+    sessionAction: r.sessionAction,
+  };
 }

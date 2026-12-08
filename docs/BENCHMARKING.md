@@ -71,8 +71,8 @@ pnpm bench:routing-overhead
 
 Options: `--tasks id,id` (subset, flagged in the report), `--runs N`,
 `--pause-ms` (between strategy blocks; defaults to the model-health cooldown),
-`--timeout-ms`, `--resume <dir>` (keeps completed non-error runs), and
-`--on-truncation continue|end` (see below).
+`--timeout-ms`, `--resume <dir>` (keeps completed non-error runs),
+`--on-truncation continue|end` and `--artifacts all|failed|none` (both below).
 
 ### Cut-off replies (`--on-truncation`)
 
@@ -98,6 +98,49 @@ triggered workflow (`.github/workflows/benchmark.yml`) also defaults to `continu
 
 The session report has a **Cut-off replies** table per strategy: sessions with a cut-off,
 how many of those still passed, how many a cut-off ended, and the number of cut-off turns.
+
+### Session artifacts (`--artifacts`)
+
+Every session's transcript, final workspace and full evaluation output are saved so a
+failure can be diagnosed after the run (issue #9):
+
+```
+<result dir>/sessions/<strategy>/<task>/run<N>-a<attempt>/
+  transcript.jsonl   one event per line, written while the session runs
+  workspace/         agent tasks: the files as the agent left them
+  changes.json       added / modified / deleted files versus the task's seed workspace, and skipped files
+  changes.patch      unified diff versus the seed workspace (a/<path>, b/<path>)
+  evaluation.txt     evaluator status, detail and full test output
+  record.json        the run record
+```
+
+- **Transcript events:** `session` (strategy, task, run, attempt, session id, request
+  settings, `max_tokens`, truncation policy), `message` (system and user prompts), `response`
+  (content, reasoning, tool calls with arguments, finish reason, usage, TTFT, latency, retries,
+  executed model, provider, routing mode, decision and request ids, session action, or the
+  error), `tool_result` (output as the model saw it, duration), `continuation` (the prompt sent
+  after a cut-off) and `end` (how the session ended). Each event has `atMs`, the time since the
+  session started. Because events are appended as they happen, a run that crashes still leaves
+  the transcript up to that point.
+- **The workspace is captured before evaluation.** The evaluator copies hidden tests in and
+  restores the visible ones, so the snapshot shows what the agent actually left. Dependency and
+  VCS directories are never copied. Files over 1 MB, files past a 20 MB total, and symlinks are
+  listed in `changes.json` as skipped rather than copied. `changes.patch` needs `git`; without
+  it the patch is omitted and `changes.json` says why.
+- **Redaction:** everything written passes through the same local-path redaction as the run
+  records (`<tmp>`, `<home>`).
+- **Never fails a run:** an artifact write error stops artifacts for that session only and is
+  recorded in the run record's `artifactError`. Otherwise the record's `artifacts` field holds
+  the directory, relative to the result directory. The report lists it for every non-passing
+  run, and its notes say where artifacts are and how many sessions lack them.
+- **Policy:** `all` (default) keeps every session, `failed` keeps only sessions that did not
+  pass, and `none` saves nothing. A resumed errored run gets a new attempt number, so its
+  artifacts never overwrite the earlier attempt's.
+- **Not committed:** `benchmarks/results/*/sessions/` is gitignored. Transcripts with full
+  reasoning run to tens of MB for a full holdout, so committed result directories keep only the
+  records and reports. The manually triggered workflow uploads each run's whole result
+  directory, artifacts included, as a CI artifact (kept 90 days). Pass
+  `extra_args: --artifacts failed` to make it smaller.
 
 Strategies:
 - `fixed:<model>`: one model, or `fixed` for every servable model

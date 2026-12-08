@@ -62,6 +62,10 @@ export interface RunRecord {
    */
   onTruncation?: "end" | "continue";
   endedBy?: string;
+  /** Directory of this session's transcript, workspace snapshot and evaluation output, relative to the result directory (issue #9). */
+  artifacts?: string;
+  /** Why the artifacts are missing or incomplete (writing them never fails a run). */
+  artifactError?: string;
   /** Turns that reported token usage, of all turns. Fewer than all: the run's token counts are lower bounds. */
   tokenCoverage?: { turnsWithUsage: number; turns: number };
   /** Requests slower than the slow-request threshold (300 s), recorded separately (v2). */
@@ -368,7 +372,8 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
   if (!bad.length) L.push("None.");
   for (const r of bad) {
     const models = [...new Set(r.modelPerTurn.filter(Boolean))].join("→") || "–";
-    L.push(`- \`${r.strategy}\` ${r.taskId} run ${r.run}: **${r.status}** (${models}) ${r.errorCode ? `[${r.errorCode}${r.httpStatus ? ` HTTP ${r.httpStatus}` : ""}] ` : ""}${r.detail.replace(/\n/g, " ").slice(0, 240)}`);
+    const where = r.artifacts ? ` · artifacts: \`${r.artifacts}\`` : "";
+    L.push(`- \`${r.strategy}\` ${r.taskId} run ${r.run}: **${r.status}** (${models}) ${r.errorCode ? `[${r.errorCode}${r.httpStatus ? ` HTTP ${r.httpStatus}` : ""}] ` : ""}${r.detail.replace(/\n/g, " ").slice(0, 240)}${where}`);
   }
   L.push("");
   L.push("## Definitions");

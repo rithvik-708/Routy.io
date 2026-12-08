@@ -6,3 +6,7 @@ coverage/
 !.env.example
 *.log
 .DS_Store
+
+# Per-session benchmark artifacts (transcripts, workspace snapshots): large, kept out of git.
+# CI uploads them with the result directory; see docs/BENCHMARKING.md.
+benchmarks/results/*/sessions/
