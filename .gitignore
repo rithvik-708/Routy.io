@@ -6,3 +6,6 @@ coverage/
 !.env.example
 *.log
 .DS_Store
+
+# Per-session benchmark transcripts and workspaces (#9): local and CI artifact only
+benchmarks/results/*/sessions/

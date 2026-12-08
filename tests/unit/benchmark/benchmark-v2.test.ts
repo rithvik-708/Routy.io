@@ -422,4 +422,58 @@ describe("agent loop: replies cut off at max_tokens", () => {
       }
     }
   });
+
+  describe("session transcript (#9)", () => {
+    it("records the prompts, each reply with its reasoning and tool-call arguments, and each tool result", async () => {
+      const ws = createWorkspace(join(task.dir, "workspace"));
+      try {
+        const { client, sent } = scripted([
+          res({ toolCalls: [listCall], finishReason: "tool_calls", reasoning: "look around first", content: "", usage: { prompt_tokens: 10, completion_tokens: 5, reasoning_tokens: 3 }, requestId: "req_1", sessionAction: "initial" }),
+          res({ content: "done", reasoning: "finished" }),
+        ]);
+        const out = await runAgent(client, task, ws.dir, { model: "m" });
+        expect(out.transcript.map((e) => e.role)).toEqual(["system", "user", "assistant", "tool", "assistant"]);
+        expect(out.transcript[1]).toEqual({ role: "user", content: task.renderedPrompt });
+        expect(out.transcript[2]).toMatchObject({
+          turn: 1, reasoning: "look around first", finishReason: "tool_calls", model: "m", requestId: "req_1", sessionAction: "initial",
+          tool_calls: [{ id: "c1", name: "list_files", arguments: "{}" }], usage: { prompt: 10, completion: 5, reasoning: 3 },
+        });
+        expect(out.transcript[3]).toMatchObject({ role: "tool", turn: 1, tool_call_id: "c1", name: "list_files" });
+        expect((out.transcript[3] as { content: string }).content).toContain("package.json");
+        expect(out.transcript[4]).toMatchObject({ turn: 2, content: "done", reasoning: "finished", finishReason: "stop" });
+        // The transcript never reaches the model: the second request carries only the usual messages.
+        expect(sent[1]!.map((m) => m["role"])).toEqual(["system", "user", "assistant", "tool"]);
+        expect(sent[1]!.some((m) => "reasoning" in m || "turn" in m)).toBe(false);
+      } finally {
+        ws.dispose();
+      }
+    });
+
+    it("keeps the final cut-off reply (end) and the continue prompt (continue)", async () => {
+      for (const mode of ["end", "continue"] as const) {
+        const ws = createWorkspace(join(task.dir, "workspace"));
+        try {
+          const { client } = scripted([res({ finishReason: "length", reasoning: "r".repeat(50) }), res({ content: "done" })]);
+          const out = await runAgent(client, task, ws.dir, { model: "m" }, { onTruncation: mode });
+          expect(out.transcript[2]).toMatchObject({ role: "assistant", turn: 1, finishReason: "length", reasoning: "r".repeat(50) });
+          if (mode === "end") expect(out.transcript).toHaveLength(3);
+          else expect(out.transcript[3]).toEqual({ role: "user", turn: 1, content: TRUNCATION_CONTINUE_PROMPT, kind: "truncation_continue" });
+        } finally {
+          ws.dispose();
+        }
+      }
+    });
+
+    it("records a failed turn with its error", async () => {
+      const ws = createWorkspace(join(task.dir, "workspace"));
+      try {
+        const { client } = scripted([res({ ok: false, httpStatus: 504, errorCode: "provider_timeout", errorMessage: "slow", executedModel: "m" })]);
+        const out = await runAgent(client, task, ws.dir, { model: "m" });
+        expect(out.endedBy).toBe("error");
+        expect(out.transcript.at(-1)).toMatchObject({ role: "error", turn: 1, code: "provider_timeout", message: "slow", httpStatus: 504, model: "m" });
+      } finally {
+        ws.dispose();
+      }
+    });
+  });
 });

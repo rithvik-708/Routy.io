@@ -9,8 +9,10 @@ benchmarks/
   tasks/generate-v1.mjs  deterministic generator (seeded PRNG for long-context data)
   lib/                 task loader, evaluators, sandbox, streaming client, agent loop, report
   run.ts               pnpm bench
+  show-session.ts      pnpm bench:show <session file>
   routing-overhead.ts  pnpm bench:routing-overhead
   results/<timestamp>-<split>/  runs.jsonl, results.json, report.md
+    sessions/          one .json.gz per session: transcript + final workspace (gitignored)
 ```
 
 ## Dataset v1
@@ -76,7 +78,38 @@ Options: `--tasks id,id` (subset, flagged in the report), `--runs N`,
 reply cut off at `max_tokens` with no tool calls ends the session as `incomplete_length`.
 With `continue`, the agent is asked to carry on, as an interactive client such as OpenCode
 would, and the turn counts against the turn limit. Runs with different values are not
-comparable; the report says which one was used.
+comparable; the report says which one was used. `--artifacts all|failed|none` (default
+`all`) controls which sessions are saved for diagnosis (see below).
+
+### Diagnosing a session
+
+Every session's transcript and final workspace are saved to
+`results/<run>/sessions/<strategy>__<task>__r<run>-a<attempt>.json.gz`, and the session's
+`runs.jsonl` record names the file in `artifact`. Each file holds:
+
+- `record`: the same record as in `runs.jsonl`.
+- `request`: the request base (model, routing), `max_tokens` and `--on-truncation`.
+- `transcript`: the system prompt and task, then every turn. A turn carries the reply's
+  content, the **reasoning text**, the tool calls with their full arguments, the model,
+  the finish reason, tokens, latency and session action, followed by each tool's result.
+  Replies that never went back to the model are kept too: a final cut-off reply, the
+  continue prompt and a failed turn (`role: "error"`).
+- `workspace`: what the agent changed against the task's seed workspace (files added or
+  modified, with their final content, and files deleted), captured **before** evaluation
+  copies the pristine and hidden tests back in. Files over 200 KB and binary files are
+  listed but not stored.
+- `evaluation`: the evaluator's status, detail and test output (last 4,000 characters).
+
+```bash
+pnpm bench:show benchmarks/results/<run>/sessions/<file>.json.gz          # turn by turn, long text clipped
+pnpm bench:show benchmarks/results/<run>/sessions/<file>.json.gz --full --files
+```
+
+Local paths (temp and home directories, which include the OS user name) are redacted
+before the file is written. `sessions/` is not committed to git. The GitHub Actions
+benchmark artifact does include it, and that artifact is public like the repository.
+A resumed run writes a new file for each session it reruns (a new attempt number), so
+the earlier attempt's file is kept.
 
 Strategies:
 - `fixed:<model>`: one model, or `fixed` for every servable model

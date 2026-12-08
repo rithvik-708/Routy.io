@@ -23,6 +23,8 @@
  *                                  the v2 dev run of 2026-12-07 used 300000). Timeouts are not retried.
  *   --write-quality-scores         dev split only: write config/quality-scores.json from fixed runs
  *   --resume <dir>                 continue a previous run directory (completed non-error runs are kept)
+ *   --artifacts all|failed|none    save each session's transcript and final workspace under <dir>/sessions/
+ *                                  (gitignored; default all). failed = every session that did not pass.
  *   --allow-dirty                  allow a holdout run with uncommitted config/source changes
  *   --allow-tier-quality           allow holdout auto runs without benchmark quality scores loaded
  *
@@ -42,6 +44,7 @@ import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord
 import { redactLocalPaths } from "./lib/redact.js";
 import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf } from "./lib/report-v2.js";
 import { createWorkspace } from "./lib/sandbox.js";
+import { artifactFileName, shouldSaveArtifact, workspaceDiff, writeSessionArtifact, type ArtifactsMode, type SessionArtifact } from "./lib/session-artifacts.js";
 import { benchArgv } from "./lib/cli-args.js";
 import { BENCH_ROOT, loadManifest, loadTasks, type BenchTask } from "./lib/tasks.js";
 
@@ -69,6 +72,7 @@ const { values: args } = parseArgs({
     merge: { type: "boolean", default: false },
     // end (default, the v2 holdout's behaviour) | continue: see AgentOptions.onTruncation.
     "on-truncation": { type: "string", default: "end" },
+    artifacts: { type: "string", default: "all" },
   },
   allowPositionals: false,
 });
@@ -94,6 +98,8 @@ const agentSystem = V2 ? AGENT_SYSTEM_PROMPT_V2 : AGENT_SYSTEM_PROMPT;
 
 const onTruncation = args["on-truncation"] as "end" | "continue";
 if (!["end", "continue"].includes(onTruncation)) throw new Error("--on-truncation must be end or continue");
+const artifactsMode = args.artifacts as ArtifactsMode;
+if (!["all", "failed", "none"].includes(artifactsMode)) throw new Error("--artifacts must be all, failed or none");
 
 const requestTimeoutMs = Number(args["timeout-ms"]);
 if (!Number.isFinite(requestTimeoutMs) || requestTimeoutMs <= 0) throw new Error("--timeout-ms must be a positive number of milliseconds");
@@ -249,7 +255,15 @@ async function main() {
     }
     const attempt = (attempts.get(key) ?? 0) + 1;
     const sessionId = V2 ? sessionIdFor(runTag, strategy, task.id, run, attempt) : null;
-    const rec = redactRecord(await runOne(strategy, task, run, classification.get(task.id), pricing, sessionId));
+    const one = await runOne(strategy, task, run, classification.get(task.id), pricing, sessionId);
+    const rec = redactRecord(one.rec);
+    if (shouldSaveArtifact(artifactsMode, rec.status)) {
+      try {
+        rec.artifact = writeSessionArtifact(outDir, artifactFileName(strategy, task.id, run, attempt), { ...one.artifact, record: rec });
+      } catch (err) {
+        console.warn(`  could not save the session artifact: ${(err as Error).message}`);
+      }
+    }
     records.push(rec);
     appendFileSync(jsonl, JSON.stringify(rec) + "\n");
     const models = [...new Set(rec.modelPerTurn.filter(Boolean))].join("→") || "–";
@@ -282,6 +296,11 @@ async function main() {
       "Every v2 run is its own Routy session (fresh X-Routy-Session-ID per strategy, task, run and attempt). auto:* runs send session_affinity=disabled, i.e. request-level routing on every turn; session:* runs use affinity. The primary comparison (fixed before any run) is session:adaptive and session:strict, each paired against auto:balanced.",
     );
   }
+  notes.push(
+    artifactsMode === "none"
+      ? "Session transcripts and workspaces were not saved (--artifacts none)."
+      : `Session transcripts and final workspaces are in \`sessions/\` (--artifacts ${artifactsMode}; not committed to git; local paths redacted). Read one with \`pnpm bench:show <file>\`.`,
+  );
   const meta: ReportMeta = {
     datasetVersion: manifest.version,
     split: args.tasks ? `${split} (subset: ${tasks.map((t) => t.id).join(", ")})` : split,
@@ -362,8 +381,17 @@ async function runOne(
   cls: { category: string; complexity: string } | undefined,
   pricing: Map<string, { input_per_million_tokens: number; output_per_million_tokens: number } | null>,
   sessionId: string | null = null,
-): Promise<RunRecord> {
+): Promise<{ rec: RunRecord; artifact: SessionArtifact }> {
   const base = requestBase(strategy);
+  const request = { base, maxTokens: task.maxTokens, ...(task.kind === "agent" ? { onTruncation } : {}) };
+  const artifact = (transcript: SessionArtifact["transcript"], workspace: SessionArtifact["workspace"], evaluation: SessionArtifact["evaluation"]): SessionArtifact => ({
+    version: 1,
+    record: null,
+    request,
+    transcript,
+    workspace,
+    evaluation,
+  });
   const startedAt = new Date().toISOString();
   const common = {
     strategy,
@@ -400,10 +428,35 @@ async function runOne(
       costKnown: cost !== null,
       finishReason: r.finishReason,
     };
-    if (!r.ok) return { ...shared, status: "error", detail: `${r.errorCode}: ${r.errorMessage ?? ""}`, errorCode: r.errorCode ?? "error", httpStatus: r.httpStatus };
-    if (r.finishReason === "length") return { ...shared, status: "incomplete", detail: `truncated at max_tokens=${task.maxTokens}` };
+    const transcript: SessionArtifact["transcript"] = [
+      ...firstMessages(task).map((m) => ({ role: m.role as "system" | "user", content: m.content })),
+      r.ok
+        ? {
+            role: "assistant" as const,
+            turn: 1,
+            content: r.content,
+            reasoning: r.reasoning,
+            tool_calls: [],
+            finishReason: r.finishReason,
+            model: r.executedModel,
+            provider: r.provider,
+            sessionAction: r.sessionAction,
+            requestId: r.requestId,
+            decisionId: r.decisionId,
+            latencyMs: r.latencyMs,
+            ttftMs: r.ttftMs,
+            usage: { prompt: inTok, completion: outTok, reasoning: r.usage?.reasoning_tokens ?? null },
+            retries: r.retries,
+          }
+        : { role: "error" as const, turn: 1, code: r.errorCode ?? "error", message: r.errorMessage ?? "", httpStatus: r.httpStatus, model: r.executedModel, requestId: r.requestId, retries: r.retries },
+    ];
+    if (!r.ok) return { rec: { ...shared, status: "error", detail: `${r.errorCode}: ${r.errorMessage ?? ""}`, errorCode: r.errorCode ?? "error", httpStatus: r.httpStatus }, artifact: artifact(transcript, null, null) };
+    if (r.finishReason === "length") return { rec: { ...shared, status: "incomplete", detail: `truncated at max_tokens=${task.maxTokens}` }, artifact: artifact(transcript, null, null) };
     const ev = await evaluateChat(task, r.content);
-    return { ...shared, status: ev.status, detail: ev.detail, ...(ev.testOutput && ev.status !== "passed" ? { testOutputTail: ev.testOutput.slice(-1500) } : {}) };
+    return {
+      rec: { ...shared, status: ev.status, detail: ev.detail, ...(ev.testOutput && ev.status !== "passed" ? { testOutputTail: ev.testOutput.slice(-1500) } : {}) },
+      artifact: artifact(transcript, null, { status: ev.status, detail: ev.detail, ...(ev.testOutput ? { testOutput: ev.testOutput } : {}) }),
+    };
   }
 
   const ws = createWorkspace(join(task.dir, "workspace"));
@@ -449,24 +502,34 @@ async function runOne(
           }
         : {}),
     };
+    // Snapshot the agent's workspace BEFORE evaluation, which copies pristine and hidden tests over it.
+    let diff: SessionArtifact["workspace"];
+    try {
+      diff = workspaceDiff(join(task.dir, "workspace"), ws.dir);
+    } catch (err) {
+      diff = { error: (err as Error).message };
+    }
+    let evaluation: SessionArtifact["evaluation"] = null;
+    const done = (rec: RunRecord) => ({ rec, artifact: artifact(out.transcript, diff, evaluation) });
     if (out.endedBy === "error") {
-      return {
+      return done({
         ...shared,
         status: "error",
         ...(V2 ? { failureKind: "error_infra" as const } : {}),
         detail: `turn ${out.turns.length}: ${out.error!.code}: ${out.error!.message}`,
         errorCode: out.error!.code,
         httpStatus: out.error!.httpStatus,
-      };
+      });
     }
     let ev;
     try {
       ev = await evaluateAgentWorkspace(task, ws.dir);
     } catch (err) {
       if (!V2) throw err;
-      return { ...shared, status: "error", failureKind: "eval_error", detail: `evaluator error: ${(err as Error).message}` };
+      return done({ ...shared, status: "error", failureKind: "eval_error", detail: `evaluator error: ${(err as Error).message}` });
     }
-    if (ev.status === "passed") return { ...shared, status: "passed", detail: `${ev.detail}; ended by ${out.endedBy} after ${out.turns.length} turns` };
+    evaluation = { status: ev.status, detail: ev.detail, ...(ev.testOutput ? { testOutput: ev.testOutput } : {}) };
+    if (ev.status === "passed") return done({ ...shared, status: "passed", detail: `${ev.detail}; ended by ${out.endedBy} after ${out.turns.length} turns` });
     const status = out.endedBy === "final_answer" ? (ev.status === "invalid" ? "invalid" : "failed") : "incomplete";
     const failureKind = !V2
       ? undefined
@@ -477,13 +540,13 @@ async function runOne(
           : out.endedBy === "timeout"
             ? ("incomplete_timeout" as const)
             : ("incomplete_turns" as const);
-    return {
+    return done({
       ...shared,
       status: V2 ? status : out.endedBy === "final_answer" ? "failed" : "incomplete",
       ...(failureKind ? { failureKind } : {}),
       detail: `${ev.detail}; ended by ${out.endedBy} after ${out.turns.length} turns${out.lengthTruncations ? ` (${out.lengthTruncations} turn(s) hit max_tokens)` : ""}`,
       ...(ev.testOutput ? { testOutputTail: ev.testOutput.slice(-1500) } : {}),
-    };
+    });
   } finally {
     ws.dispose();
   }

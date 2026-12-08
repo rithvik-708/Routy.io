@@ -13,6 +13,8 @@ export interface RunRecord {
   status: RunStatus;
   detail: string;
   testOutputTail?: string;
+  /** The session's transcript and workspace file, relative to the results directory (gitignored; #9). */
+  artifact?: string;
   errorCode?: string;
   httpStatus?: number;
   /** Executed model per request (agent tasks make several requests). */
