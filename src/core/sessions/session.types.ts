@@ -49,6 +49,11 @@ export interface SessionTurn {
    * with no tool calls. Optional: absent in rows written before this field existed.
    */
   truncated?: boolean;
+  /**
+   * Models whose cut-off reply to this turn was discarded before responding (the
+   * pre-response truncation fallback). Optional: absent when there were none.
+   */
+  cutOffDiscarded?: string[];
 }
 
 export interface ModelSegment {

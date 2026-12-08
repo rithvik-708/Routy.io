@@ -1,0 +1,1 @@
+ALTER TABLE "inference_requests" ADD COLUMN "request_had_tools" boolean;

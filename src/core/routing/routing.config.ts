@@ -212,6 +212,14 @@ export const routingConfigSchema = z
         enabled: z.boolean().default(true),
         /** Extra models to try after the selected one fails before any response bytes. */
         maxAttempts: z.number().int().min(0).max(3).default(1),
+        /**
+         * Non-streaming automatic routing only: an agent turn whose reply was cut off at
+         * the token limit (finish_reason=length, no tool calls) is discarded and the next
+         * ranked model is tried, within maxAttempts. Nothing has reached the client yet.
+         * Streaming replies are already delivered and cannot be replaced. The client's
+         * max_tokens is never changed.
+         */
+        onTruncation: z.boolean().default(true),
       })
       .strict()
       .prefault({}),
@@ -278,6 +286,13 @@ export const routingConfigSchema = z
         minSamples: z.number().int().positive().default(3),
         /** Pseudo-count pulling benchmark pass rates toward the tier prior. */
         priorStrength: z.number().nonnegative().default(2),
+        /**
+         * Scale each candidate's quality by (1 - cut-off rate) of its recent agent turns:
+         * a reply cut off at the token limit is not a usable answer. Uses the rate for the
+         * request's task category when it has stats.minSamples samples, else the model's
+         * overall rate, else no adjustment. Boolean on purpose: no tuned threshold.
+         */
+        truncationAdjustment: z.object({ enabled: z.boolean().default(true) }).strict().prefault({}),
       })
       .strict()
       .prefault({}),

@@ -25,6 +25,8 @@ export class InferenceTracker {
   usage: TokenUsage = { ...UNAVAILABLE_USAGE };
   finishReason: FinishReason | null = null;
   toolCallCount = 0;
+  /** Set by the API layer once the request is parsed: it carried tool definitions. */
+  requestHadTools = false;
   metadata: Record<string, unknown> = {};
   /** Phase 3: agent session id (set by the routing layer). */
   sessionId: string | null = null;
@@ -83,6 +85,7 @@ export class InferenceTracker {
       finishReason: this.finishReason,
       toolCallCount: this.toolCallCount,
       clientDisconnected,
+      requestHadTools: this.requestHadTools,
       retries: this.retries,
       usage: this.usage,
       latencyMs: Math.round(now - this.t0),

@@ -22,6 +22,8 @@ export interface RequestTelemetry {
   finishReason: FinishReason | null;
   toolCallCount: number;
   clientDisconnected: boolean;
+  /** The request carried tool definitions (an agent turn). Used to tell cut-off replies from short side requests. */
+  requestHadTools: boolean;
   retries: number;
 
   usage: TokenUsage;
@@ -100,6 +102,7 @@ export class PostgresTelemetrySink implements TelemetrySink {
       finishReason: t.finishReason,
       toolCallCount: t.toolCallCount,
       clientDisconnected: t.clientDisconnected,
+      requestHadTools: t.requestHadTools,
       retries: t.retries,
       inputTokens: t.usage.inputTokens,
       outputTokens: t.usage.outputTokens,
