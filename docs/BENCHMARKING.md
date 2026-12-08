@@ -238,7 +238,9 @@ containing one are lower bounds (issue #11; 29 sessions in the 2026-12-07 v2 hol
 - **Estimates, kept separate:** for each request without provider usage, the harness records an
   estimate in the turn and in the run's `estimatedTokens` (`input`, `output`, `turns`, `method`).
   - Input is the request as sent: messages, tool calls, tool results and the tool definitions
-    offered.
+    offered. A request that never reached a provider (a connection failure, a 4xx such as a
+    429 after the retries, or another gateway error) consumed nothing, so its input estimate
+    is 0. Timeouts count as reached: the provider was still working.
   - Output is what arrived before the request ended: content, reasoning and tool calls. For a
     stream that failed midway this is a lower bound, because the provider may have generated
     more than reached the client.

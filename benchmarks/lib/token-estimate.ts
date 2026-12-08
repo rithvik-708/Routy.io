@@ -71,11 +71,26 @@ export function estimateReceivedTokens(r: Pick<ChatResult, "content" | "reasonin
 }
 
 /**
+ * Whether a request without usage got as far as a provider that read its prompt. Yes when the
+ * response or its stream started, when anything arrived, or when it timed out while the
+ * provider was working (Routy's provider_timeout / 504, or the client's own timeout: Routy
+ * holds a stream's headers until the first data, so a client timeout before headers is a
+ * provider still generating). No for a connection failure, a 4xx (validation, auth, rate
+ * limits) or another gateway error, which are refused before a provider reads anything.
+ */
+export function reachedProvider(r: Pick<ChatResult, "ok" | "httpStatus" | "errorCode" | "ttftMs" | "content" | "reasoning" | "toolCalls">): boolean {
+  if (r.ok || r.httpStatus === 200 || r.ttftMs !== null) return true;
+  if (r.content.length > 0 || r.reasoning.length > 0 || r.toolCalls.length > 0) return true;
+  return r.httpStatus === 504 || r.errorCode === "provider_timeout" || r.errorCode === "client_timeout";
+}
+
+/**
  * Estimates for one request, only for the counts its provider did not report. Null when the
- * provider reported both input and output counts.
+ * provider reported both input and output counts. A request that never reached a provider
+ * consumed nothing: its input estimate is 0, not the size of the prompt.
  */
 export function estimateMissingUsage(
-  r: Pick<ChatResult, "usage" | "content" | "reasoning" | "toolCalls">,
+  r: Pick<ChatResult, "usage" | "ok" | "httpStatus" | "errorCode" | "ttftMs" | "content" | "reasoning" | "toolCalls">,
   messages: ReadonlyArray<Record<string, unknown>>,
   tools?: readonly unknown[],
 ): { input: number | null; output: number | null } | null {
@@ -83,7 +98,7 @@ export function estimateMissingUsage(
   const outputMissing = typeof r.usage?.completion_tokens !== "number";
   if (!inputMissing && !outputMissing) return null;
   return {
-    input: inputMissing ? estimateRequestTokens(messages, tools) : null,
+    input: inputMissing ? (reachedProvider(r) ? estimateRequestTokens(messages, tools) : 0) : null,
     output: outputMissing ? estimateReceivedTokens(r) : null,
   };
 }

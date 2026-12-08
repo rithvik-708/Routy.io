@@ -10,6 +10,7 @@ import {
   estimateMissingUsage,
   estimateReceivedTokens,
   estimateRequestTokens,
+  reachedProvider,
   sumEstimates,
   TOKEN_ESTIMATE_METHOD,
 } from "../../../benchmarks/lib/token-estimate.js";
@@ -47,6 +48,30 @@ describe("token estimates (chars / 4, + 4 per message)", () => {
     expect(estimateMissingUsage(res({ usage: { prompt_tokens: 10, completion_tokens: 5 } }), msgs)).toBeNull();
     expect(estimateMissingUsage(res({ usage: null, content: "y".repeat(40) }), msgs)).toEqual({ input: 104, output: 10 });
     expect(estimateMissingUsage(res({ usage: { prompt_tokens: 10 }, content: "y".repeat(40) }), msgs)).toEqual({ input: null, output: 10 });
+  });
+
+  it("estimates no input for a request that never reached a provider", () => {
+    const msgs = [{ role: "user", content: "x".repeat(400) }];
+    const failed = (over: Partial<ChatResult>) => res({ ok: false, ttftMs: null, finishReason: null, ...over });
+    // Refused before any provider read the prompt: connection failure, 4xx, other gateway errors.
+    for (const r of [
+      failed({ httpStatus: 0, errorCode: "network" }),
+      failed({ httpStatus: 429, errorCode: "rate_limited" }),
+      failed({ httpStatus: 400, errorCode: "invalid_request" }),
+      failed({ httpStatus: 503, errorCode: "provider_unavailable" }),
+    ]) {
+      expect(reachedProvider(r)).toBe(false);
+      expect(estimateMissingUsage(r, msgs)).toEqual({ input: 0, output: 0 });
+    }
+    // A provider was working on it: timeouts, or the stream had started.
+    for (const r of [
+      failed({ httpStatus: 504, errorCode: "provider_timeout" }),
+      failed({ httpStatus: 0, errorCode: "client_timeout" }),
+      failed({ httpStatus: 200, errorCode: "provider_timeout", ttftMs: 5, content: "partial" }),
+    ]) {
+      expect(reachedProvider(r)).toBe(true);
+      expect(estimateMissingUsage(r, msgs)!.input).toBe(104);
+    }
   });
 
   it("sums per-request estimates, and has nothing to sum when every request reported usage", () => {
