@@ -26,6 +26,8 @@
  *   --write-quality-scores         dev split only: write config/quality-scores.json from fixed runs
  *   --resume <dir>                 continue a previous run directory (completed non-error runs are kept;
  *                                  it must use the same --on-truncation policy)
+ *   --toolset edit|write-only      v2 agent tools: edit (default) adds edit_file (exact-text edits); write-only is the
+ *                                  committed results' tool set (whole-file write_file). v1 keeps its own tools.
  *   --on-truncation continue|end   v2 agent replies cut off at max_tokens without tool calls: ask the agent
  *                                  to continue (default) or end the session (strict; reproduces the
  *                                  committed 2026-12-07 holdout)
@@ -43,12 +45,12 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { AGENT_SYSTEM_PROMPT, AGENT_SYSTEM_PROMPT_V2, AGENT_TOOLS, AGENT_TOOLS_V2, DEFAULT_TRUNCATION_POLICY, runAgent, type TruncationPolicy } from "./lib/agent.js";
+import { AGENT_SYSTEM_PROMPT, AGENT_TOOLS, DEFAULT_TOOLSET, DEFAULT_TRUNCATION_POLICY, runAgent, TOOLSETS, v2Toolset, type Toolset, type TruncationPolicy } from "./lib/agent.js";
 import { RoutyClient } from "./lib/client.js";
 import { evaluateAgentWorkspace, evaluateChat } from "./lib/evaluate.js";
 import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord } from "./lib/report.js";
 import { redactLocalPaths } from "./lib/redact.js";
-import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf, truncationPolicyConflict } from "./lib/report-v2.js";
+import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf, toolsetConflict, truncationPolicyConflict } from "./lib/report-v2.js";
 import { createWorkspace } from "./lib/sandbox.js";
 import { artifactFileName, shouldSaveArtifact, workspaceDiff, writeSessionArtifact, type ArtifactsMode, type SessionArtifact } from "./lib/session-artifacts.js";
 import { benchArgv } from "./lib/cli-args.js";
@@ -79,6 +81,8 @@ const { values: args } = parseArgs({
     // continue (default) | end (the committed 2026-12-07 v2 holdout's rule): see AgentOptions.onTruncation.
     "on-truncation": { type: "string", default: DEFAULT_TRUNCATION_POLICY },
     artifacts: { type: "string", default: "all" },
+    // v2 agent tool set: edit (default) | write-only (the committed results' tool set). See lib/agent.ts.
+    toolset: { type: "string" },
   },
   allowPositionals: false,
 });
@@ -99,8 +103,12 @@ if (args["write-quality-scores"] && split !== "dev") throw new Error("--write-qu
 const V2 = args.dataset !== "v1";
 const order = (args.order ?? (V2 ? "interleaved" : "blocks")) as "blocks" | "interleaved";
 if (!["blocks", "interleaved"].includes(order)) throw new Error("--order must be blocks or interleaved");
-const tools = V2 ? AGENT_TOOLS_V2 : AGENT_TOOLS;
-const agentSystem = V2 ? AGENT_SYSTEM_PROMPT_V2 : AGENT_SYSTEM_PROMPT;
+// Issue #10: v2 defaults to the tool set with edit_file. v1 is frozen with its original tools.
+if (args.toolset !== undefined && !TOOLSETS.includes(args.toolset as Toolset)) throw new Error(`--toolset must be one of ${TOOLSETS.join(", ")}`);
+if (!V2 && args.toolset !== undefined && args.toolset !== "write-only") throw new Error("--toolset applies to dataset v2 only: v1 keeps its original agent tools");
+const toolset: Toolset = V2 ? ((args.toolset as Toolset | undefined) ?? DEFAULT_TOOLSET) : "write-only";
+const tools = V2 ? v2Toolset(toolset).tools : AGENT_TOOLS;
+const agentSystem = V2 ? v2Toolset(toolset).system : AGENT_SYSTEM_PROMPT;
 
 const onTruncation = args["on-truncation"] as TruncationPolicy;
 if (!["end", "continue"].includes(onTruncation)) throw new Error("--on-truncation must be end or continue");
@@ -201,7 +209,7 @@ async function main() {
     : [];
   // One truncation policy per result directory: a resumed run must not mix "end" and "continue".
   // Records without the field predate it and used "end", the default at the time.
-  const conflict = V2 ? truncationPolicyConflict(previous, onTruncation) : null;
+  const conflict = V2 ? (truncationPolicyConflict(previous, onTruncation) ?? toolsetConflict(previous, toolset)) : null;
   if (conflict) throw new Error(`--resume ${outDir}: ${conflict}`);
   const done = new Map(previous.filter((r) => r.status !== "error").map((r) => [`${r.strategy}|${r.taskId}|${r.run}`, r]));
   // Attempts per key (a resumed, previously errored run gets a NEW session id: no inherited anchor or failure streak).
@@ -303,6 +311,9 @@ async function main() {
       onTruncation === "continue"
         ? "Cut-off replies (finish_reason=length, no tool calls) do NOT end a session (--on-truncation continue, the default): the agent is asked to continue, as an interactive agent client would, and the turn counts against the turn limit. Not comparable with runs that used --on-truncation end, such as the committed 2026-12-07 v2 holdout."
         : "A reply cut off at max_tokens with no tool calls ends the session as incomplete_length (--on-truncation end, the strict rule of the committed 2026-12-07 v2 holdout). Gateway recovery after a cut-off cannot show up under this rule.",
+      toolset === "edit"
+        ? "Agent tools: --toolset edit (the default): write_file plus edit_file, which replaces one exact piece of text that must occur exactly once. Not comparable with runs that used --toolset write-only, such as the committed 2026-12-07 results."
+        : "Agent tools: --toolset write-only: files can only be changed by rewriting them whole with write_file (the committed 2026-12-07 results' tool set).",
       "Every v2 run is its own Routy session (fresh X-Routy-Session-ID per strategy, task, run and attempt). auto:* runs send session_affinity=disabled, i.e. request-level routing on every turn; session:* runs use affinity. The primary comparison (fixed before any run) is session:adaptive and session:strict, each paired against auto:balanced.",
     );
   }
@@ -333,7 +344,7 @@ async function main() {
     baseUrl,
     node: process.version,
     notes,
-    ...(V2 ? { onTruncation } : {}),
+    ...(V2 ? { onTruncation, toolset } : {}),
     limits: {
       requestTimeoutMs,
       clientRetries: CLIENT_RETRIES,
@@ -510,6 +521,7 @@ async function runOne(
             sessionActions: out.turns.map((t) => t.sessionAction ?? null),
             lengthTruncations: out.lengthTruncations ?? 0,
             onTruncation,
+            toolset,
             endedBy: out.endedBy,
           }
         : {}),

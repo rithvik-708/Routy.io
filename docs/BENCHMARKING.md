@@ -40,7 +40,7 @@ Every task ships a reference answer that must pass and a wrong answer that must 
 
 - **Code tasks:** the last fenced code block is written to a fresh temp workspace and the task's test file is run.
 - **Tool-oriented tasks:** a minimal agent loop works through Routy's tool calling.
-  - It has four tools: `list_files`, `read_file`, `write_file`, `run_tests`, all confined to the workspace.
+  - v1 has four tools: `list_files`, `read_file`, `write_file`, `run_tests`, all confined to the workspace. v2 adds `search_files`, lets `run_tests` target files, and by default adds `edit_file` (see "Agent tools" below).
   - Turns are capped at 12–14 per task.
   - At the end, **pristine** test files are restored, so editing the tests doesn't help, and the tests are run.
 
@@ -73,9 +73,39 @@ pnpm bench:routing-overhead
 
 Options: `--tasks id,id` (subset, flagged in the report), `--runs N`,
 `--pause-ms` (between strategy blocks; defaults to the model-health cooldown),
-`--timeout-ms`, `--resume <dir>` (keeps completed non-error runs), and
-`--on-truncation continue|end` (see below). `--artifacts all|failed|none` (default
-`all`) controls which sessions are saved for diagnosis (see below).
+`--timeout-ms`, `--resume <dir>` (keeps completed non-error runs),
+`--toolset edit|write-only` and `--on-truncation continue|end` (both below).
+`--artifacts all|failed|none` (default `all`) controls which sessions are saved for
+diagnosis (see below).
+
+### Agent tools (`--toolset`)
+
+**Decision (issue #10):** v2 agents get an exact-text edit tool by default, as interactive
+coding agents do.
+
+- `edit` (default): `list_files`, `read_file`, `write_file`, `edit_file`, `search_files`,
+  `run_tests`. `edit_file { path, old_text, new_text }` replaces one exact piece of text in an
+  existing file:
+  - `old_text` must occur exactly once. If it occurs zero times or more than once, nothing
+    changes and the error says which, so the model can re-read the file or add context.
+  - The replacement is literal (`$&` stays `$&`), the result is capped like `write_file`, and the
+    path is confined to the workspace.
+  - Appending is an edit of the file's last line. Creating or fully rewriting a file is still
+    `write_file`.
+  - The system prompt names the tool and suggests it for changes to existing files.
+- `write-only`: the tool set of the committed 2026-12-07 v2 results. A file can only be changed
+  by rewriting all of it with `write_file`. Use it to reproduce those results.
+- Without `edit_file`, adding one row to a README means reproducing the entire file perfectly.
+  The issue names this as the likely cause of the `h08` failures. That was not confirmed (no
+  transcripts existed); session artifacts (#9) make it checkable in the next run.
+- v1 is frozen and always uses its original four tools; `--toolset edit` with v1 is an error.
+- The harness only executes tools it offered in the run: a model that calls `edit_file` in a
+  `write-only` run gets "unknown tool", exactly as for any other tool it was not given.
+- Runs with different tool sets are not comparable. Every v2 run record stores `toolset`
+  (records written before this field existed used `write-only`). The report header and notes
+  state it, and `--resume` refuses to mix tool sets in one result directory.
+- The offline classifier evaluation (`pnpm bench:classifier`) uses the default tool set, like a
+  default run. Adding `edit_file` did not change its results.
 
 ### Cut-off replies (`--on-truncation`)
 
