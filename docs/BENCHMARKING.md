@@ -71,7 +71,12 @@ pnpm bench:routing-overhead
 
 Options: `--tasks id,id` (subset, flagged in the report), `--runs N`,
 `--pause-ms` (between strategy blocks; defaults to the model-health cooldown),
-`--timeout-ms`, and `--resume <dir>` (keeps completed non-error runs).
+`--timeout-ms`, `--resume <dir>` (keeps completed non-error runs), and
+`--on-truncation end|continue`. With `end` (the default, and what the v2 holdout used), a
+reply cut off at `max_tokens` with no tool calls ends the session as `incomplete_length`.
+With `continue`, the agent is asked to carry on, as an interactive client such as OpenCode
+would, and the turn counts against the turn limit. Runs with different values are not
+comparable; the report says which one was used.
 
 Strategies:
 - `fixed:<model>`: one model, or `fixed` for every servable model

@@ -5,6 +5,7 @@ import { resolveSessionRef } from "../../../src/core/sessions/session-id.js";
 import { SessionManager, type TurnRecord } from "../../../src/core/sessions/session-manager.js";
 import { InMemorySessionStore } from "../../../src/core/sessions/session-store.js";
 import type { SessionState } from "../../../src/core/sessions/session.types.js";
+import { buildSessionContext } from "../../../src/core/routing/session/session-context.js";
 
 const logger = pino({ level: "silent" });
 const ref = (id = "sess-1") => ({ id, source: "routy_header" as const });
@@ -269,5 +270,53 @@ describe("SessionManager failure policy and concurrency", () => {
     expect(a.lease.state.currentModel).toBe("m-c");
     expect(a.lease.state.forcedSwitches).toBe(1);
     expect(a.lease.state.modelSwitches).toBe(2);
+  });
+});
+
+describe("cut-off turns in the session context", () => {
+  async function session(turns: TurnRecord[], current = "m-a", store = new InMemorySessionStore()) {
+    const { mgr } = manager({ store });
+    for (const t of turns) {
+      const l = await mgr.begin(ref(), begin);
+      if (!l.ok) throw new Error("expected ok");
+      mgr.commit(l.lease, { action: l.lease.requestNumber === 1 ? "initial" : "switch", model: current, provider: "p", complexity: "high" });
+      mgr.recordTurn(l.lease, t);
+    }
+    await mgr.flush();
+    const next = await mgr.begin(ref(), begin);
+    if (!next.ok) throw new Error("expected ok");
+    return { mgr, lease: next.lease, store };
+  }
+
+  it("records truncated only when set, and the context flags the last turn", async () => {
+    const { lease, store } = await session([turn(), turn({ truncated: true, toolCalls: 0 })]);
+    expect(store.rows.get("sess-1")!.recent.map((t) => t.truncated)).toEqual([undefined, true]);
+    expect(buildSessionContext(lease, "adaptive")).toMatchObject({ lastTurnTruncated: true, truncatedModels: ["m-a"] });
+  });
+
+  it("a later normal turn clears lastTurnTruncated but keeps the model in truncatedModels", async () => {
+    const { lease } = await session([turn({ truncated: true, toolCalls: 0 }), turn()]);
+    expect(buildSessionContext(lease, "adaptive")).toMatchObject({ lastTurnTruncated: false, truncatedModels: ["m-a"] });
+  });
+
+  it("a trailing client disconnect does not hide the cut-off", async () => {
+    const { lease } = await session([turn({ truncated: true, toolCalls: 0 }), turn({ ok: false, disconnected: true, errorCode: "client_disconnected" })]);
+    expect(buildSessionContext(lease, "adaptive").lastTurnTruncated).toBe(true);
+  });
+
+  it("a cut-off on another model is not the current model's cut-off", async () => {
+    const { lease } = await session([turn({ model: "m-b", truncated: true, toolCalls: 0 })]);
+    expect(buildSessionContext(lease, "adaptive")).toMatchObject({ lastTurnTruncated: false, truncatedModels: ["m-b"] });
+  });
+
+  it("loads a legacy persisted row whose recent turns have no truncated field", async () => {
+    const store = new InMemorySessionStore();
+    await session([turn(), turn()], "m-a", store);
+    const row = store.rows.get("sess-1")!;
+    for (const t of row.recent) delete (t as { truncated?: boolean }).truncated;
+    const fresh = manager({ store });
+    const b = await fresh.mgr.begin(ref(), begin);
+    if (!b.ok) throw new Error("expected ok");
+    expect(buildSessionContext(b.lease, "adaptive")).toMatchObject({ currentModel: "m-a", lastTurnTruncated: false, truncatedModels: [] });
   });
 });

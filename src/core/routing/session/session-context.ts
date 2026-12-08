@@ -32,6 +32,13 @@ export interface SessionRoutingContext {
   anchorComplexity: ComplexityLevel | null;
   /** Session-level per-turn latency limit (config), when set. */
   maxTurnLatencyMs?: number;
+  /**
+   * The session's most recent finished turn (disconnects excluded) ran on the current
+   * preferred model and was cut off at max_tokens with no tool calls.
+   */
+  lastTurnTruncated?: boolean;
+  /** Models with a cut-off agent turn in the recent window (not switch targets). */
+  truncatedModels?: string[];
 }
 
 const median = (xs: number[]) => {
@@ -54,6 +61,9 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
   }
   const latencies = recent.filter((t) => t.model === current && !t.disconnected && current !== null).map((t) => t.latencyMs);
   const outs = recent.map((t) => t.outputTokens).filter((x): x is number => x !== null);
+  const last = [...recent].reverse().find((t) => !t.disconnected);
+  const lastTurnTruncated = current !== null && last !== undefined && last.model === current && last.truncated === true;
+  const truncatedModels = [...new Set(recent.filter((t) => t.truncated === true && t.model !== null).map((t) => t.model!))];
   return {
     sessionId: s.sessionId,
     affinity,
@@ -71,6 +81,8 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
     previousPhase: s.currentPhase,
     anchorComplexity: s.affinity.anchorComplexity,
     ...(maxTurnLatencyMs !== undefined ? { maxTurnLatencyMs } : {}),
+    lastTurnTruncated,
+    truncatedModels,
   };
 }
 
@@ -89,5 +101,7 @@ export function summarizeContext(c: SessionRoutingContext): Record<string, unkno
     modelSwitches: c.modelSwitches,
     previousPhase: c.previousPhase,
     anchorComplexity: c.anchorComplexity,
+    lastTurnTruncated: c.lastTurnTruncated ?? false,
+    truncatedModels: c.truncatedModels ?? [],
   };
 }

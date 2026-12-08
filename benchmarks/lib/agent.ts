@@ -255,7 +255,17 @@ export interface AgentOptions {
   /** Extra request headers for every turn (e.g. X-Routy-Session-ID). */
   headers?: Record<string, string>;
   now?: () => number;
+  /**
+   * What to do when a reply is cut off at max_tokens with no tool calls:
+   * "end" (default; the v2 holdout's behaviour) ends the session as `truncated`;
+   * "continue" asks the model to carry on, as an interactive agent client would,
+   * and counts the turn against maxTurns.
+   */
+  onTruncation?: "end" | "continue";
 }
+
+export const TRUNCATION_CONTINUE_PROMPT =
+  "Your previous reply was cut off at the output token limit before you called a tool or gave a final answer. Continue the task: keep your reasoning brief and make the next tool call.";
 
 export async function runAgent(client: RoutyClient, task: BenchTask, workspace: string, requestBase: Record<string, unknown>, opts: AgentOptions = {}): Promise<AgentOutcome> {
   if (task.kind !== "agent") throw new Error("not an agent task");
@@ -295,6 +305,12 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
       return done({ endedBy: "error", error: { code: r.errorCode ?? "error", message: r.errorMessage ?? "", httpStatus: r.httpStatus }, finalContent: "" });
     }
     if (r.toolCalls.length === 0) {
+      if (r.finishReason === "length" && opts.onTruncation === "continue") {
+        // An assistant message with neither content nor tool calls is rejected by providers: skip it when empty.
+        if (r.content) messages.push({ role: "assistant", content: r.content });
+        messages.push({ role: "user", content: TRUNCATION_CONTINUE_PROMPT });
+        continue;
+      }
       return done({ endedBy: r.finishReason === "length" ? "truncated" : "final_answer", finalContent: r.content });
     }
     messages.push({ role: "assistant", content: r.content || null, tool_calls: r.toolCalls });

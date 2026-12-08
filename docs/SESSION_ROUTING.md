@@ -47,7 +47,7 @@ The first source that is present wins:
 | `initial` | First preferred model chosen for the session |
 | `retain` | The preferred model was kept |
 | `switch` | Adaptive switch for a stated reason (see below) |
-| `forced_switch` | The preferred model could not be used: health, a hard constraint, or a pre-response fallback |
+| `forced_switch` | The preferred model could not be used: health, a hard constraint, a pre-response fallback, or its previous agent turn was cut off at `max_tokens` |
 | `no_affinity` | Session tracked; affinity disabled or explicit model |
 | `no_anchor` | Tool-less request before the session has a model |
 | `unavailable` | Session store unreadable or at capacity; routed per request |
@@ -86,6 +86,17 @@ These values were set from first principles before any v2 benchmark run, and wer
 - In balanced utility units, 0.15 is about the gap between neighbouring tiers. Smaller gaps are within the noise of the rolling latency and quality estimates.
 - A dwell of 2 lets a model see a task's first exchange before being judged.
 - A cooldown of 3 prevents flip-flopping.
+
+### Replies cut off at max_tokens
+
+A reasoning model can spend the whole `max_tokens` budget thinking and stop with `finish_reason: "length"` and no tool call (v2 holdout, 2026-12-07: minimax did this on every h04 run). The reply has already been streamed, so Routy can't retry it. Instead it reacts on the next turn:
+
+- A turn counts as cut off only if the request carried tools (an agent turn), succeeded, ended with `finish_reason: "length"`, and returned no tool calls. A cut-off side request (for example title generation with a small `max_tokens`) never moves the session. Routy never changes the client's `max_tokens`.
+- If the session's most recent turn (client disconnects skipped) was cut off on the preferred model, the next turn is a `forced_switch` with reason `length_truncation`, in **strict and adaptive** alike. Dwell and cooldown don't apply, as with any forced switch. The target is the best-ranked eligible model that wasn't itself cut off in the recent window.
+- If every eligible alternative was also cut off, the current model is kept (`retain`, reason `length_truncation_no_alternative`).
+- In adaptive mode, a model that was cut off within the recent window (`recentWindow`, 8 turns) is never a `quality_advantage` target, so the session doesn't switch straight back to it.
+- Affinity `disabled` and explicit-model requests are not affected: request-level routing has no memory of the previous turn.
+- The rule is a boolean (`session.switching.switchOnTruncation`, default `true`); it has no tuned threshold.
 
 ### Interaction with fallback
 

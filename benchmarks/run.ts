@@ -63,6 +63,8 @@ const { values: args } = parseArgs({
     order: { type: "string" },
     seed: { type: "string", default: "20261206" },
     merge: { type: "boolean", default: false },
+    // end (default, the v2 holdout's behaviour) | continue: see AgentOptions.onTruncation.
+    "on-truncation": { type: "string", default: "end" },
   },
   allowPositionals: true,
 });
@@ -85,6 +87,9 @@ const order = (args.order ?? (V2 ? "interleaved" : "blocks")) as "blocks" | "int
 if (!["blocks", "interleaved"].includes(order)) throw new Error("--order must be blocks or interleaved");
 const tools = V2 ? AGENT_TOOLS_V2 : AGENT_TOOLS;
 const agentSystem = V2 ? AGENT_SYSTEM_PROMPT_V2 : AGENT_SYSTEM_PROMPT;
+
+const onTruncation = args["on-truncation"] as "end" | "continue";
+if (!["end", "continue"].includes(onTruncation)) throw new Error("--on-truncation must be end or continue");
 
 const requestTimeoutMs = Number(args["timeout-ms"]);
 if (!Number.isFinite(requestTimeoutMs) || requestTimeoutMs <= 0) throw new Error("--timeout-ms must be a positive number of milliseconds");
@@ -267,6 +272,9 @@ async function main() {
       order === "interleaved"
         ? `Run order: interleaved (seed ${args.seed}): for each run and task, all strategies in a seeded shuffle. This spreads time-of-day latency drift and stats refreshes across strategies, but fixed-model traffic now runs alongside routed traffic and feeds the gateway's rolling latency/health statistics.`
         : "Run order: strategy blocks.",
+      onTruncation === "continue"
+        ? "Cut-off replies (finish_reason=length, no tool calls) do NOT end a session (--on-truncation continue): the agent is asked to continue, and the turn counts against the turn limit. Not comparable with runs that used the default (end)."
+        : "A reply cut off at max_tokens with no tool calls ends the session as incomplete_length (--on-truncation end, the default).",
       "Every v2 run is its own Routy session (fresh X-Routy-Session-ID per strategy, task, run and attempt). auto:* runs send session_affinity=disabled, i.e. request-level routing on every turn; session:* runs use affinity. The primary comparison (fixed before any run) is session:adaptive and session:strict, each paired against auto:balanced.",
     );
   }
@@ -396,7 +404,7 @@ async function runOne(
 
   const ws = createWorkspace(join(task.dir, "workspace"));
   try {
-    const out = await runAgent(client, task, ws.dir, base, { tools, system: agentSystem, ...(sessionId ? { headers: { "x-routy-session-id": sessionId } } : {}) });
+    const out = await runAgent(client, task, ws.dir, base, { tools, system: agentSystem, onTruncation, ...(sessionId ? { headers: { "x-routy-session-id": sessionId } } : {}) });
     // Sum the turns that reported usage (a failed or timed-out request reports none); coverage says how many did.
     const sum = (k: "promptTokens" | "completionTokens") => (out.turns.some((t) => t[k] !== null) ? out.turns.reduce((a, t) => a + (t[k] ?? 0), 0) : null);
     const turnsWithUsage = out.turns.filter((t) => t.promptTokens !== null && t.completionTokens !== null).length;

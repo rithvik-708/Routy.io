@@ -1,7 +1,8 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AGENT_TOOLS, AGENT_TOOLS_V2, executeTool, findTestFiles, searchFiles } from "../../../benchmarks/lib/agent.js";
+import { AGENT_TOOLS, AGENT_TOOLS_V2, executeTool, findTestFiles, runAgent, searchFiles, TRUNCATION_CONTINUE_PROMPT } from "../../../benchmarks/lib/agent.js";
+import type { ChatResult, RoutyClient } from "../../../benchmarks/lib/client.js";
 import { evaluateAgentWorkspace } from "../../../benchmarks/lib/evaluate.js";
 import { createWorkspace } from "../../../benchmarks/lib/sandbox.js";
 import {
@@ -351,5 +352,74 @@ describe("v2 report helpers", () => {
     expect(
       qualityScoresFileSchema.safeParse({ version: "1", generatedAt: "x", source: "benchmark_dev", datasetVersion: "v1+v2", split: "dev", models: m, datasets: { v1: { gitSha: "s", models: m }, v2: { gitSha: "s", models: m } } }).success,
     ).toBe(true);
+  });
+});
+
+describe("agent loop: replies cut off at max_tokens", () => {
+  const task = tasks.find((t) => t.id === "h04-glob-match")!;
+  const res = (over: Partial<ChatResult>): ChatResult => ({
+    ok: true, httpStatus: 200, content: "", reasoning: "", toolCalls: [], finishReason: "stop", usage: null, ttftMs: 1, latencyMs: 1, retries: 0,
+    requestId: null, executedModel: "m", provider: "p", routingMode: "fixed", decisionId: null, sessionAction: null, sessionId: null, ...over,
+  });
+  const listCall = { id: "c1", type: "function" as const, function: { name: "list_files", arguments: "{}" } };
+  /** Scripted client; records the messages it was sent on every turn. */
+  function scripted(replies: ChatResult[]) {
+    const sent: Array<Array<Record<string, unknown>>> = [];
+    const client = { chat: async (body: { messages: Array<Record<string, unknown>> }) => { sent.push(structuredClone(body.messages)); return replies.shift() ?? res({ content: "done" }); } };
+    return { client: client as unknown as RoutyClient, sent };
+  }
+
+  it("default (end): the first cut-off reply without tool calls ends the session as truncated", async () => {
+    const ws = createWorkspace(join(task.dir, "workspace"));
+    try {
+      const { client, sent } = scripted([res({ toolCalls: [listCall], finishReason: "tool_calls" }), res({ finishReason: "length" })]);
+      const out = await runAgent(client, task, ws.dir, { model: "m" });
+      expect(out).toMatchObject({ endedBy: "truncated", lengthTruncations: 1 });
+      expect(sent).toHaveLength(2);
+    } finally {
+      ws.dispose();
+    }
+  });
+
+  it("continue: asks the model to continue, without an empty assistant message, and counts the turn", async () => {
+    const ws = createWorkspace(join(task.dir, "workspace"));
+    try {
+      const { client, sent } = scripted([res({ finishReason: "length" }), res({ finishReason: "length", content: "partial" }), res({ content: "done" })]);
+      const out = await runAgent(client, task, ws.dir, { model: "m" }, { onTruncation: "continue" });
+      expect(out).toMatchObject({ endedBy: "final_answer", lengthTruncations: 2, finalContent: "done" });
+      expect(out.turns).toHaveLength(3);
+      const second = sent[1]!;
+      expect(second.at(-1)).toEqual({ role: "user", content: TRUNCATION_CONTINUE_PROMPT });
+      expect(second.some((m) => m["role"] === "assistant")).toBe(false); // empty cut-off reply not echoed back
+      const third = sent[2]!;
+      expect(third.slice(-2)).toEqual([{ role: "assistant", content: "partial" }, { role: "user", content: TRUNCATION_CONTINUE_PROMPT }]);
+    } finally {
+      ws.dispose();
+    }
+  });
+
+  it("continue: repeated cut-offs still stop at the turn limit", async () => {
+    const ws = createWorkspace(join(task.dir, "workspace"));
+    try {
+      const max = agentMaxTurns(task);
+      const { client } = scripted(Array.from({ length: max + 5 }, () => res({ finishReason: "length" })));
+      const out = await runAgent(client, task, ws.dir, { model: "m" }, { onTruncation: "continue" });
+      expect(out).toMatchObject({ endedBy: "max_turns", lengthTruncations: max });
+    } finally {
+      ws.dispose();
+    }
+  });
+
+  it("a cut-off reply that still carried tool calls runs the tools in both modes", async () => {
+    for (const mode of ["end", "continue"] as const) {
+      const ws = createWorkspace(join(task.dir, "workspace"));
+      try {
+        const { client } = scripted([res({ toolCalls: [listCall], finishReason: "length" }), res({ content: "done" })]);
+        const out = await runAgent(client, task, ws.dir, { model: "m" }, { onTruncation: mode });
+        expect(out).toMatchObject({ endedBy: "final_answer", lengthTruncations: 1, toolCallCount: 1 });
+      } finally {
+        ws.dispose();
+      }
+    }
   });
 });

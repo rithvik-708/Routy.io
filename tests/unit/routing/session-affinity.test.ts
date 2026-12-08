@@ -194,3 +194,68 @@ describe("strategy advantage", () => {
     expect(strategyAdvantage("cheapest", { modelId: "u" }, { modelId: "a" }, cands)).toBeNull();
   });
 });
+
+describe("session affinity: cut off at max_tokens", () => {
+  const T = (over: Partial<SessionRoutingContext>) => ctx({ lastTurnTruncated: true, truncatedModels: ["a"], ...over });
+
+  it("adaptive: forced switch to the best other model, committed", () => {
+    const { ranking, outcome } = applySessionAffinity(input(R(["a", 2], ["b", 1], ["c", 0.5]), { ctx: T({}) }));
+    expect(outcome).toMatchObject({ action: "forced_switch", reasonCode: "length_truncation", selectedModel: "b", previousModel: "a", commit: true });
+    expect(ranking.map((r) => r.modelId)).toEqual(["b", "a", "c"]);
+  });
+
+  it("strict: also a forced switch (like a fallback)", () => {
+    const { outcome } = applySessionAffinity(input(R(["a", 2], ["b", 1]), { ctx: T({ affinity: "strict" }) }));
+    expect(outcome).toMatchObject({ action: "forced_switch", reasonCode: "length_truncation", selectedModel: "b", commit: true });
+  });
+
+  it("applies even during dwell and cooldown", () => {
+    const { outcome } = applySessionAffinity(input(R(["a", 2], ["b", 1]), { ctx: T({ turnsOnCurrentModel: 0, turnsSinceSwitch: 0 }) }));
+    expect(outcome.action).toBe("forced_switch");
+  });
+
+  it("skips models that were themselves cut off in this session", () => {
+    const { outcome } = applySessionAffinity(input(R(["a", 3], ["b", 2], ["c", 1]), { ctx: T({ truncatedModels: ["a", "b"] }) }));
+    expect(outcome).toMatchObject({ action: "forced_switch", selectedModel: "c" });
+  });
+
+  it("retains with a reason when every alternative was also cut off", () => {
+    const { ranking, outcome } = applySessionAffinity(input(R(["b", 2], ["a", 1]), { ctx: T({ truncatedModels: ["a", "b"] }) }));
+    expect(outcome).toMatchObject({ action: "retain", reasonCode: "length_truncation_no_alternative", selectedModel: "a", commit: false });
+    expect(ranking[0]!.modelId).toBe("a");
+  });
+
+  it("retains with a reason when no other model is eligible", () => {
+    const { outcome } = applySessionAffinity(input(R(["a", 1]), { ctx: T({}) }));
+    expect(outcome).toMatchObject({ action: "retain", reasonCode: "length_truncation_no_alternative" });
+  });
+
+  it("adaptive never switches back to a model that was cut off (strategy prefers it, dwell and cooldown passed)", () => {
+    const { outcome } = applySessionAffinity(
+      input(R(["a", 5], ["b", 1]), { ctx: ctx({ currentModel: "b", truncatedModels: ["a"], lastTurnTruncated: false, turnsOnCurrentModel: 10, turnsSinceSwitch: 10 }) }),
+    );
+    expect(outcome).toMatchObject({ action: "retain", selectedModel: "b", reasonCode: "retain_hysteresis" });
+    expect(outcome.explanation).toMatch(/a was cut off at max_tokens/);
+  });
+
+  it("does nothing when the last turn was not cut off (legacy context without the fields too)", () => {
+    expect(applySessionAffinity(input(R(["a", 2], ["b", 1]), { ctx: ctx({ lastTurnTruncated: false, truncatedModels: [] }) })).outcome.action).toBe("retain");
+    expect(applySessionAffinity(input(R(["a", 2], ["b", 1]))).outcome.action).toBe("retain");
+  });
+
+  it("does nothing when switchOnTruncation is off", () => {
+    const off = parseRoutingConfig({ session: { switching: { switchOnTruncation: false } } }).session;
+    const { outcome } = applySessionAffinity(input(R(["a", 2], ["b", 1]), { ctx: T({}), cfg: off }));
+    expect(outcome.action).toBe("retain");
+  });
+
+  it("disabled affinity ignores cut-offs (request-level routing)", () => {
+    const { outcome } = applySessionAffinity(input(R(["a", 2], ["b", 1]), { ctx: T({ affinity: "disabled" }) }));
+    expect(outcome).toMatchObject({ action: "no_affinity", selectedModel: "a" });
+  });
+
+  it("a current model that can no longer serve still reports its own reason first", () => {
+    const { outcome } = applySessionAffinity(input(R(["b", 1]), { ctx: T({}), evaluations: [{ modelId: "a", eligible: false, rejectionReasons: ["model_down"] } as unknown as CandidateEvaluation] }));
+    expect(outcome).toMatchObject({ action: "forced_switch", reasonCode: "model_down" });
+  });
+});

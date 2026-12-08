@@ -56,6 +56,8 @@ export interface TurnRecord {
   fallbacks: number;
   phase: SessionTurn["phase"];
   action: SessionAction | null;
+  /** See SessionTurn.truncated. */
+  truncated?: boolean;
 }
 
 class TimeoutError extends Error {}
@@ -398,6 +400,7 @@ export class SessionManager {
       toolCalls: t.toolCalls,
       phase: t.phase,
       action: t.action,
+      ...(t.truncated ? { truncated: true } : {}),
     });
     if (s.recent.length > this.opts.config.recentWindow) s.recent.splice(0, s.recent.length - this.opts.config.recentWindow);
     this.scheduleSave(s);

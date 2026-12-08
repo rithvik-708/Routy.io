@@ -149,9 +149,13 @@ export class RoutingService {
       }
     }
     tracker.metadata["session"] = { id: ref.id, source: ref.source };
+    // Only agent turns (the request carried tools) count as cut off: a side request
+    // with a small max_tokens (e.g. title generation) must not move the session.
+    const agentTurn = (input.tools?.length ?? 0) > 0;
     tracker.onFinish((t) => {
       if (!rs.lease) return;
       const steps = (tracker.metadata["routing"] as { fallbacks?: number } | undefined)?.fallbacks ?? 0;
+      const truncated = agentTurn && t.status === "success" && t.finishReason === "length" && t.toolCallCount === 0 && !t.clientDisconnected;
       mgr.recordTurn(rs.lease, {
         mode: resolved.mode,
         model: t.resolvedModel,
@@ -167,6 +171,7 @@ export class RoutingService {
         fallbacks: steps,
         phase: rs.phase ?? null,
         action: rs.action,
+        truncated,
       });
     });
     return rs;

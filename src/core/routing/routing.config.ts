@@ -121,6 +121,14 @@ const sessionConfigSchema = z
         cooldownTurns: z.number().int().nonnegative().default(3),
         /** Consecutive in-session failures of the current model that justify switching (adaptive). */
         maxConsecutiveFailures: z.number().int().positive().default(2),
+        /**
+         * When the session's previous agent turn on the preferred model was cut off at
+         * max_tokens (finish_reason=length, no tool calls), move to another eligible model
+         * on the next turn as a forced switch (strict and adaptive), and don't switch back
+         * to a model that was cut off while it is in the recent window. Boolean on purpose:
+         * no tuned threshold.
+         */
+        switchOnTruncation: z.boolean().default(true),
         /** Consecutive turns above the latency limit that justify switching (adaptive). */
         latencyBreachTurns: z.number().int().positive().default(2),
         /** Session-level per-turn latency limit; the request's max_latency_ms takes precedence. */

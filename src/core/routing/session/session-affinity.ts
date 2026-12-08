@@ -131,6 +131,38 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
   }
 
   const retained = moveToFront(ranking, cur);
+  const truncatedModels = new Set(ctx.truncatedModels ?? []);
+
+  // The current model's previous agent turn was cut off at max_tokens: the reply was
+  // already streamed, so the only recovery is a different model on this turn. Applies
+  // to strict too (a forced switch, like a fallback). Never to a model that was itself
+  // cut off in the recent window.
+  if (cfg.switching.switchOnTruncation && ctx.lastTurnTruncated) {
+    const target = ranking.find((r) => r.modelId !== cur && !truncatedModels.has(r.modelId));
+    if (target) {
+      return out(
+        {
+          action: "forced_switch",
+          selectedModel: target.modelId,
+          reasonCode: "length_truncation",
+          explanation: `${cur}'s previous turn in this session was cut off at max_tokens with no tool calls; switched to ${target.modelId}`,
+          commit: true,
+        },
+        moveToFront(ranking, target.modelId),
+      );
+    }
+    return out(
+      {
+        action: "retain",
+        selectedModel: cur,
+        reasonCode: "length_truncation_no_alternative",
+        explanation: `${cur}'s previous turn was cut off at max_tokens, but no other eligible model that wasn't also cut off in this session; keeping ${cur}`,
+        commit: false,
+      },
+      retained,
+    );
+  }
+
   if (ctx.affinity === "strict") {
     return out(
       { action: "retain", selectedModel: cur, reasonCode: "strict_affinity", explanation: `strict affinity: keeping ${cur} (eligible)${top.modelId !== cur ? `; strategy preferred ${top.modelId}` : ""}`, commit: false },
@@ -199,6 +231,7 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
   if (adjust.length) threshold = round(threshold * sw.phaseChangeMarginFactor);
 
   const blockedBy: string[] = [];
+  if (cfg.switching.switchOnTruncation && truncatedModels.has(top.modelId)) blockedBy.push(`${top.modelId} was cut off at max_tokens earlier in this session`);
   if (advantage === null) blockedBy.push("advantage not comparable for this strategy");
   else if (advantage <= threshold) blockedBy.push(`advantage ${advantage} <= margin ${threshold}`);
   if (ctx.turnsOnCurrentModel < sw.minDwellTurns) blockedBy.push(`dwell ${ctx.turnsOnCurrentModel} < ${sw.minDwellTurns} turns`);

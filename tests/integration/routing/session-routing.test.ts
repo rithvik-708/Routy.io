@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { InMemorySessionStore } from "../../../src/core/sessions/session-store.js";
 import type { SessionState } from "../../../src/core/sessions/session.types.js";
-import { completion, readSse, sendJson, sendSse, sleep, startMockUpstream, textStream, toolCallStream, type MockUpstream } from "../../helpers/mock-upstream.js";
+import { chunk, completion, readSse, sendJson, sendSse, sleep, startMockUpstream, textStream, toolCallStream, usageChunk, type MockUpstream } from "../../helpers/mock-upstream.js";
 import { post, routingSettled, startTestApp, TEST_KEY, type TestApp } from "../../helpers/test-app.js";
 
 const ROUTING = {
@@ -279,6 +279,130 @@ describe("session-aware routing through the gateway", () => {
       expect(title.headers.get("x-routy-session-action")).toBe("no_anchor");
       await routingSettled(app, 1);
       expect(store.rows.get("hdr-anchor")).toMatchObject({ currentModel: null, forcedSwitches: 0 });
+    });
+  });
+
+  // v2 holdout (2026-12-07): reasoning models spent the whole max_tokens budget thinking and
+  // were cut off with no tool call; the session kept the same model on the next turn.
+  describe("cut off at max_tokens (finish_reason=length)", () => {
+    /** Reasoning deltas, then a cut-off with no tool call (what minimax did on h04). */
+    const truncatedStream = (): Array<object | string> => [
+      chunk({ role: "assistant", content: "" }),
+      chunk({ reasoning_content: "Let me think about the glob rules" }),
+      chunk({ reasoning_content: " step by step..." }),
+      chunk({}, "length"),
+      { ...usageChunk(100, 16_384), usage: { prompt_tokens: 100, completion_tokens: 16_384, total_tokens: 16_484, completion_tokens_details: { reasoning_tokens: 16_300 } } },
+      "[DONE]",
+    ];
+    const cutOff = (_r: unknown, res: Parameters<typeof sendSse>[0]) => sendSse(res, truncatedStream());
+    const ok = (_r: unknown, res: Parameters<typeof sendSse>[0]) => sendSse(res, textStream());
+
+    it("passes the cut-off stream through unchanged, records it, and forces a switch on the next turn", async () => {
+      upstream.setHandlers(cutOff);
+      const r1 = await post(app, agentTurn({ stream: true }), TEST_KEY, undefined, sess("trunc-1"));
+      const m1 = r1.headers.get("x-routy-model")!;
+      const events = await readSse(r1);
+      expect(events.flatMap((e: any) => (e?.choices?.[0]?.delta?.reasoning_content ? [e.choices[0].delta.reasoning_content] : [])).join("")).toBe("Let me think about the glob rules step by step...");
+      expect(events.map((e: any) => e?.choices?.[0]?.finish_reason).filter(Boolean)).toEqual(["length"]);
+      expect(events.at(-1)).toBe("[DONE]");
+      await routingSettled(app, 1);
+      expect(app.memory!.records[0]).toMatchObject({ finishReason: "length", status: "success" });
+      expect(store.rows.get("trunc-1")!.recent[0]).toMatchObject({ model: m1, truncated: true });
+
+      upstream.setHandlers(ok);
+      const r2 = await post(app, agentTurn({ stream: true }), TEST_KEY, undefined, sess("trunc-1"));
+      expect(r2.headers.get("x-routy-session-action")).toBe("forced_switch");
+      expect(r2.headers.get("x-routy-model")).not.toBe(m1);
+      await readSse(r2);
+      await routingSettled(app, 2);
+      expect(app.routingMemory!.records[1]!.sessionReason).toMatch(/^length_truncation/);
+      expect(store.rows.get("trunc-1")).toMatchObject({ modelSwitches: 1, forcedSwitches: 1 });
+    });
+
+    it("strict affinity also switches (forced_switch), and does not switch back afterwards", async () => {
+      const strict = { stream: true, routing: { session_affinity: "strict" } };
+      upstream.setHandlers(cutOff);
+      const r1 = await post(app, agentTurn(strict), TEST_KEY, undefined, sess("trunc-strict"));
+      const m1 = r1.headers.get("x-routy-model")!;
+      await readSse(r1);
+      await routingSettled(app, 1);
+      upstream.setHandlers(ok);
+      const actions: string[] = [];
+      const models: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        const r = await post(app, agentTurn(strict), TEST_KEY, undefined, sess("trunc-strict"));
+        actions.push(r.headers.get("x-routy-session-action")!);
+        models.push(r.headers.get("x-routy-model")!);
+        await readSse(r);
+        await routingSettled(app, i + 2);
+      }
+      expect(actions).toEqual(["forced_switch", "retain", "retain", "retain", "retain"]);
+      expect(new Set(models)).toEqual(new Set([models[0]]));
+      expect(models[0]).not.toBe(m1);
+    });
+
+    it("adaptive does not switch back to the model that was cut off, even past dwell and cooldown", async () => {
+      upstream.setHandlers(cutOff);
+      const r1 = await post(app, agentTurn({ stream: true }), TEST_KEY, undefined, sess("trunc-adaptive"));
+      const m1 = r1.headers.get("x-routy-model")!;
+      await readSse(r1);
+      await routingSettled(app, 1);
+      upstream.setHandlers(ok);
+      const models: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        const r = await post(app, agentTurn({ stream: true }), TEST_KEY, undefined, sess("trunc-adaptive"));
+        models.push(r.headers.get("x-routy-model")!);
+        await readSse(r);
+        await routingSettled(app, i + 2);
+      }
+      expect(models.every((m) => m !== m1)).toBe(true);
+    });
+
+    it("a cut-off that still carried tool calls does not switch", async () => {
+      upstream.setHandlers((_r, res) =>
+        sendJson(res, 200, completion({ content: null, toolCalls: [{ id: "c1", name: "read_file", arguments: '{"path":"a"}' }], finish: "length" })),
+      );
+      const r1 = await post(app, agentTurn(), TEST_KEY, undefined, sess("trunc-tools"));
+      await routingSettled(app, 1);
+      upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+      const r2 = await post(app, agentTurn(), TEST_KEY, undefined, sess("trunc-tools"));
+      expect(r2.headers.get("x-routy-session-action")).toBe("retain");
+      expect(r2.headers.get("x-routy-model")).toBe(r1.headers.get("x-routy-model"));
+    });
+
+    it("a cut-off side request (no tools, e.g. title generation) does not switch the session", async () => {
+      upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+      const r1 = await post(app, agentTurn(), TEST_KEY, undefined, sess("trunc-side"));
+      await routingSettled(app, 1);
+      upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "Fix fail", finish: "length" })));
+      await post(app, { model: "auto", max_tokens: 3, messages: [{ role: "user", content: "Generate a title" }] }, TEST_KEY, undefined, sess("trunc-side"));
+      await routingSettled(app, 2);
+      expect(store.rows.get("trunc-side")!.recent.at(-1)!.truncated).toBeUndefined();
+      upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+      const r3 = await post(app, agentTurn(), TEST_KEY, undefined, sess("trunc-side"));
+      expect(r3.headers.get("x-routy-session-action")).toBe("retain");
+      expect(r3.headers.get("x-routy-model")).toBe(r1.headers.get("x-routy-model"));
+    });
+
+    it("explicit-model requests are never switched after a cut-off", async () => {
+      upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "", finish: "length" })));
+      const fixed = { model: "nim-test", messages: [{ role: "user", content: "Fix it" }], tools: TOOLS };
+      await post(app, fixed, TEST_KEY, undefined, sess("trunc-fixed"));
+      upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+      const r2 = await post(app, fixed, TEST_KEY, undefined, sess("trunc-fixed"));
+      expect(r2.headers.get("x-routy-model")).toBe("nim-test");
+      expect(r2.headers.get("x-routy-session-action")).toBe("no_affinity");
+    });
+
+    it("affinity disabled: a cut-off does not change request-level routing", async () => {
+      const disabled = { routing: { session_affinity: "disabled" } };
+      upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "", finish: "length" })));
+      const r1 = await post(app, agentTurn(disabled), TEST_KEY, undefined, sess("trunc-disabled"));
+      await routingSettled(app, 1);
+      upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+      const r2 = await post(app, agentTurn(disabled), TEST_KEY, undefined, sess("trunc-disabled"));
+      expect(r2.headers.get("x-routy-session-action")).toBe("no_affinity");
+      expect(r2.headers.get("x-routy-model")).toBe(r1.headers.get("x-routy-model"));
     });
   });
 

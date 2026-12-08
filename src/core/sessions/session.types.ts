@@ -23,7 +23,8 @@ export interface SessionRef {
  * - initial: first preferred model chosen for the session
  * - retain: the preferred model was kept
  * - switch: adaptive affinity switched for a stated benefit
- * - forced_switch: the preferred model could not be used (health, hard constraint, fallback)
+ * - forced_switch: the preferred model could not be used (health, hard constraint, fallback),
+ *   or its previous agent turn was cut off at max_tokens (reason length_truncation)
  * - no_affinity: affinity disabled, or the request is not auto-routed
  * - no_anchor: the request may not set the session's first model (see anchorRequiresTools)
  * - unavailable: the session subsystem could not be used; request-level routing applied
@@ -43,6 +44,11 @@ export interface SessionTurn {
   toolCalls: number;
   phase: TaskPhase | null;
   action: SessionAction | null;
+  /**
+   * An agent turn (the request carried tools) whose reply was cut off at max_tokens
+   * with no tool calls. Optional: absent in rows written before this field existed.
+   */
+  truncated?: boolean;
 }
 
 export interface ModelSegment {
