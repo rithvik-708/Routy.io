@@ -291,6 +291,119 @@ describe.each(adapters)("$name contract", ({ make, maxTokensField }) => {
       await expectProviderError(make(5_000).generate(baseRequest, { signal: ac.signal, requestId: "req_test_123456" }), "cancelled");
     });
 
+    // Issue #3 (R-03): per-model timeouts instead of one global limit.
+    describe("per-model timeouts (ProviderCallOptions.timeouts)", () => {
+      const withTimeouts = (timeouts: { firstByteMs?: number; idleMs?: number; totalMs?: number }) => ({ ...opts(), timeouts });
+      const sseHeadersThen = (delayMs: number, events: Array<object | string>) => async (_r: unknown, res: Parameters<typeof sendSse>[0]) => {
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+        res.flushHeaders();
+        await sleep(delayMs);
+        await sendSse(res, events);
+      };
+
+      it("a shorter first-byte limit fires before the default and says which limit", async () => {
+        upstream.setHandlers(async () => {
+          await sleep(2_000);
+        });
+        const started = Date.now();
+        const err = await expectProviderError(collect(make(5_000).stream(baseRequest, withTimeouts({ firstByteMs: 1_000 }))), "timeout");
+        expect(Date.now() - started).toBeLessThan(1_800);
+        expect(err.message).toBe("The upstream provider did not start responding within 1 s.");
+        expect(err.status).toBe(504);
+      });
+
+      it("a longer first-byte limit lets a slow model start after the default would have fired", async () => {
+        upstream.setHandlers(async (_r, res) => {
+          await sleep(400);
+          await sendSse(res, textStream());
+        });
+        const events = await collect(make(200).stream(baseRequest, withTimeouts({ firstByteMs: 1_500 })));
+        expect(events.some((e) => e.type === "content_delta")).toBe(true);
+      });
+
+      it("the first-byte deadline covers the headers and the first body chunk together", async () => {
+        // Headers arrive at once, the body only after the limit: the headers do not restart the clock.
+        upstream.setHandlers(sseHeadersThen(1_500, textStream()));
+        const err = await expectProviderError(collect(make(5_000).stream(baseRequest, withTimeouts({ firstByteMs: 1_000 }))), "timeout");
+        expect(err.message).toContain("did not start responding");
+        expect(err.upstreamStatus).toBe(200);
+      });
+
+      it("a first-byte timeout after the headers fires before any event, so the caller can still fall back", async () => {
+        upstream.setHandlers(sseHeadersThen(1_500, textStream()));
+        const it = make(5_000).stream(baseRequest, withTimeouts({ firstByteMs: 1_000 }))[Symbol.asyncIterator]();
+        // The very first next() fails: "start" is not yielded before the first body chunk.
+        await expectProviderError(it.next(), "timeout");
+      });
+
+      it("headers then a body within the first-byte limit streams normally", async () => {
+        upstream.setHandlers(sseHeadersThen(300, textStream()));
+        const events = await collect(make(5_000).stream(baseRequest, withTimeouts({ firstByteMs: 1_000 })));
+        expect(events[0]?.type).toBe("start");
+        expect(events.some((e) => e.type === "content_delta")).toBe(true);
+      });
+
+      it("without a per-model first-byte limit, headers and the first chunk each get the default", async () => {
+        // 400 ms to headers, then 400 ms to the first chunk: 800 ms in all, over one 600 ms window.
+        upstream.setHandlers(async (_r, res) => {
+          await sleep(400);
+          res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+          res.flushHeaders();
+          await sleep(400);
+          await sendSse(res, textStream());
+        });
+        const events = await collect(make(600).stream(baseRequest, withTimeouts({ idleMs: 5_000 })));
+        expect(events.some((e) => e.type === "content_delta")).toBe(true);
+      });
+
+      it("after the first chunk, the idle limit applies to gaps between chunks", async () => {
+        upstream.setHandlers(async (_r, res) => {
+          await sendSse(res, [chunk({ content: "a" })], { end: false });
+          await sleep(2_000);
+          res.end();
+        });
+        const err = await expectProviderError(collect(make(5_000).stream(baseRequest, withTimeouts({ firstByteMs: 5_000, idleMs: 1_000 }))), "timeout");
+        expect(err.message).toBe("The upstream provider stopped sending data for longer than 1 s.");
+      });
+
+      it("a long first-byte limit does not loosen the idle limit", async () => {
+        upstream.setHandlers(async (_r, res) => {
+          await sendSse(res, [chunk({ content: "a" })], { end: false });
+          await sleep(2_000);
+          res.end();
+        });
+        const started = Date.now();
+        await expectProviderError(collect(make(300).stream(baseRequest, withTimeouts({ firstByteMs: 10_000 }))), "timeout");
+        expect(Date.now() - started).toBeLessThan(1_500);
+      });
+
+      it("non-streaming: the total limit defaults to the larger of the default and the first-byte limit", async () => {
+        upstream.setHandlers(async (_r, res) => {
+          await sleep(400);
+          sendJson(res, 200, completion({ content: "slow but fine" }));
+        });
+        const res = await make(200).generate(baseRequest, withTimeouts({ firstByteMs: 1_500 }));
+        expect(res.choices[0]!.message.content).toBe("slow but fine");
+      });
+
+      it("non-streaming: an explicit total limit wins", async () => {
+        upstream.setHandlers(async (_r, res) => {
+          await sleep(2_000);
+          sendJson(res, 200, completion({}));
+        });
+        const err = await expectProviderError(make(5_000).generate(baseRequest, withTimeouts({ firstByteMs: 5_000, totalMs: 1_000 })), "timeout");
+        expect(err.message).toBe("The upstream provider did not respond within 1 s.");
+      });
+
+      it("without overrides the default applies, as before", async () => {
+        upstream.setHandlers(async () => {
+          await sleep(2_000);
+        });
+        const err = await expectProviderError(make(1_000).generate(baseRequest, opts()), "timeout");
+        expect(err.message).toBe("The upstream provider did not respond within 1 s.");
+      });
+    });
+
     it("maps connection failures to network", async () => {
       const dead = make(1_000, "http://127.0.0.1:9/v1");
       await expectProviderError(dead.generate(baseRequest, opts()), "network");

@@ -201,7 +201,7 @@ All errors use one envelope:
 | 502 | `provider_model_not_found` | Provider does not know the configured `providerModelId` |
 | 502 | `provider_bad_response`, `provider_network_error` | Malformed upstream response, connection failure, stream ended early |
 | 503 | `provider_unavailable`, `model_unavailable` | Provider 5xx; or model's provider not configured |
-| 504 | `provider_timeout` | Provider exceeded `REQUEST_TIMEOUT_MS` |
+| 504 | `provider_timeout` | Provider exceeded its timeout: the model's `timeouts` (first byte, idle gap or total), else `REQUEST_TIMEOUT_MS`. The message names the limit that fired |
 | 500 | `internal_error` | Unexpected error (details only in server logs) |
 
 Upstream response bodies, stack traces and credentials are never returned to clients.
