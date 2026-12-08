@@ -10,7 +10,9 @@
 # non-error sessions are kept; error sessions are run again).
 #
 # The uploaded artifact is visible to anyone who can see the repository (it is public).
-# It holds benchmark results and the gateway log (LOG_REQUEST_CONTENT=false: no prompts).
+# It holds benchmark results, the gateway log (LOG_REQUEST_CONTENT=false: no prompts) and
+# each session's transcript and final workspace (sessions/, local paths redacted; see
+# docs/BENCHMARKING.md "Diagnosing a session").
 name: Run Routy Benchmark
 
 on:

@@ -122,7 +122,35 @@ export interface AgentOutcome {
   wallMs?: number;
   error?: { code: string; message: string; httpStatus: number };
   finalContent: string;
+  /** Everything the session saw and produced, for the per-session artifact (#9). Never sent to the model. */
+  transcript: TranscriptEntry[];
 }
+
+/**
+ * One entry of a session transcript. Unlike the `messages` sent to the model, it also keeps
+ * the reasoning text, a final reply that ended the session (cut off or not) and failed turns.
+ */
+export type TranscriptEntry =
+  | { role: "system" | "user"; content: string; turn?: number; kind?: "truncation_continue" }
+  | {
+      role: "assistant";
+      turn: number;
+      content: string;
+      reasoning: string;
+      tool_calls: { id: string; name: string; arguments: string }[];
+      finishReason: string | null;
+      model: string | null;
+      provider: string | null;
+      sessionAction: string | null;
+      requestId: string | null;
+      decisionId: string | null;
+      latencyMs: number;
+      ttftMs: number | null;
+      usage: { prompt: number | null; completion: number | null; reasoning: number | null };
+      retries: number;
+    }
+  | { role: "tool"; turn: number; tool_call_id: string; name: string; content: string; ms: number }
+  | { role: "error"; turn: number; code: string; message: string; httpStatus: number; partialContent?: string; model: string | null; requestId: string | null; retries: number };
 
 const MAX_READ = 20_000;
 const MAX_WRITE = 100_000;
@@ -279,10 +307,18 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
     { role: "system", content: task.system ?? opts.system ?? AGENT_SYSTEM_PROMPT },
     { role: "user", content: task.renderedPrompt },
   ];
+  const transcript: TranscriptEntry[] = messages.map((m) => ({ role: m["role"] as "system" | "user", content: m["content"] as string }));
   const turns: AgentTurn[] = [];
   let toolCallCount = 0;
   let lengthTruncations = 0;
-  const done = (o: Omit<AgentOutcome, "turns" | "toolCallCount" | "lengthTruncations" | "wallMs">): AgentOutcome => ({ ...o, turns, toolCallCount, lengthTruncations, wallMs: now() - started });
+  const done = (o: Omit<AgentOutcome, "turns" | "toolCallCount" | "lengthTruncations" | "wallMs" | "transcript">): AgentOutcome => ({
+    ...o,
+    turns,
+    toolCallCount,
+    lengthTruncations,
+    wallMs: now() - started,
+    transcript,
+  });
   const maxTurns = agentMaxTurns(task);
   for (let i = 0; i < maxTurns; i++) {
     if (task.timeoutMs !== undefined && now() - started > task.timeoutMs) return done({ endedBy: "timeout", finalContent: "" });
@@ -305,14 +341,44 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
     };
     turns.push(turn);
     if (r.finishReason === "length") lengthTruncations++;
+    const turnNo = i + 1;
     if (!r.ok) {
+      transcript.push({
+        role: "error",
+        turn: turnNo,
+        code: r.errorCode ?? "error",
+        message: r.errorMessage ?? "",
+        httpStatus: r.httpStatus,
+        ...(r.content ? { partialContent: r.content } : {}),
+        model: r.executedModel,
+        requestId: r.requestId,
+        retries: r.retries,
+      });
       return done({ endedBy: "error", error: { code: r.errorCode ?? "error", message: r.errorMessage ?? "", httpStatus: r.httpStatus }, finalContent: "" });
     }
+    transcript.push({
+      role: "assistant",
+      turn: turnNo,
+      content: r.content,
+      reasoning: r.reasoning,
+      tool_calls: r.toolCalls.map((c) => ({ id: c.id, name: c.function.name, arguments: c.function.arguments })),
+      finishReason: r.finishReason,
+      model: r.executedModel,
+      provider: r.provider,
+      sessionAction: r.sessionAction,
+      requestId: r.requestId,
+      decisionId: r.decisionId,
+      latencyMs: r.latencyMs,
+      ttftMs: r.ttftMs,
+      usage: { prompt: turn.promptTokens, completion: turn.completionTokens, reasoning: turn.reasoningTokens ?? null },
+      retries: r.retries,
+    });
     if (r.toolCalls.length === 0) {
       if (r.finishReason === "length" && (opts.onTruncation ?? DEFAULT_TRUNCATION_POLICY) === "continue") {
         // An assistant message with neither content nor tool calls is rejected by providers: skip it when empty.
         if (r.content) messages.push({ role: "assistant", content: r.content });
         messages.push({ role: "user", content: TRUNCATION_CONTINUE_PROMPT });
+        transcript.push({ role: "user", turn: turnNo, content: TRUNCATION_CONTINUE_PROMPT, kind: "truncation_continue" });
         continue;
       }
       return done({ endedBy: r.finishReason === "length" ? "truncated" : "final_answer", finalContent: r.content });
@@ -321,7 +387,10 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
     const t0 = now();
     for (const call of r.toolCalls) {
       toolCallCount++;
-      messages.push({ role: "tool", tool_call_id: call.id, content: await executeTool(task, workspace, call) });
+      const c0 = now();
+      const result = await executeTool(task, workspace, call);
+      messages.push({ role: "tool", tool_call_id: call.id, content: result });
+      transcript.push({ role: "tool", turn: turnNo, tool_call_id: call.id, name: call.function.name, content: result, ms: now() - c0 });
     }
     turn.toolMs = now() - t0;
   }
