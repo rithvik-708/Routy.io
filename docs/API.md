@@ -86,10 +86,18 @@ data: {…"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_
 data: [DONE]
 ```
 
-- Errors **before** the stream starts (validation, unknown model, upstream 4xx/5xx before
-  the first byte) are returned as normal HTTP errors with a JSON body.
+- Routy sends the `200` response headers only once the upstream has produced its first
+  data event (content, reasoning, tool call, finish or usage). An upstream that sends its
+  own headers and then stalls has not started the stream yet. If an upstream only sends
+  keep-alives, the headers are held back for at most twice `REQUEST_TIMEOUT_MS`; after
+  that the stream opens anyway and can no longer fall back.
+- Errors **before** the stream starts (validation, unknown model, upstream 4xx/5xx, or a
+  timeout or stall before the first data event) are returned as normal HTTP errors with a
+  JSON body.
 - Errors **after** the stream started are sent in-band as
-  `data: {"error": {...}}` and the stream closes without `[DONE]`.
+  `data: {"error": {...}}` and the stream closes without `[DONE]`. A stream whose
+  upstream goes silent for longer than the idle limit (`REQUEST_TIMEOUT_MS`) ends this
+  way with `provider_timeout`, and the upstream request is aborted.
 - If the client disconnects, Routy aborts the upstream request.
 - Streaming requests are never retried.
 
@@ -98,9 +106,10 @@ data: [DONE]
 Routy chooses a model per request (see [ROUTING_ARCHITECTURE.md](ROUTING_ARCHITECTURE.md)).
 
 - The response `model` field and `x-routy-model` name the model that actually served the request.
-- A model that fails **before** any response bytes are sent is replaced by the next-ranked candidate. Fallback never happens mid-stream.
+- A model that fails **before** any response bytes are sent is replaced by the next-ranked candidate. For streams this includes a model that stalls before its first data event. Fallback never happens mid-stream: once output has reached the client, switching models would duplicate or corrupt it.
 - Non-streaming agent turns (the request carries `tools`): a reply cut off at the token limit (`finish_reason: "length"`, no tool calls) is discarded and the next-ranked candidate answers instead, within the same fallback budget. If every attempt is cut off, the last reply is returned unchanged. Your `max_tokens` is always sent as is. Streaming replies are never replaced.
 - Models whose agent turns are often cut off rank lower over time: routing quality is scaled by each model's recent cut-off rate.
+- In a session, a turn that fails after output started (for example a stalled stream) makes the **next** turn a `forced_switch` to another model, so a client retry does not hit the same model again. See [SESSION_ROUTING.md](SESSION_ROUTING.md).
 - If no model satisfies the request's hard requirements (capabilities, context window, constraints), the response is `400 no_eligible_model`. It is `503 no_available_model` when only health or configuration excluded models. Both have type `routing_error`, and the message summarises the rejection reasons.
 - Telemetry keeps `requested_model = "auto"`.
 

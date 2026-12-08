@@ -30,7 +30,17 @@ export interface ChatCompletionsRouteDeps {
   logRequestContent: boolean;
   /** Optional: without it the route behaves exactly like Phase 1 (fixed mode only). */
   routing?: RoutingService;
+  /**
+   * Streaming: the longest time the response is held back waiting for the upstream's first
+   * data event (keep-alives do not count). After it, the response opens anyway and the
+   * stream goes on without fallback. Set it above the provider's own limits (the server
+   * uses twice REQUEST_TIMEOUT_MS), so a real stall still times out and falls back first.
+   * Defaults to 120 s.
+   */
+  firstDataHoldMs?: number;
 }
+
+const DEFAULT_FIRST_DATA_HOLD_MS = 120_000;
 
 /** Abort signal that fires if the client goes away before the response is finished. */
 function clientDisconnectSignal(reply: FastifyReply): AbortController {
@@ -80,6 +90,35 @@ export function toRoutingInput(requestId: string, body: ChatCompletionRequest, r
     stream: req.stream,
     controls: toClientRoutingControls(body.routing),
   };
+}
+
+/**
+ * Read a provider stream up to and including its first data event (anything after the
+ * initial `start`), so the caller can still fall back while nothing has been sent.
+ * Events read so far are returned for replay; `done` means the stream already ended.
+ * The wait is bounded by `holdMs` in all, whatever keep-alives the upstream sends: past
+ * it, `pending` is the read still in flight and the caller commits the response anyway,
+ * so a client is never left without headers for longer than that.
+ */
+async function untilFirstData(
+  ev: AsyncGenerator<NormalizedStreamEvent>,
+  holdMs: number,
+): Promise<{ buffered: NormalizedStreamEvent[]; done: boolean; pending?: Promise<IteratorResult<NormalizedStreamEvent>> }> {
+  const buffered: NormalizedStreamEvent[] = [];
+  const deadline = Date.now() + holdMs;
+  for (;;) {
+    const next = ev.next();
+    let timer: NodeJS.Timeout | undefined;
+    const held = new Promise<"held">((resolve) => (timer = setTimeout(() => resolve("held"), Math.max(0, deadline - Date.now()))));
+    const r = await Promise.race([next, held]).finally(() => clearTimeout(timer));
+    if (r === "held") {
+      next.catch(() => {}); // awaited by the caller; avoid an unhandled rejection meanwhile
+      return { buffered, done: false, pending: next };
+    }
+    if (r.done) return { buffered, done: true };
+    buffered.push(r.value);
+    if (r.value.type !== "start") return { buffered, done: false };
+  }
 }
 
 export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCompletionsRouteDeps): void {
@@ -226,23 +265,28 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
     // ---- Streaming -------------------------------------------------------------------
     let prepared: PreparedInference;
     let events: AsyncGenerator<NormalizedStreamEvent>;
-    let first: IteratorResult<NormalizedStreamEvent>;
+    let buffered: NormalizedStreamEvent[];
+    let upstreamDone: boolean;
+    let pending: Promise<IteratorResult<NormalizedStreamEvent>> | undefined;
     try {
-      // Wait for the upstream to accept the request before committing to a 200 SSE
-      // response, so pre-stream failures still get a proper HTTP status (and, in
-      // intelligent mode, can fall back to another model: nothing was sent yet).
+      // Commit to a 200 SSE response only once the upstream has produced its first data
+      // event, not as soon as it sends headers. Until then nothing has reached the client,
+      // so a failure or a stall still gets a proper HTTP status and, in intelligent mode,
+      // can fall back to another model.
       const { result } = await executeWithFallback(
         attemptModels,
         async (model, i) => {
           const p = prepareAttempt(model, i);
           const ev = deps.inference.stream(p, tracker, client.signal);
-          return { p, ev, first: await ev.next() };
+          return { p, ev, ...(await untilFirstData(ev, deps.firstDataHoldMs ?? DEFAULT_FIRST_DATA_HOLD_MS)) };
         },
         { signal: client.signal, enabled: fallbackEnabled, onFallback: (s) => (chain.push(s), onFallback(s)) },
       );
       prepared = result.p;
       events = result.ev;
-      first = result.first;
+      buffered = result.buffered;
+      upstreamDone = result.done;
+      pending = result.pending;
       if (plan && routing) deps.routing!.noteFallbackForHeaders(session, routing, plan, chain, prepared.model.id);
     } catch (err) {
       const e = toRoutyError(err);
@@ -260,11 +304,19 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
       includeUsage: body.stream_options?.include_usage === true,
     });
     sse.open(routyHeaders(request.id, prepared, routing, session));
+    // Bytes are going to the client: from here a failure can only be reported in-band.
+    tracker.metadata["stream"] = { outputStarted: true };
     try {
-      if (!first.done) {
-        for (const chunk of serializer.serialize(first.value)) {
-          await sse.send(chunk);
-        }
+      for (const ev of buffered) {
+        for (const chunk of serializer.serialize(ev)) await sse.send(chunk);
+      }
+      if (pending) {
+        // The first data event was late: the response opened without it.
+        const r = await pending;
+        if (r.done) upstreamDone = true;
+        else for (const chunk of serializer.serialize(r.value)) await sse.send(chunk);
+      }
+      if (!upstreamDone) {
         for await (const ev of events) {
           if (sse.isClosed) break;
           for (const chunk of serializer.serialize(ev)) await sse.send(chunk);

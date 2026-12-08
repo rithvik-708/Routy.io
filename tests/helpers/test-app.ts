@@ -65,6 +65,8 @@ export async function startTestApp(opts: {
   models?: ModelConfigInput[];
   sessionStore?: SessionStore;
   sessionAnalytics?: SessionAnalyticsService | null;
+  /** Defaults to 2 x timeoutMs, as the server uses 2 x REQUEST_TIMEOUT_MS. */
+  firstDataHoldMs?: number;
 }): Promise<TestApp> {
   const timeoutMs = opts.timeoutMs ?? 2_000;
   const providers = new ProviderRegistry()
@@ -83,6 +85,7 @@ export async function startTestApp(opts: {
     telemetrySink: sink,
     maxRetries: opts.maxRetries ?? 0,
     retryBaseDelayMs: 10,
+    firstDataHoldMs: opts.firstDataHoldMs ?? timeoutMs * 2,
     routing: opts.routing ?? {},
     routingTelemetrySink: opts.routingSink ?? routingMemory!,
     ...(opts.qualityScores !== undefined ? { qualityScores: opts.qualityScores } : {}),
