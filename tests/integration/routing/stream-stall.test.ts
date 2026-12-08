@@ -59,6 +59,30 @@ describe("stalled streams (issue #4)", () => {
     upstream = undefined;
   });
 
+  describe("keep-alives before the first data", () => {
+    it("opens the response after the hold limit even while the upstream only sends keep-alives", async () => {
+      const { app, upstream } = await start();
+      upstream.setHandlers(async (_r, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+        // Comments every 300 ms keep the idle timer from firing, for 4.5 s: past the 2 s hold limit.
+        for (let i = 0; i < 15; i++) {
+          res.write(": PROCESSING\n\n");
+          await sleep(300);
+        }
+        for (const ev of textStream()) res.write(`data: ${typeof ev === "string" ? ev : JSON.stringify(ev)}\n\n`);
+        res.end();
+      });
+      const started = Date.now();
+      const res = await post(app, { model: "nim-test", stream: true, messages: hi });
+      // Headers come after about the hold limit (2 s), not after the 4.5 s of keep-alives.
+      expect(Date.now() - started).toBeLessThan(TIMEOUT_MS * 3);
+      expect(res.status).toBe(200);
+      const events = await readSse(res);
+      expect(events.some((e: any) => typeof e?.choices?.[0]?.delta?.content === "string" && e.choices[0].delta.content.length > 0)).toBe(true);
+      expect(events.at(-1)).toBe("[DONE]");
+    });
+  });
+
   describe("idle-chunk timeout", () => {
     it("ends a stream that stalls after output started: in-band error, no [DONE], upstream released", async () => {
       const { app, upstream } = await start();

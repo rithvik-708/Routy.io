@@ -309,6 +309,11 @@ describe("cut-off turns in the session context", () => {
     expect(buildSessionContext(lease, "adaptive")).toMatchObject({ lastTurnTruncated: false, truncatedModels: ["m-b"] });
   });
 
+  it("a side request on another model does not hide the current model's mid-stream failure", async () => {
+    const { lease } = await session([turn({ ok: false, midStreamFailure: true, errorCode: "provider_timeout" }), turn({ model: "m-small" })]);
+    expect(buildSessionContext(lease, "adaptive")).toMatchObject({ currentModel: "m-a", lastTurnMidStreamFailure: true, midStreamFailedModels: ["m-a"] });
+  });
+
   it("loads a legacy persisted row whose recent turns have no truncated field", async () => {
     const store = new InMemorySessionStore();
     await session([turn(), turn()], "m-a", store);

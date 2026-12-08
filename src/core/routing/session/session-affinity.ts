@@ -131,7 +131,8 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
   }
 
   const retained = moveToFront(ranking, cur);
-  const truncatedModels = new Set(ctx.truncatedModels ?? []);
+  // Only avoided as targets when the truncation switch is on (it is the same opt-out).
+  const truncatedModels = new Set(cfg.switching.switchOnTruncation ? (ctx.truncatedModels ?? []) : []);
 
   // The current model's previous agent turn was cut off at max_tokens: the reply was
   // already streamed, so the only recovery is a different model on this turn. Applies
@@ -202,7 +203,8 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
 
   // ---- adaptive ----
   const sw = cfg.switching;
-  const alternatives = ranking.filter((r) => r.modelId !== cur);
+  // A model that failed mid-stream in this session is no switch target for any reason.
+  const alternatives = ranking.filter((r) => r.modelId !== cur && !midStreamFailed.has(r.modelId));
   const bestAlt = alternatives[0];
   if (!bestAlt) {
     return out({ action: "retain", selectedModel: cur, reasonCode: "no_alternative", explanation: `keeping ${cur}: no other eligible model`, commit: false }, retained);

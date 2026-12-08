@@ -94,6 +94,7 @@ async function main() {
     maxRetries: env.MAX_RETRIES,
     retryBaseDelayMs: env.RETRY_BASE_DELAY_MS,
     logRequestContent: env.LOG_REQUEST_CONTENT,
+    firstDataHoldMs: env.REQUEST_TIMEOUT_MS * 2,
     routing,
     qualityScores,
     predictor,

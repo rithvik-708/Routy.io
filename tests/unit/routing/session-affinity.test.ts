@@ -291,8 +291,17 @@ describe("session affinity: mid-stream failure", () => {
     const { outcome } = applySessionAffinity(
       input(R(["a", 5], ["b", 1]), { ctx: ctx({ currentModel: "b", midStreamFailedModels: ["a"], lastTurnMidStreamFailure: false, turnsOnCurrentModel: 10, turnsSinceSwitch: 10 }) }),
     );
-    expect(outcome).toMatchObject({ action: "retain", reasonCode: "retain_hysteresis", selectedModel: "b" });
-    expect(outcome.explanation).toContain("a failed mid-stream earlier in this session");
+    // a is no switch target at all, so b has no alternative.
+    expect(outcome).toMatchObject({ action: "retain", reasonCode: "no_alternative", selectedModel: "b" });
+  });
+
+  it("adaptive failure and latency switches skip a model that failed mid-stream", () => {
+    const { outcome } = applySessionAffinity(
+      input(R(["a", 5], ["c", 3], ["b", 1]), {
+        ctx: ctx({ currentModel: "b", midStreamFailedModels: ["a"], consecutiveFailuresCurrent: 5, turnsOnCurrentModel: 10, turnsSinceSwitch: 10 }),
+      }),
+    );
+    expect(outcome).toMatchObject({ action: "switch", reasonCode: "repeated_failures", selectedModel: "c" });
   });
 
   it("does nothing when switchOnMidStreamFailure is off", () => {

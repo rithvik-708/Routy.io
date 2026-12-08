@@ -40,8 +40,9 @@ export interface SessionRoutingContext {
   /** Models with a cut-off agent turn in the recent window (not switch targets). */
   truncatedModels?: string[];
   /**
-   * The session's most recent finished turn (disconnects excluded) ran on the current
-   * preferred model and failed mid-stream for a provider reason (isMidStreamFailure).
+   * The current preferred model's most recent finished turn in the session (disconnects
+   * excluded; turns on other models skipped) failed mid-stream for a provider reason
+   * (isMidStreamFailure).
    */
   lastTurnMidStreamFailure?: boolean;
   /** Models with a mid-stream failure in the recent window (not switch targets). */
@@ -71,7 +72,10 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
   const last = [...recent].reverse().find((t) => !t.disconnected);
   const lastTurnTruncated = current !== null && last !== undefined && last.model === current && last.truncated === true;
   const truncatedModels = [...new Set(recent.filter((t) => t.truncated === true && t.model !== null).map((t) => t.model!))];
-  const lastTurnMidStreamFailure = current !== null && last !== undefined && last.model === current && last.midStreamFailure === true;
+  // The current model's own latest turn: side requests on other models in between (title
+  // or summary calls on a fixed small model) must not hide its failure.
+  const lastOnCurrent = current === null ? undefined : [...recent].reverse().find((t) => !t.disconnected && t.model === current);
+  const lastTurnMidStreamFailure = lastOnCurrent?.midStreamFailure === true;
   const midStreamFailedModels = [...new Set(recent.filter((t) => t.midStreamFailure === true && t.model !== null).map((t) => t.model!))];
   return {
     sessionId: s.sessionId,

@@ -24,7 +24,8 @@ export interface SessionRef {
  * - retain: the preferred model was kept
  * - switch: adaptive affinity switched for a stated benefit
  * - forced_switch: the preferred model could not be used (health, hard constraint, fallback),
- *   or its previous agent turn was cut off at max_tokens (reason length_truncation)
+ *   or its previous agent turn was cut off at max_tokens (reason length_truncation), or its
+ *   previous turn failed after the stream started (reason mid_stream_failure)
  * - no_affinity: affinity disabled, or the request is not auto-routed
  * - no_anchor: the request may not set the session's first model (see anchorRequiresTools)
  * - unavailable: the session subsystem could not be used; request-level routing applied

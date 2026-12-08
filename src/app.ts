@@ -44,6 +44,8 @@ export interface AppOptions {
   logRequestContent?: boolean;
   /** Max request body in bytes; coding agents send large contexts. */
   bodyLimit?: number;
+  /** Streaming: longest wait for the first data event before the response opens anyway (the server uses 2 x REQUEST_TIMEOUT_MS). */
+  firstDataHoldMs?: number;
 
   // ---- Phase 2: routing (all optional; defaults keep Phase 1 behaviour for explicit models) ----
   /** Routing configuration (config/routing.json). Defaults apply when omitted. */
@@ -170,6 +172,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
       telemetry,
       logRequestContent: opts.logRequestContent ?? false,
       routing,
+      ...(opts.firstDataHoldMs !== undefined ? { firstDataHoldMs: opts.firstDataHoldMs } : {}),
     });
     registerRoutingInfoRoutes(v1, { routing, models, quality, stats: routingStats, modelHealth });
     registerSessionLifecycleRoutes(v1, { sessions: routingConfig.session.enabled ? sessions : null });
