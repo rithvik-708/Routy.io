@@ -42,12 +42,16 @@ import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord
 import { redactLocalPaths } from "./lib/redact.js";
 import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf } from "./lib/report-v2.js";
 import { createWorkspace } from "./lib/sandbox.js";
+import { benchArgv } from "./lib/cli-args.js";
 import { BENCH_ROOT, loadManifest, loadTasks, type BenchTask } from "./lib/tasks.js";
 
 const REPO = resolve(BENCH_ROOT, "..");
 const TEMPERATURE = 0;
 
+// Unknown flags and stray arguments are errors (parseArgs strict mode): a mistyped or
+// unread flag must stop the run, not fall back to defaults.
 const { values: args } = parseArgs({
+  args: benchArgv(),
   options: {
     split: { type: "string", default: "dev" },
     strategies: { type: "string", default: "fixed,auto:cheapest,auto:balanced,auto:research" },
@@ -66,7 +70,7 @@ const { values: args } = parseArgs({
     // end (default, the v2 holdout's behaviour) | continue: see AgentOptions.onTruncation.
     "on-truncation": { type: "string", default: "end" },
   },
-  allowPositionals: true,
+  allowPositionals: false,
 });
 
 const apiKey = process.env["ROUTY_API_KEY"];
