@@ -24,9 +24,11 @@ partly measure the fit, not how routing generalises. So:
 - **A holdout is sealed until its first run.** `benchmarks/tasks/holdouts.json` records its
   content hash (`pnpm bench:holdout seal <version>`, once). The runner refuses to start a holdout
   run if the files changed since sealing. Never edit a sealed holdout: build a new dataset version.
-- **Running a holdout burns it.** When a holdout run on a sealed holdout finishes (or stops), the
-  runner marks it burned in the registry and records the run directory. Commit the registry
-  together with the results.
+- **Running a holdout burns it.** When a holdout run on a sealed holdout starts, before its first
+  session (results show as each session finishes), the runner marks it burned in the registry and
+  records the run directory, so an interrupted run cannot be followed by a "first" run. Commit the
+  registry together with the results. Only runs that select a holdout task count: `--split all
+  --tasks <dev ids>` does not touch the registry.
 - **A burned holdout is refused.** It only runs with `--allow-burned-holdout`; the report header
   then says, in bold, that the results are not an unbiased estimate. Resuming the run that burned
   it (`--resume` of that directory) is allowed.

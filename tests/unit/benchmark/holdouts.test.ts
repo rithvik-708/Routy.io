@@ -19,7 +19,9 @@ const registry = (datasets: HoldoutRegistry["datasets"]): HoldoutRegistry => ({ 
 describe("the committed holdout registry", () => {
   const reg = loadRegistry();
 
-  it("parses, marks the v1 and v2 holdouts burned with what they informed, and v4 sealed", () => {
+  // v4 is sealed until its one holdout run, which burns it (and is committed with the registry):
+  // these tests hold before and after that run.
+  it("parses, marks the v1 and v2 holdouts burned with what they informed, and v4 sealed or burned by its run", () => {
     expect(registrySchema.safeParse(reg).success).toBe(true);
     expect(reg.datasets["v1"]).toMatchObject({ status: "burned" });
     const v2 = reg.datasets["v2"]!;
@@ -29,18 +31,23 @@ describe("the committed holdout registry", () => {
       for (const r of ["R-01", "R-02", "R-03", "R-04", "R-05", "R-06", "R-07"]) expect(v2.informed.some((i) => i.startsWith(r)), r).toBe(true);
       for (const run of v2.runs) expect(existsSync(run), run).toBe(true);
     }
-    expect(reg.datasets["v4"]).toMatchObject({ status: "sealed" });
+    const v4 = reg.datasets["v4"]!;
+    expect(["sealed", "burned"]).toContain(v4.status);
+    if (v4.status === "burned") expect(v4.sha256, "burned through the registry: keeps its sealed hash").toBeDefined();
   });
 
   it("v4 is unchanged since it was sealed (editing a sealed holdout breaks this test)", () => {
     const v4 = reg.datasets["v4"]!;
-    expect(v4.status).toBe("sealed");
-    if (v4.status === "sealed") expect(holdoutDigest("v4")).toBe(v4.sha256);
+    expect(holdoutDigest("v4")).toBe(v4.sha256);
   });
 
-  it("the runner would refuse the burned v2 holdout and accept the sealed v4 one", () => {
+  it("the runner would refuse the burned v2 holdout, and accept v4 only while it is sealed", () => {
     expect(() => checkHoldoutRun("v2", { registry: reg, runDir: "benchmarks/results/new", allowBurned: false })).toThrow(/v2 holdout is burned/);
-    expect(checkHoldoutRun("v4", { registry: reg, runDir: "benchmarks/results/new", allowBurned: false })).toEqual({ status: "sealed", continuing: false });
+    if (reg.datasets["v4"]!.status === "sealed") {
+      expect(checkHoldoutRun("v4", { registry: reg, runDir: "benchmarks/results/new", allowBurned: false })).toEqual({ status: "sealed", continuing: false });
+    } else {
+      expect(() => checkHoldoutRun("v4", { registry: reg, runDir: "benchmarks/results/new", allowBurned: false })).toThrow(/v4 holdout is burned/);
+    }
   });
 });
 
@@ -62,7 +69,13 @@ describe("checkHoldoutRun", () => {
     const allowed = checkHoldoutRun("v9", { registry: burned, runDir: "benchmarks/results/r2", allowBurned: true });
     expect(allowed).toMatchObject({ status: "burned", continuing: false });
     expect(allowed.warning).toMatch(/^BURNED HOLDOUT: .*NOT an unbiased estimate/);
-    expect(checkHoldoutRun("v9", { registry: burned, runDir: "benchmarks/results/r1", allowBurned: false })).toEqual({ status: "burned", continuing: true });
+    // Resuming the run that burned it: that run started on a sealed holdout.
+    expect(checkHoldoutRun("v9", { registry: burned, runDir: "benchmarks/results/r1", allowBurned: false })).toEqual({ status: "sealed", continuing: true });
+    // Resuming a later run on the burned holdout keeps its warning.
+    const later = registry({ v9: { status: "burned", since: "2026-12-09", runs: ["benchmarks/results/r1", "benchmarks/results/r2"], informed: [], reason: "seen" } });
+    const resumed = checkHoldoutRun("v9", { registry: later, runDir: "benchmarks/results/r2", allowBurned: false });
+    expect(resumed).toMatchObject({ status: "burned", continuing: true });
+    expect(resumed.warning).toMatch(/^BURNED HOLDOUT: .*NOT an unbiased estimate/);
   });
 });
 
@@ -112,7 +125,9 @@ describe("report and classifier evaluation", () => {
   });
 
   it("the classifier evaluation refuses to read a sealed holdout", () => {
-    expect(() => evaluateClassifier(["v4"], "holdout", "config/routing.json")).toThrow(/v4 holdout is sealed/);
+    if (loadRegistry().datasets["v4"]?.status === "sealed") {
+      expect(() => evaluateClassifier(["v4"], "holdout", "config/routing.json")).toThrow(/v4 holdout is sealed/);
+    }
     expect(evaluateClassifier(["v2"], "dev", "config/routing.json").length).toBeGreaterThan(0);
   });
 });

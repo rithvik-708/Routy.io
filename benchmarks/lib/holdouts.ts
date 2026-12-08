@@ -14,8 +14,8 @@ import { loadTasks, TASKS_ROOT } from "./tasks.js";
  *     if the files changed since (a sealed holdout must never be edited: build a new dataset version).
  *   - burned: it has been run and its results seen. The runner refuses to run it again unless
  *     --allow-burned-holdout is given, and then labels the report as not an unbiased estimate.
- * A holdout run on a sealed holdout burns it when it finishes (or stops): the registry records the run.
- * Resuming that same run directory is allowed. A dataset without a registry entry cannot be run on holdout.
+ * A holdout run on a sealed holdout burns it before its first session (results are seen as sessions
+ * finish): the registry records the run. Resuming that same run directory is allowed. A dataset without a registry entry cannot be run on holdout.
  */
 export const REGISTRY_PATH = join(TASKS_ROOT, "holdouts.json");
 
@@ -107,15 +107,20 @@ export function checkHoldoutRun(
     }
     return { status: "sealed", continuing: false };
   }
-  if (entry.runs.includes(opts.runDir)) return { status: "burned", continuing: true };
+  if (entry.runs.includes(opts.runDir)) {
+    // The run that burned it started on a sealed holdout; later runs were on a burned one, and their
+    // report keeps saying so when resumed.
+    if (entry.runs[0] === opts.runDir) return { status: "sealed", continuing: true };
+    return { status: "burned", continuing: true, warning: burnedWarning(version, entry) };
+  }
   if (!opts.allowBurned) {
     throw new Error(`the ${version} holdout is burned (since ${entry.since}: ${entry.reason}). Its results no longer estimate generalisation. Evaluate on a sealed holdout, or pass --allow-burned-holdout to run it anyway (the report will say it is biased)`);
   }
-  return {
-    status: "burned",
-    continuing: false,
-    warning: `BURNED HOLDOUT: the ${version} holdout has been burned since ${entry.since} (${entry.reason}). These results are NOT an unbiased estimate of generalisation.`,
-  };
+  return { status: "burned", continuing: false, warning: burnedWarning(version, entry) };
+}
+
+function burnedWarning(version: string, entry: Extract<HoldoutEntry, { status: "burned" }>): string {
+  return `BURNED HOLDOUT: the ${version} holdout has been burned since ${entry.since} (${entry.reason}). These results are NOT an unbiased estimate of generalisation.`;
 }
 
 /** Record a holdout run in the registry: a sealed holdout becomes burned; a burned one gets the run appended. */

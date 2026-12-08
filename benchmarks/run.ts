@@ -227,9 +227,21 @@ async function main() {
   // Issue #14: a holdout may only be run while sealed (unchanged since sealing, never run), or explicitly
   // as a burned holdout; resuming the run that burned it is allowed.
   const runDirRel = relative(REPO, outDir).replace(/\\/g, "/");
-  const holdout = split !== "dev" ? checkHoldoutRun(manifest.version, { registry: loadRegistry(), runDir: runDirRel, allowBurned: args["allow-burned-holdout"] }) : null;
+  // Gated on the tasks actually selected, not on --split: "--split all --tasks <dev ids>" runs no holdout task.
+  const runsHoldout = tasks.some((t) => t.split === "holdout");
+  const holdout = runsHoldout ? checkHoldoutRun(manifest.version, { registry: loadRegistry(), runDir: runDirRel, allowBurned: args["allow-burned-holdout"] }) : null;
   if (holdout?.warning) console.warn(`\n${holdout.warning}\n`);
   mkdirSync(outDir, { recursive: true });
+  // Results are seen as each session finishes (console, runs.jsonl), so the run is recorded before the
+  // first one: an interrupted run, or a second run started meanwhile, cannot pass as a first run.
+  if (holdout && !holdout.continuing) {
+    saveRegistry(burnHoldout(loadRegistry(), manifest.version, { dir: runDirRel, date: new Date().toISOString().slice(0, 10), gitSha: git("rev-parse", "HEAD") }));
+    console.log(
+      holdout.status === "sealed"
+        ? `The ${manifest.version} holdout is now BURNED (benchmarks/tasks/holdouts.json records this run). Commit the registry with the results; do not tune on them.`
+        : `Recorded this run on the burned ${manifest.version} holdout in benchmarks/tasks/holdouts.json.`,
+    );
+  }
   const jsonl = join(outDir, "runs.jsonl");
   const previous: RunRecord[] = existsSync(jsonl)
     ? readFileSync(jsonl, "utf8")
@@ -393,15 +405,6 @@ async function main() {
   for (const s of summaries) console.log(`  ${s.strategy.padEnd(34)} pass ${(s.passRate * 100).toFixed(1)}%  p95 ${s.latencyP95Ms ? (s.latencyP95Ms / 1000).toFixed(1) : "–"} s  errors ${s.error}`);
   if (oracle) console.log(`  ${"oracle (hindsight)".padEnd(34)} pass ${(oracle.passRate * 100).toFixed(1)}%`);
 
-  // The results of a holdout run have now been seen: record it, burning a sealed holdout.
-  if (holdout && !holdout.continuing) {
-    saveRegistry(burnHoldout(loadRegistry(), manifest.version, { dir: runDirRel, date: new Date().toISOString().slice(0, 10), gitSha }));
-    console.log(
-      holdout.status === "sealed"
-        ? `The ${manifest.version} holdout is now BURNED (benchmarks/tasks/holdouts.json records this run). Commit the registry with the results; do not tune on them.`
-        : `Recorded this run on the burned ${manifest.version} holdout in benchmarks/tasks/holdouts.json.`,
-    );
-  }
   if (args["write-quality-scores"]) writeQualityScores(scored, manifest.version, gitSha, qualityPath, args.merge, V2 ? toolset : null);
 }
 
