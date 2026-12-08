@@ -21,9 +21,9 @@ export interface OpenAICompatibleConfig {
   apiKey: string;
   /**
    * Default upstream timeout (REQUEST_TIMEOUT_MS), overridable per model through
-   * ProviderCallOptions.timeouts. Non-streaming: total request time. Streaming: time
-   * from sending the request until the first body byte, then the maximum idle gap
-   * between body chunks.
+   * ProviderCallOptions.timeouts. Non-streaming: total request time. Streaming: the
+   * limit for the response headers and again for the first body chunk (a per-model
+   * firstByteMs is one limit for both), then the maximum idle gap between body chunks.
    */
   timeoutMs: number;
   /** Ask the upstream to append token usage to streams (stream_options.include_usage). */
@@ -371,8 +371,9 @@ export class OpenAICompatibleProvider implements LLMProvider {
     };
     const signal = AbortSignal.any([opts.signal, idle.signal]);
     let status: number | null = null;
-    // One first-byte deadline covers the response headers and the first body chunk;
-    // after that, each chunk re-arms the idle-gap deadline.
+    // A per-model firstByteMs is one deadline for the response headers and the first body
+    // chunk. Without one, the headers and the first chunk each get the default limit, as
+    // before. After the first chunk, each chunk re-arms the idle-gap deadline.
     arm("first_byte", limits.firstByteMs);
     try {
       const res = await this.post(req, true, signal);
@@ -380,7 +381,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
       if (!res.body) {
         throw new ProviderError({ kind: "bad_response", providerId: this.id, upstreamStatus: status, message: "Upstream stream had no body." });
       }
-      yield { type: "start", upstreamStatus: res.status };
+      if (opts.timeouts?.firstByteMs === undefined) arm("first_byte", limits.firstByteMs);
 
       const parser = new SseParser();
       const decoder = new TextDecoder();
@@ -438,8 +439,14 @@ export class OpenAICompatibleProvider implements LLMProvider {
       };
 
       try {
+        // "start" is held back until the first body chunk arrives: the caller commits the
+        // response to the client on the first event, so a first-byte timeout (late headers
+        // or headers but no body) must happen before it, while fallback is still possible.
+        let firstRead: Awaited<ReturnType<typeof reader.read>> | undefined = await reader.read();
+        yield { type: "start", upstreamStatus: res.status };
         while (!sawDone) {
-          const { value, done } = await reader.read();
+          const { value, done } = firstRead ?? (await reader.read());
+          firstRead = undefined;
           if (done) break;
           arm("idle", limits.idleMs);
           for (const ev of parser.push(decoder.decode(value, { stream: true }))) {

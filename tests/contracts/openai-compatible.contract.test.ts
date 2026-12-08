@@ -329,6 +329,33 @@ describe.each(adapters)("$name contract", ({ make, maxTokensField }) => {
         expect(err.upstreamStatus).toBe(200);
       });
 
+      it("a first-byte timeout after the headers fires before any event, so the caller can still fall back", async () => {
+        upstream.setHandlers(sseHeadersThen(1_500, textStream()));
+        const it = make(5_000).stream(baseRequest, withTimeouts({ firstByteMs: 1_000 }))[Symbol.asyncIterator]();
+        // The very first next() fails: "start" is not yielded before the first body chunk.
+        await expectProviderError(it.next(), "timeout");
+      });
+
+      it("headers then a body within the first-byte limit streams normally", async () => {
+        upstream.setHandlers(sseHeadersThen(300, textStream()));
+        const events = await collect(make(5_000).stream(baseRequest, withTimeouts({ firstByteMs: 1_000 })));
+        expect(events[0]?.type).toBe("start");
+        expect(events.some((e) => e.type === "content_delta")).toBe(true);
+      });
+
+      it("without a per-model first-byte limit, headers and the first chunk each get the default", async () => {
+        // 400 ms to headers, then 400 ms to the first chunk: 800 ms in all, over one 600 ms window.
+        upstream.setHandlers(async (_r, res) => {
+          await sleep(400);
+          res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+          res.flushHeaders();
+          await sleep(400);
+          await sendSse(res, textStream());
+        });
+        const events = await collect(make(600).stream(baseRequest, withTimeouts({ idleMs: 5_000 })));
+        expect(events.some((e) => e.type === "content_delta")).toBe(true);
+      });
+
       it("after the first chunk, the idle limit applies to gaps between chunks", async () => {
         upstream.setHandlers(async (_r, res) => {
           await sendSse(res, [chunk({ content: "a" })], { end: false });

@@ -77,7 +77,7 @@ export async function sendSse(
   events: Array<object | string>,
   opts: { delayMs?: number; fragment?: number; end?: boolean; crlf?: boolean } = {},
 ) {
-  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+  if (!res.headersSent) res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
   const nl = opts.crlf ? "\r\n" : "\n";
   for (const ev of events) {
     const data = typeof ev === "string" ? ev : JSON.stringify(ev);

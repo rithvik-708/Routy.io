@@ -150,7 +150,8 @@ All options are documented in [.env.example](.env.example). The important ones:
   (1,000–900,000): `firstByteMs` (streaming: request sent to first body byte),
   `idleMs` (streaming: longest gap between chunks after that) and `totalMs`
   (non-streaming: whole response; defaults to the larger of `REQUEST_TIMEOUT_MS` and
-  `firstByteMs`). Omitted fields use `REQUEST_TIMEOUT_MS`. A timeout returns
+  `firstByteMs`). Omitted fields use `REQUEST_TIMEOUT_MS`; without `firstByteMs`, the
+  response headers and the first body chunk each get `REQUEST_TIMEOUT_MS`. A timeout returns
   `504 provider_timeout` with a message naming the limit, and automatic routing falls
   back to the next model if nothing was sent yet. The shipped config gives
   `nim-nemotron-ultra` and `nim-minimax-m3.1-flash` `firstByteMs: 120000`; the rest use
