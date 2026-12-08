@@ -74,6 +74,7 @@ export function toClientRoutingControls(r: RoutingControls | undefined): ClientR
   if (r.preferred_providers !== undefined) out.preferredProviders = r.preferred_providers;
   if (r.excluded_providers !== undefined) out.excludedProviders = r.excluded_providers;
   if (r.excluded_models !== undefined) out.excludedModels = r.excluded_models;
+  if (r.fallback_models !== undefined) out.fallbackModels = r.fallback_models;
   if (r.session_affinity !== undefined) out.sessionAffinity = r.session_affinity;
   return out;
 }
@@ -180,14 +181,22 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
         // Validate capabilities against the first choice up front (cannot fail for filtered candidates).
         fixedPrepared = deps.inference.prepareForModel(attemptModels[0]!, inferenceReq, tracker);
       } else {
-        // Phase 1 path: the requested model, as is.
+        // Phase 1 path: the requested model, as is, plus the client's own opt-in fallbacks.
         fixedPrepared = deps.inference.prepare(inferenceReq, tracker);
-        attemptModels = [fixedPrepared.model];
+        const hard = deps.routing?.config.policy.hardLimits;
+        const fallbacks = routing?.fallbackModels
+          ? deps.inference.resolveFallbackModels(routing.fallbackModels, fixedPrepared.model, inferenceReq, {
+              modelIds: hard?.excludedModelIds ?? [],
+              providerIds: hard?.excludedProviderIds ?? [],
+            })
+          : [];
+        attemptModels = [fixedPrepared.model, ...fallbacks];
+        if (fallbacks.length > 0) tracker.metadata["fallback"] = { models: fallbacks.map((m) => m.id), chain: [] };
         if (routing?.mode === "shadow") {
           tracker.metadata["routing"] = { decisionId: routing.decisionId, mode: routing.mode, strategy: routing.strategy };
-          deps.routing!.attachShadow(tracker, routingInput!, routing, fixedPrepared.model.id, session);
+          deps.routing!.attachShadow(tracker, routingInput!, routing, fixedPrepared.model.id, session, () => chain);
         } else {
-          deps.routing?.attachFixed(tracker);
+          deps.routing?.attachFixed(tracker, () => chain);
         }
       }
     } catch (err) {
@@ -196,7 +205,9 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
       throw e;
     }
 
-    const fallbackEnabled = routing?.mode === "intelligent" && deps.routing!.config.fallback.enabled;
+    // Automatic routing falls back by default; an explicit model only to the fallbacks the
+    // client listed (already checked against the policy and the registry).
+    const fallbackEnabled = (routing?.mode === "intelligent" && deps.routing!.config.fallback.enabled) || attemptModels.length > 1;
     const prepareAttempt = (model: ModelConfig, index: number): PreparedInference =>
       index === 0 && fixedPrepared ? fixedPrepared : deps.inference.prepareForModel(model, inferenceReq, tracker);
     const onFallback = (step: FallbackStep) => {
@@ -207,6 +218,7 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
         // Models whose reply was cut off and discarded (ids only): the session must not return to them.
         ...(step.errorCode === LENGTH_TRUNCATION_CODE ? { cutOffModels: [...(meta?.cutOffModels ?? []), step.fromModel] } : {}),
       };
+      if (tracker.metadata["fallback"]) tracker.metadata["fallback"] = { ...(tracker.metadata["fallback"] as object), chain: [...chain] };
       request.log.warn({ fromModel: step.fromModel, toModel: step.toModel, errorCode: step.errorCode }, "routing fallback before response start");
     };
 
@@ -215,7 +227,9 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
 
     // Non-streaming automatic routing: a cut-off agent reply has not reached the client
     // yet, so it can be discarded in favour of the next ranked model (never max_tokens).
-    const truncationFallback = fallbackEnabled && deps.routing!.config.fallback.onTruncation && tracker.requestHadTools;
+    // Not for an explicit model's opt-in fallback_models: those fall back on provider failures only.
+    const truncationFallback =
+      routing?.mode === "intelligent" && fallbackEnabled && deps.routing!.config.fallback.onTruncation && tracker.requestHadTools;
     const rejectCutOff = (r: { res: NormalizedResponse; snap?: AttemptSnapshot }): ResultRejection | null => {
       const { res } = r;
       const choice = res.choices[0];

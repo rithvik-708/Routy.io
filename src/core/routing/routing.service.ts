@@ -41,6 +41,11 @@ export interface ResolvedRouting {
   decisionId: string | null;
   /** Session affinity that applies if the request belongs to a session (auto mode only; else disabled). */
   affinity: SessionAffinityMode;
+  /**
+   * Explicit-model requests only: the client's opt-in fallback models (ids or aliases as
+   * sent, validated against the policy here and against the registry by the API layer).
+   */
+  fallbackModels?: string[];
 }
 
 /**
@@ -250,7 +255,35 @@ export class RoutingService {
     } else if (auto) {
       affinity = cfg.session.defaultAffinity;
     }
-    return { mode, strategy, constraints: this.effectiveConstraints(c), decisionId: mode === "fixed" ? null : newDecisionId(), affinity };
+    const fallbackModels = this.resolveFallbackModels(input.model, auto, c?.fallbackModels);
+    return {
+      mode,
+      strategy,
+      constraints: this.effectiveConstraints(c),
+      decisionId: mode === "fixed" ? null : newDecisionId(),
+      affinity,
+      ...(fallbackModels ? { fallbackModels } : {}),
+    };
+  }
+
+  /**
+   * Policy checks for routing.fallback_models. An explicit model is never replaced unless
+   * the client lists the replacements itself; controls the gateway cannot honour are
+   * rejected, never silently ignored.
+   */
+  private resolveFallbackModels(model: string, auto: boolean, requested: string[] | undefined): string[] | undefined {
+    if (requested === undefined) return undefined;
+    const cfg = this.config;
+    const param = "routing.fallback_models";
+    if (auto) {
+      throw invalidRoutingControl(`routing.fallback_models applies only to an explicit model; '${model}' already falls back to the next-ranked model.`, param);
+    }
+    if (!cfg.policy.allowClientFallbackModels) throw invalidRoutingControl("Clients may not set fallback models on this gateway.", param);
+    if (!cfg.fallback.enabled) throw invalidRoutingControl("Fallback is disabled on this gateway.", param);
+    if (requested.length > cfg.fallback.maxAttempts) {
+      throw invalidRoutingControl(`At most ${cfg.fallback.maxAttempts} fallback model(s) are allowed on this gateway (fallback.maxAttempts).`, param);
+    }
+    return requested;
   }
 
   /** Client constraints intersected with administrator limits: clients can tighten, never loosen. */
@@ -407,23 +440,7 @@ export class RoutingService {
         session.action = outcome.action;
         session.reason = outcome.reason;
       }
-      // Attempts recovered by fallback have no telemetry row of their own.
-      for (const s of steps) {
-        const cutOff = s.errorCode === LENGTH_TRUNCATION_CODE;
-        this.deps.stats.observe({
-          modelId: s.fromModel,
-          // A discarded cut-off reply was a successful call that is only evidence of truncation.
-          ...(cutOff && plan.decision?.taskCategory ? { category: plan.decision.taskCategory } : {}),
-          success: cutOff,
-          providerFailure: !cutOff,
-          latencyMs: 0,
-          ttftMs: null,
-          generationMs: null,
-          outputTokens: null,
-          timestamp: Date.now(),
-          ...(cutOff ? { agentTurn: true, truncated: true, truncationOnly: true } : {}),
-        });
-      }
+      this.observeFallbackFailures(steps, plan.decision?.taskCategory);
       this.deps.telemetry.track(
         Promise.resolve(
           this.buildRecord({
@@ -445,7 +462,14 @@ export class RoutingService {
    * Shadow mode: evaluate routing off the request path (after dispatch), never
    * executing anything. Failures are recorded and never affect the request.
    */
-  attachShadow(tracker: InferenceTracker, input: RoutingInput, resolved: ResolvedRouting, actualModelId: string, session?: RequestSession | null): void {
+  attachShadow(
+    tracker: InferenceTracker,
+    input: RoutingInput,
+    resolved: ResolvedRouting,
+    actualModelId: string,
+    session?: RequestSession | null,
+    chain: () => FallbackStep[] = () => [],
+  ): void {
     const decisionP = new Promise<RoutingDecision | Error>((resolve) => {
       setImmediate(() => {
         try {
@@ -462,13 +486,17 @@ export class RoutingService {
         decisionP.then((d) => {
           const decision = d instanceof Error ? null : d;
           this.observe(t, decision?.taskCategory ?? (d instanceof NoEligibleModelError ? d.analyzed.analysis.classification.primaryCategory : undefined));
+          const steps = chain();
+          this.observeFallbackFailures(steps);
           return this.buildRecord({
             input,
             resolved,
             decision,
-            executedModel: actualModelId,
+            // An opt-in fallback model may have served the request instead of the requested one.
+            executedModel: t.resolvedModel ?? actualModelId,
+            shadowBaselineModel: actualModelId,
             routingError: d instanceof Error ? (d instanceof NoEligibleModelError ? "no_eligible_model" : `${d.name}: ${d.message}`.slice(0, 300)) : null,
-            fallbackChain: [],
+            fallbackChain: steps,
             outcome: t,
             noEligible: d instanceof NoEligibleModelError ? d : undefined,
             session: session ?? null,
@@ -478,9 +506,38 @@ export class RoutingService {
     });
   }
 
-  /** Fixed mode with no shadow evaluation: only feed latency/reliability stats. */
-  attachFixed(tracker: InferenceTracker): void {
-    tracker.onFinish((t) => this.observe(t, undefined));
+  /**
+   * Fixed mode with no shadow evaluation: only feed latency/reliability stats, including
+   * attempts that failed before an opt-in fallback model served the request.
+   */
+  attachFixed(tracker: InferenceTracker, chain: () => FallbackStep[] = () => []): void {
+    tracker.onFinish((t) => {
+      this.observe(t, undefined);
+      this.observeFallbackFailures(chain());
+    });
+  }
+
+  /**
+   * Attempts recovered by fallback have no telemetry row of their own: count them as
+   * provider failures, except a discarded cut-off reply, which was a successful call that
+   * is only evidence of truncation.
+   */
+  private observeFallbackFailures(steps: readonly FallbackStep[], category?: TaskCategory): void {
+    for (const s of steps) {
+      const cutOff = s.errorCode === LENGTH_TRUNCATION_CODE;
+      this.deps.stats.observe({
+        modelId: s.fromModel,
+        ...(cutOff && category ? { category } : {}),
+        success: cutOff,
+        providerFailure: !cutOff,
+        latencyMs: 0,
+        ttftMs: null,
+        generationMs: null,
+        outputTokens: null,
+        timestamp: Date.now(),
+        ...(cutOff ? { agentTurn: true, truncated: true, truncationOnly: true } : {}),
+      });
+    }
   }
 
   private observe(t: RequestTelemetry, category: TaskCategory | undefined): void {
@@ -553,6 +610,8 @@ export class RoutingService {
     resolved: ResolvedRouting;
     decision: RoutingDecision | null;
     executedModel: string | null;
+    /** Shadow mode: the model the client chose, which routing is compared against (default: executedModel). */
+    shadowBaselineModel?: string;
     routingError: string | null;
     fallbackChain: FallbackStep[];
     outcome: RequestTelemetry | null;
@@ -570,10 +629,11 @@ export class RoutingService {
     let costDelta: number | null = null;
     let latencyDelta: number | null = null;
     let qualityDelta: number | null = null;
-    if (o.resolved.mode === "shadow" && d && o.executedModel) {
-      shadowAgreement = d.selectedModel === o.executedModel;
+    const baseline = o.shadowBaselineModel ?? o.executedModel;
+    if (o.resolved.mode === "shadow" && d && baseline) {
+      shadowAgreement = d.selectedModel === baseline;
       const sel = d.candidateModels.find((c) => c.modelId === d.selectedModel);
-      const act = d.candidateModels.find((c) => c.modelId === o.executedModel);
+      const act = d.candidateModels.find((c) => c.modelId === baseline);
       if (sel && act) {
         if (sel.estimatedCostUsd !== undefined && act.estimatedCostUsd !== undefined) costDelta = round10(sel.estimatedCostUsd - act.estimatedCostUsd);
         if (sel.estimatedLatencyMs !== undefined && act.estimatedLatencyMs !== undefined) latencyDelta = sel.estimatedLatencyMs - act.estimatedLatencyMs;
