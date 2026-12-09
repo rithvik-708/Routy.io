@@ -110,6 +110,7 @@ async function main() {
     logger.info({ signal }, "shutting down");
     await app.close();
     await db?.close();
+    logger.flush();
     process.exit(0);
   };
   process.once("SIGINT", () => void shutdown("SIGINT"));

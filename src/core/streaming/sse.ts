@@ -1,11 +1,23 @@
 import type { ServerResponse } from "node:http";
 
+/** Buffered output beyond this is written at once instead of at the end of the event-loop turn. */
+const FLUSH_BYTES = 64 * 1024;
+
 /**
  * Minimal SSE writer over a raw Node response. Respects backpressure and never
  * throws after the client has gone away.
+ *
+ * Events sent in the same event-loop turn (typically every token parsed from one upstream
+ * network read) are written to the socket together, at the end of the turn, instead of one
+ * write per token. Nothing waits for a timer: the turn ends as soon as Routy waits for the
+ * upstream again. send() resolves at once unless the socket is backpressured, in which case
+ * it waits for 'drain' (or 'close').
  */
 export class SseWriter {
   private closed = false;
+  private buffer = "";
+  private scheduled = false;
+  private drainWait: Promise<void> | null = null;
 
   constructor(private readonly res: ServerResponse) {
     res.on("close", () => {
@@ -29,16 +41,35 @@ export class SseWriter {
     this.res.flushHeaders();
   }
 
-  /** Write one `data:` event. Resolves when the socket can take more data. */
+  /** Queue one `data:` event. Resolves when the socket can take more data. */
   async send(payload: object | string): Promise<void> {
     if (this.isClosed) return;
-    const data = typeof payload === "string" ? payload : JSON.stringify(payload);
-    const ok = this.res.write(`data: ${data}\n\n`);
-    if (!ok && !this.isClosed) {
-      await new Promise<void>((resolve) => {
+    this.buffer += `data: ${typeof payload === "string" ? payload : JSON.stringify(payload)}\n\n`;
+    if (this.buffer.length >= FLUSH_BYTES) this.flush();
+    else if (!this.scheduled) {
+      this.scheduled = true;
+      setImmediate(() => {
+        this.scheduled = false;
+        this.flush();
+      });
+    }
+    if (this.drainWait) await this.drainWait;
+  }
+
+  private flush(): void {
+    if (this.buffer === "") return;
+    if (this.isClosed) {
+      this.buffer = "";
+      return;
+    }
+    const ok = this.res.write(this.buffer);
+    this.buffer = "";
+    if (!ok && !this.isClosed && !this.drainWait) {
+      this.drainWait = new Promise<void>((resolve) => {
         const done = () => {
           this.res.off("drain", done);
           this.res.off("close", done);
+          this.drainWait = null;
           resolve();
         };
         this.res.once("drain", done);
@@ -49,6 +80,7 @@ export class SseWriter {
 
   end(): void {
     if (this.isClosed) return;
+    this.flush();
     this.closed = true;
     this.res.end();
   }
