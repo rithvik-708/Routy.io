@@ -123,12 +123,22 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `ROUTY_API_KEY` | required | Client credential (Bearer token). Separate from provider keys. |
 | `TELEMETRY_SINK` | `postgres` | `postgres` persists telemetry; `log` writes it to logs only |
 | `DATABASE_URL` | required for postgres sink | Telemetry database |
+| `DATABASE_POOL_MAX` | `10` | Connections for the request path (session lookups and saves, telemetry writes) |
+| `DATABASE_STATEMENT_TIMEOUT_MS` | `15000` | Server-side `statement_timeout` on that pool (`0` = none) |
+| `DATABASE_ANALYTICS_POOL_MAX` | `2` | Separate pool for the routing stats refresh and `/v1/analytics/*`, so heavy reads can't starve the request path |
+| `DATABASE_ANALYTICS_STATEMENT_TIMEOUT_MS` | `30000` | `statement_timeout` on the analytics pool |
+| `TELEMETRY_MAX_PENDING` | `5000` | Telemetry writes held in memory while the database is slow; beyond it records are dropped and counted (logged at most every 10 s) |
+| `TELEMETRY_RETENTION_DAYS` | `30` | `inference_requests` and `routing_decisions` rows older than this are deleted hourly, in small batches. `0` keeps everything |
 | `NVIDIA_NIM_API_KEY` / `NVIDIA_NIM_BASE_URL` | – / hosted NIM | NVIDIA NIM provider (hosted or self-hosted) |
 | `OPENAI_API_KEY` / `OPENAI_BASE_URL` | – / api.openai.com | Generic OpenAI-compatible provider (OpenAI, OpenRouter, vLLM, …) |
 | `OPENAI_MAX_TOKENS_FIELD` | `max_completion_tokens` | Use `max_tokens` for servers that do not know the newer field |
 | `MODELS_CONFIG_PATH` | `config/models.json` | Model registry file |
 | `REQUEST_TIMEOUT_MS` | `60000` | Default upstream timeout. Non-streaming: total time. Streaming: time to the first body byte (headers included), then the max gap between chunks. Models can override it (see Models) |
 | `MAX_RETRIES` | `0` | Retries (0–3) for non-streaming requests on 429/5xx/network errors |
+| `NVIDIA_NIM_MAX_RPM` | `40` | Requests per minute Routy starts toward NIM (one API key carries every NIM model). `0` = unlimited |
+| `NVIDIA_NIM_MAX_CONCURRENT` | `8` | NIM calls in flight at once (a stream counts until it ends). `0` = unlimited |
+| `OPENAI_MAX_RPM`, `OPENAI_MAX_CONCURRENT` | `0` | The same limits for the OpenAI-compatible provider. `0` = unlimited |
+| `PROVIDER_QUEUE_TIMEOUT_MS` | `20000` | A request over a provider's limits waits this long in Routy's queue, then gets `429 provider_rate_limited` with `Retry-After` |
 | `LOG_LEVEL`, `LOG_PRETTY` | `info`, `false` | Structured logging (pino) |
 | `LOG_REQUEST_CONTENT` | `false` | Debug only: log prompts at debug level. Never stored in the database |
 | `ROUTING_CONFIG_PATH` | `config/routing.json` | Routing engine config (strategies, policy, weights, tiers) |

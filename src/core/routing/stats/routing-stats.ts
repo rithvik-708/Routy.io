@@ -55,6 +55,11 @@ export interface StatsObservation {
   success: boolean;
   /** The failure was the provider's fault (counts against success rate). */
   providerFailure: boolean;
+  /**
+   * The call failed on a provider timeout. Its elapsed time is a latency sample (a model
+   * that times out is slow, not just unreliable); other failures' times are not.
+   */
+  timedOut?: boolean;
   latencyMs: number;
   ttftMs: number | null;
   generationMs: number | null;
@@ -83,13 +88,16 @@ export interface RoutingStatsSource {
 
 export const outputKey = (modelId: string, category: string) => `${modelId}|${category}`;
 
-/** Provider-attributable error codes (client errors and cancellations are excluded). */
+/**
+ * Provider-attributable error codes (client errors and cancellations are excluded).
+ * provider_rate_limited is not one: a 429 is per API key, says nothing about the model,
+ * and must not lower its success rate.
+ */
 export const PROVIDER_FAILURE_CODES: ReadonlySet<string> = new Set([
   "provider_timeout",
   "provider_unavailable",
   "provider_bad_response",
   "provider_network_error",
-  "provider_rate_limited",
   "provider_authentication_failed",
   "provider_model_not_found",
 ]);
@@ -168,7 +176,7 @@ export class InMemoryRoutingStats implements RoutingStatsSource {
       const obs = all.filter((o) => o.timestamp >= cutoff);
       if (obs.length === 0) continue;
       const ok = obs.filter((o) => o.success);
-      const lat = ok.map((o) => o.latencyMs).sort((a, b) => a - b);
+      const lat = obs.filter((o) => o.success || o.timedOut).map((o) => o.latencyMs).sort((a, b) => a - b);
       const ttft = ok.flatMap((o) => (o.ttftMs !== null ? [o.ttftMs] : [])).sort((a, b) => a - b);
       const tps = ok
         .flatMap((o) =>

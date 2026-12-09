@@ -188,6 +188,30 @@ describe("SessionManager lifecycle", () => {
     expect(await mgr.begin(ref("new"), begin)).toMatchObject({ ok: false, reason: "capacity" });
   });
 
+  it("deletes ended sessions past retention from the sweeper, at most once per cleanup interval (D-18)", async () => {
+    const endedSession = async (mgr: SessionManager, clock: { t: number }, id: string) => {
+      const a = await mgr.begin(ref(id), begin);
+      if (!a.ok) throw new Error("expected ok");
+      mgr.recordTurn(a.lease, turn());
+      clock.t += 2_000;
+      await mgr.sweep(); // expires it (and runs the first cleanup, which finds nothing old enough)
+      await mgr.flush();
+    };
+
+    const daily = manager({ config: { idleTimeoutMs: 1_000, retentionDays: 30, cleanupIntervalMs: 86_400_000 } });
+    await endedSession(daily.mgr, daily.clock, "sess-1");
+    expect(daily.store.rows.get("sess-1")!.status).toBe("expired");
+    daily.clock.t += 31 * 86_400_000;
+    await daily.mgr.sweep();
+    expect(daily.store.rows.size).toBe(0);
+
+    const rare = manager({ config: { idleTimeoutMs: 1_000, retentionDays: 30, cleanupIntervalMs: 365 * 86_400_000 } });
+    await endedSession(rare.mgr, rare.clock, "sess-2");
+    rare.clock.t += 31 * 86_400_000;
+    await rare.mgr.sweep(); // past retention, but the last cleanup was less than an interval ago
+    expect(rare.store.rows.has("sess-2")).toBe(true);
+  });
+
   it("does not count client disconnects as errors", async () => {
     const { mgr } = manager();
     const a = await mgr.begin(ref(), begin);

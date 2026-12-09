@@ -107,6 +107,8 @@ export class SessionManager {
   private consecutiveStoreFailures = 0;
   private breakerOpenUntil = 0;
   private sweeper: NodeJS.Timeout | null = null;
+  /** When ended sessions were last deleted (cleanup runs from the sweeper about once a day). */
+  private lastCleanupAt = 0;
 
   constructor(
     private readonly opts: {
@@ -467,6 +469,15 @@ export class SessionManager {
       stored = await this.opts.store.expireIdle(new Date(now - this.opts.config.idleTimeoutMs), new Date(now));
     } catch (err) {
       this.opts.logger.warn({ err }, "session sweep failed");
+    }
+    if (now - this.lastCleanupAt >= this.opts.config.cleanupIntervalMs) {
+      this.lastCleanupAt = now;
+      try {
+        const deleted = await this.cleanup();
+        if (deleted > 0) this.opts.logger.info({ deleted, retentionDays: this.opts.config.retentionDays }, "deleted ended sessions past retention");
+      } catch (err) {
+        this.opts.logger.warn({ err }, "session cleanup failed");
+      }
     }
     return { cached, stored };
   }

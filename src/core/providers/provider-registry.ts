@@ -43,6 +43,7 @@ export function createProviderRegistryFromEnv(env: Env): ProviderRegistry {
         apiKey: env.NVIDIA_NIM_API_KEY,
         baseUrl: env.NVIDIA_NIM_BASE_URL,
         timeoutMs: env.REQUEST_TIMEOUT_MS,
+        limits: { requestsPerMinute: env.NVIDIA_NIM_MAX_RPM, maxConcurrent: env.NVIDIA_NIM_MAX_CONCURRENT, queueTimeoutMs: env.PROVIDER_QUEUE_TIMEOUT_MS },
       }),
     );
   }
@@ -55,6 +56,7 @@ export function createProviderRegistryFromEnv(env: Env): ProviderRegistry {
         timeoutMs: env.REQUEST_TIMEOUT_MS,
         supportsStreamUsage: true,
         maxTokensField: env.OPENAI_MAX_TOKENS_FIELD,
+        limits: { requestsPerMinute: env.OPENAI_MAX_RPM, maxConcurrent: env.OPENAI_MAX_CONCURRENT, queueTimeoutMs: env.PROVIDER_QUEUE_TIMEOUT_MS },
       }),
     );
   }
