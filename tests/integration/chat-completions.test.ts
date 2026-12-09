@@ -196,9 +196,12 @@ describe("provider failures", () => {
     expect(nim.status).toBe("down");
     expect(health.status).toBe("degraded");
     upstream.setHandlers((_r, res) => sendJson(res, 200, completion({})));
+    const nimStatus = async () => ((await (await fetch(`${app.baseUrl}/health`)).json()) as any).providers.find((p: { id: string }) => p.id === "nvidia-nim").status;
     await (await post(app, hello)).text();
-    const after = await (await fetch(`${app.baseUrl}/health`)).json() as any;
-    expect(after.providers.find((p: { id: string }) => p.id === "nvidia-nim").status).toBe("healthy");
+    // One success ends the outage, but most recent calls still failed: degraded until the window clears.
+    expect(await nimStatus()).toBe("degraded");
+    for (let i = 0; i < 5; i++) await (await post(app, hello)).text();
+    expect(await nimStatus()).toBe("healthy");
   });
 });
 
@@ -256,6 +259,16 @@ describe("streaming", () => {
     await settled(app);
     // Usage is still captured for telemetry.
     expect(app.memory!.records[0]!.usage.source).toBe("provider");
+  });
+
+  it("passes the upstream's Retry-After on to the client on a 429 (R-16)", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 429, { error: { message: "slow down" } }, { "retry-after": "7" }));
+    const res = await post(app, hello);
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("7");
+    await settled(app);
+    // A 429 is backpressure on the key, not a broken model.
+    expect(app.modelHealth.get("nim-test")?.status ?? "unknown").not.toMatch(/down|degraded/);
   });
 
   it("returns a normal HTTP error when the upstream fails before streaming starts", async () => {
