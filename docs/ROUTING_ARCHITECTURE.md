@@ -97,6 +97,7 @@ The optional research predictor is the only async step.
    - `context_window_exceeded`, `provider_excluded`, `model_excluded`
    - `cost_unknown_under_cost_constraint`, `cost_exceeds_limit`, `latency_exceeds_limit`, `quality_below_minimum`
 5. **Estimates** for each eligible candidate:
+   - **Latency:** time to first token plus expected output tokens ÷ the model's median decode rate. Time to first token comes from a per-model fit `intercept + perInputToken × input tokens`, made over successful streamed calls with provider-reported input tokens. Prefill grows with the prompt, so a 100k-token agent turn and a short title request get different estimates. The fit is used when it has `stats.minSamples` points and a positive slope; otherwise the median time to first token is used. Each candidate reports the prompt-size part as `latencyInputTermMs` (visible in `/v1/routing/explain`), and `/v1/routing/models` shows the fit as `latency.ttft_by_input`.
    - **Output length:** a category × complexity table (`heuristic`), or the per-model × category history once there are enough samples (`historical`). It is capped by `max_tokens` and carries lower and upper bounds.
    - **Cost:** `input/1e6 × price_in + output/1e6 × price_out`, with a range. If a model has no pricing, its cost is **unknown**. It is never 0.
    - **Latency:** `TTFT p50 + tokens / decode throughput` from precomputed history, or the historical p50, or the configured fallback, and the source is recorded. Degraded and down health apply multiplicative penalties.
