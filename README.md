@@ -123,6 +123,7 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `ROUTY_API_KEY` | required | Client credential (Bearer token). Separate from provider keys. |
 | `TELEMETRY_SINK` | `postgres` | `postgres` persists telemetry; `log` writes it to logs only |
 | `DATABASE_URL` | required for postgres sink | Telemetry database |
+| `TELEMETRY_RETENTION_DAYS` | `30` | `inference_requests` and `routing_decisions` rows older than this are deleted hourly, in small batches. `0` keeps everything |
 | `NVIDIA_NIM_API_KEY` / `NVIDIA_NIM_BASE_URL` | – / hosted NIM | NVIDIA NIM provider (hosted or self-hosted) |
 | `OPENAI_API_KEY` / `OPENAI_BASE_URL` | – / api.openai.com | Generic OpenAI-compatible provider (OpenAI, OpenRouter, vLLM, …) |
 | `OPENAI_MAX_TOKENS_FIELD` | `max_completion_tokens` | Use `max_tokens` for servers that do not know the newer field |
