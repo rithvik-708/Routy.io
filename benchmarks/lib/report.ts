@@ -317,6 +317,8 @@ export interface ReportMeta {
   datasetVersion: string;
   split: string;
   runs: number;
+  /** Sessions run at once (--concurrency); absent in runs made before it existed (= 1). */
+  concurrency?: number;
   startedAt: string;
   finishedAt: string;
   gitSha: string;
@@ -358,6 +360,9 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
     L.push(
       `- Cut-off replies: \`--on-truncation ${meta.onTruncation}\` (${meta.onTruncation === "continue" ? "the agent is asked to continue; the turn counts against the turn limit" : "the session ends as incomplete_length"}). Runs with different policies are not comparable.`,
     );
+  L.push(
+    `- Concurrency: ${meta.concurrency ?? 1} session(s) at once${(meta.concurrency ?? 1) > 1 ? " (never two on the same fixed model or of the same routed strategy; the infrastructure-error guard is global)" : ""}`,
+  );
   if (meta.limits)
     L.push(
       `- Limits: per-request client timeout ${meta.limits.requestTimeoutMs / 1000} s for every strategy and model (${meta.limits.clientRetries} client retries; timeouts ${meta.limits.timeoutsRetried ? "are" : "are not"} retried); requests over ${meta.limits.slowRequestThresholdMs / 1000} s are reported separately; session budget: ${meta.limits.sessionBudget}`,
