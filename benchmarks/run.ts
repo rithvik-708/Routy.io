@@ -24,7 +24,15 @@
  *   --timeout-ms N                 per-request client timeout, same for every strategy and model (default 600000;
  *                                  the v2 dev run of 2026-12-07 used 300000). Timeouts are not retried.
  *   --write-quality-scores         dev split only: write config/quality-scores.json from fixed runs
- *   --resume <dir>                 continue a previous run directory (completed non-error runs are kept;
+ *   --infra-retries N              re-attempt a session that ended in an infrastructure error N more times at the
+ *                                  end of the run (default 1); only its latest attempt is scored
+ *   --infra-retry-cooldown-ms MS   wait before each re-attempt round (default 300000)
+ *   --infra-pause-after N          pause after N consecutive infrastructure errors (default 3; 0 = never)
+ *   --infra-pause-ms MS            length of such a pause (default 600000)
+ *   --infra-max-pause-ms MS        stop cleanly (exit code 3) once pauses would exceed this (default 3600000);
+ *                                  continue the run later with --resume
+ *   --resume <dir>                 continue a previous run directory (sessions whose latest attempt was scored are kept,
+ *                                  errored ones run again as a new attempt;
  *                                  it must use the same --on-truncation policy and --toolset)
  *   --toolset edit|write-only      v2 agent tools: edit (default) adds edit_file (exact-text edits); write-only is the
  *                                  committed results' tool set (whole-file write_file). v1 keeps its own tools.
@@ -54,6 +62,7 @@ import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord
 import { redactLocalPaths } from "./lib/redact.js";
 import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf, qualityToolsetConflict, toolsetConflict, truncationPolicyConflict } from "./lib/report-v2.js";
 import { phaseOutcomes } from "./lib/phases.js";
+import { DEFAULT_INFRA_POLICY, fmtDuration, runPlan, summarizeInfra, type InfraPolicy } from "./lib/infra-policy.js";
 import { createWorkspace } from "./lib/sandbox.js";
 import { estimateMissingUsage, sumEstimates } from "./lib/token-estimate.js";
 import { artifactFileName, shouldSaveArtifact, workspaceDiff, writeSessionArtifact, type ArtifactsMode, type SessionArtifact } from "./lib/session-artifacts.js";
@@ -73,6 +82,12 @@ const { values: args } = parseArgs({
     tasks: { type: "string" },
     runs: { type: "string", default: "1" },
     "pause-ms": { type: "string", default: "30000" },
+    // Issue #12: infrastructure-error policy (see lib/infra-policy.ts).
+    "infra-retries": { type: "string", default: String(DEFAULT_INFRA_POLICY.retries) },
+    "infra-retry-cooldown-ms": { type: "string", default: String(DEFAULT_INFRA_POLICY.retryCooldownMs) },
+    "infra-pause-after": { type: "string", default: String(DEFAULT_INFRA_POLICY.pauseAfter) },
+    "infra-pause-ms": { type: "string", default: String(DEFAULT_INFRA_POLICY.pauseMs) },
+    "infra-max-pause-ms": { type: "string", default: String(DEFAULT_INFRA_POLICY.maxPauseMs) },
     "timeout-ms": { type: "string", default: String(DEFAULT_REQUEST_TIMEOUT_MS) },
     "write-quality-scores": { type: "boolean", default: false },
     resume: { type: "string" },
@@ -101,6 +116,18 @@ const adminKey = process.env["ROUTY_ADMIN_API_KEY"] ?? apiKey;
 const baseUrl = (process.env["ROUTY_BASE_URL"] ?? `http://127.0.0.1:${process.env["PORT"] ?? 4000}`).replace(/\/+$/, "");
 const runs = Math.max(1, Number(args.runs));
 const pauseMs = Math.max(0, Number(args["pause-ms"]));
+const intFlag = (name: string, min: number, max: number): number => {
+  const v = Number(args[name as keyof typeof args]);
+  if (!Number.isInteger(v) || v < min || v > max) throw new Error(`--${name} must be an integer between ${min} and ${max}`);
+  return v;
+};
+const infraPolicy: InfraPolicy = {
+  retries: intFlag("infra-retries", 0, 5),
+  retryCooldownMs: intFlag("infra-retry-cooldown-ms", 0, 3_600_000),
+  pauseAfter: intFlag("infra-pause-after", 0, 1_000),
+  pauseMs: intFlag("infra-pause-ms", 0, 3_600_000),
+  maxPauseMs: intFlag("infra-max-pause-ms", 0, 24 * 3_600_000),
+};
 const split = args.split as "dev" | "holdout" | "all";
 if (!["dev", "holdout", "all"].includes(split)) throw new Error("--split must be dev, holdout or all");
 if (args["write-quality-scores"] && split !== "dev") throw new Error("--write-quality-scores only works on the dev split (never tune on holdout)");
@@ -230,7 +257,8 @@ async function main() {
   // Report every conflict at once, so fixing one flag does not just reveal the next.
   const conflict = V2 ? [truncationPolicyConflict(previous, onTruncation), toolsetConflict(previous, toolset)].filter(Boolean).join("; ") || null : null;
   if (conflict) throw new Error(`--resume ${outDir}: ${conflict}`);
-  const done = new Map(previous.filter((r) => r.status !== "error").map((r) => [`${r.strategy}|${r.taskId}|${r.run}`, r]));
+  // The latest previous attempt per session (runs.jsonl is append-only, so the last line wins).
+  const priorLatest = new Map(previous.map((r) => [`${r.strategy}|${r.taskId}|${r.run}`, r]));
   // Attempts per key (a resumed, previously errored run gets a NEW session id: no inherited anchor or failure streak).
   const attempts = new Map<string, number>();
   for (const r of previous) attempts.set(`${r.strategy}|${r.taskId}|${r.run}`, (attempts.get(`${r.strategy}|${r.taskId}|${r.run}`) ?? 0) + 1);
@@ -261,10 +289,11 @@ async function main() {
   }
 
   // Run plan.
-  type Job = { strategy: string; task: BenchTask; run: number };
+  type Job = { strategy: string; task: BenchTask; run: number; key: string };
+  const job = (strategy: string, task: BenchTask, run: number): Job => ({ strategy, task, run, key: `${strategy}|${task.id}|${run}` });
   const jobs: Job[] = [];
   if (order === "blocks") {
-    for (const strategy of strategies) for (let run = 1; run <= runs; run++) for (const task of tasks) jobs.push({ strategy, task, run });
+    for (const strategy of strategies) for (let run = 1; run <= runs; run++) for (const task of tasks) jobs.push(job(strategy, task, run));
   } else {
     const rand = mulberry32(Number(args.seed));
     for (let run = 1; run <= runs; run++)
@@ -274,26 +303,18 @@ async function main() {
           const j = Math.floor(rand() * (i + 1));
           [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
         }
-        for (const strategy of shuffled) jobs.push({ strategy, task, run });
+        for (const strategy of shuffled) jobs.push(job(strategy, task, run));
       }
   }
 
   const startedAt = new Date().toISOString();
-  const records: RunRecord[] = [];
   let prevStrategy: string | null = null;
-  for (const { strategy, task, run } of jobs) {
-    if (order === "blocks" && prevStrategy !== null && prevStrategy !== strategy && pauseMs > 0) await sleep(pauseMs);
-    prevStrategy = strategy;
-    const key = `${strategy}|${task.id}|${run}`;
-    const prior = done.get(key);
-    if (prior) {
-      records.push(prior);
-      continue;
-    }
-    const attempt = (attempts.get(key) ?? 0) + 1;
+  // One attempt of one session: run, persist, log. The infra-error policy decides what runs when.
+  const runAttempt = async ({ strategy, task, run, key }: Job, attempt: number): Promise<RunRecord> => {
+    attempts.set(key, attempt);
     const sessionId = V2 ? sessionIdFor(runTag, strategy, task.id, run, attempt) : null;
     const one = await runOne(strategy, task, run, classification.get(task.id), pricing, sessionId);
-    const rec = redactRecord(one.rec);
+    const rec: RunRecord = { ...redactRecord(one.rec), attempt };
     if (shouldSaveArtifact(artifactsMode, rec.status)) {
       try {
         rec.artifact = writeSessionArtifact(outDir, artifactFileName(strategy, task.id, run, attempt), { ...one.artifact, record: rec });
@@ -301,13 +322,33 @@ async function main() {
         console.warn(`  could not save the session artifact: ${(err as Error).message}`);
       }
     }
-    records.push(rec);
     appendFileSync(jsonl, JSON.stringify(rec) + "\n");
     const models = [...new Set(rec.modelPerTurn.filter(Boolean))].join("→") || "–";
     console.log(
-      `[${strategy}] ${task.id} run ${run}: ${rec.status}${rec.failureKind ? `/${rec.failureKind}` : ""} (${models}, ${((rec.wallMs ?? rec.latencyMs) / 1000).toFixed(1)} s, ${rec.turns} turns${rec.retries ? `, ${rec.retries} retries` : ""}) ${rec.status === "passed" ? "" : rec.detail.slice(0, 100)}`,
+      `[${strategy}] ${task.id} run ${run}${attempt > 1 ? ` (attempt ${attempt})` : ""}: ${rec.status}${rec.failureKind ? `/${rec.failureKind}` : ""} (${models}, ${((rec.wallMs ?? rec.latencyMs) / 1000).toFixed(1)} s, ${rec.turns} turns${rec.retries ? `, ${rec.retries} retries` : ""}) ${rec.status === "passed" ? "" : rec.detail.slice(0, 100)}`,
     );
-  }
+    return rec;
+  };
+  const plan = await runPlan(jobs, {
+    prior: priorLatest,
+    nextAttempt: (key) => (attempts.get(key) ?? 0) + 1,
+    run: runAttempt,
+    beforeJob: async ({ strategy }) => {
+      if (order === "blocks" && prevStrategy !== null && prevStrategy !== strategy && pauseMs > 0) await sleep(pauseMs);
+      prevStrategy = strategy;
+    },
+    policy: infraPolicy,
+    sleep,
+    log: (msg) => console.log(`[infra] ${msg}`),
+  });
+  // Scored records: each session's latest attempt, in plan order (sessions not reached are absent).
+  const records: RunRecord[] = jobs.flatMap((j) => (plan.latest.has(j.key) ? [plan.latest.get(j.key)!] : []));
+  const planKeys = new Set(jobs.map((j) => j.key));
+  const infra = summarizeInfra(
+    [...previous.filter((r) => planKeys.has(`${r.strategy}|${r.taskId}|${r.run}`)), ...plan.ran],
+    records.filter((r) => r.failureKind !== "eval_error"),
+    { policy: infraPolicy, pauses: plan.pauses, stopped: plan.stopped },
+  );
 
   await enrichFromDatabase(records);
 
@@ -364,6 +405,7 @@ async function main() {
     node: process.version,
     notes,
     ...(V2 ? { onTruncation, toolset } : {}),
+    infra,
     limits: {
       requestTimeoutMs,
       clientRetries: CLIENT_RETRIES,
@@ -380,6 +422,14 @@ async function main() {
   for (const s of summaries) console.log(`  ${s.strategy.padEnd(34)} pass ${(s.passRate * 100).toFixed(1)}%  p95 ${s.latencyP95Ms ? (s.latencyP95Ms / 1000).toFixed(1) : "–"} s  errors ${s.error}`);
   if (oracle) console.log(`  ${"oracle (hindsight)".padEnd(34)} pass ${(oracle.passRate * 100).toFixed(1)}%`);
 
+  if (plan.stopped) {
+    console.log(
+      `\nThe run STOPPED EARLY: infrastructure errors outlasted ${fmtDuration(infraPolicy.maxPauseMs)} of pauses (${plan.stopped.notRun} session(s) not run, ${plan.stopped.pendingRetries} with an infrastructure error). Continue it later with:\n  pnpm bench <same flags> --resume ${outDir}`,
+    );
+    if (args["write-quality-scores"]) console.log("Quality scores were NOT written: the run is incomplete.");
+    process.exitCode = 3;
+    return;
+  }
   if (args["write-quality-scores"]) writeQualityScores(scored, manifest.version, gitSha, qualityPath, args.merge, V2 ? toolset : null);
 }
 
