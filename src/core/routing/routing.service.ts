@@ -343,7 +343,12 @@ export class RoutingService {
     const ctx = lease ? buildSessionContext(lease, resolved.affinity) : null;
     if (session) session.context = ctx;
     try {
-      const decision = await this.deps.engine.decide(this.toRoutingRequest(input, resolved, ctx), { mode: "intelligent", strategy: resolved.strategy, decisionId });
+      const decision = await this.deps.engine.decide(this.toRoutingRequest(input, resolved, ctx), {
+        mode: "intelligent",
+        strategy: resolved.strategy,
+        decisionId,
+        claimProbes: true,
+      });
       if (session && decision.taskPhase) session.phase = decision.taskPhase.phase;
       if (session && decision.session) {
         session.action = decision.session.action;
@@ -357,11 +362,17 @@ export class RoutingService {
           });
         }
       }
-      const models = decision.ranking.flatMap((id) => {
-        const m = this.deps.models.find(id);
-        return m ? [m] : [];
-      });
-      return { decision, models: models.slice(0, maxModels), routingError: null };
+      const models = decision.ranking
+        .flatMap((id) => {
+          const m = this.deps.models.find(id);
+          return m ? [m] : [];
+        })
+        .slice(0, maxModels);
+      // A probe claimed for a recovering model this request will not try goes back.
+      for (const id of decision.probeClaims ?? []) {
+        if (!models.some((m) => m.id === id)) this.deps.engine.releaseProbe(id);
+      }
+      return { decision, models, routingError: null };
     } catch (err) {
       if (err instanceof NoEligibleModelError) {
         const routyErr = this.refusalError(err);

@@ -298,4 +298,6 @@ export interface RoutingDecision {
   taskPhase?: TaskPhaseResult;
   /** Phase 3: what session affinity did (absent for request-level routing). */
   session?: SessionRoutingOutcome;
+  /** Recovering models whose single half-open probe this decision claimed (executing decisions only). */
+  probeClaims?: string[];
 }
