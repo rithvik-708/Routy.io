@@ -87,9 +87,10 @@ export class PostgresRoutingStats implements RoutingStatsSource {
              -- cut-off replies (isCutOffReply); rows written before request_had_tools existed are NULL and not counted
              count(*) filter (where status = 'success' and request_had_tools)::int as agent_ok,
              count(*) filter (where status = 'success' and request_had_tools and finish_reason = 'length' and tool_call_count = 0)::int as cut_off,
-             avg(latency_ms) filter (where status = 'success')::float8 as avg_lat,
-             (percentile_cont(0.5) within group (order by latency_ms) filter (where status = 'success'))::float8 as p50,
-             (percentile_cont(0.95) within group (order by latency_ms) filter (where status = 'success'))::float8 as p95,
+             -- latency: successes and provider timeouts (a model that times out is slow, not only unreliable)
+             avg(latency_ms) filter (where status = 'success' or error_code = 'provider_timeout')::float8 as avg_lat,
+             (percentile_cont(0.5) within group (order by latency_ms) filter (where status = 'success' or error_code = 'provider_timeout'))::float8 as p50,
+             (percentile_cont(0.95) within group (order by latency_ms) filter (where status = 'success' or error_code = 'provider_timeout'))::float8 as p95,
              (percentile_cont(0.5) within group (order by ttft_ms) filter (where status = 'success' and ttft_ms is not null))::float8 as ttft,
              -- decode throughput: tokens after the first one arrived (streamed calls only), so TTFT is not counted twice
              (percentile_cont(0.5) within group (order by output_tokens * 1000.0 / (latency_ms - ttft_ms))
@@ -129,6 +130,8 @@ export class PostgresRoutingStats implements RoutingStatsSource {
              (step->>'errorCode') = ${LENGTH_TRUNCATION_CODE} as cut_off, count(*)::int as n
       from routing_decisions rd, jsonb_array_elements(rd.fallback_chain) as step
       where rd.created_at > now() - make_interval(secs => ${secs})
+        -- a 429 is per API key, not evidence about the model
+        and (step->>'errorKind') is distinct from 'rate_limit'
       group by 1, 2, 3`;
     const fallbackFailures = new Map<string, number>();
     const discardedByModel = new Map<string, number>();

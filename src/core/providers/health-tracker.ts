@@ -10,6 +10,8 @@ export interface ProviderHealthSnapshot {
   lastSuccessAt: string | null;
   lastFailureAt: string | null;
   lastErrorKind: ProviderErrorKind | null;
+  /** Share of failures among the last few calls; null until there are enough of them. */
+  recentFailureRate: number | null;
   /**
    * Times in a row the target was marked down without a success in between: 1 on the
    * first trip, +1 for each failed half-open probe. Lengthens the cooldown.
@@ -19,17 +21,27 @@ export interface ProviderHealthSnapshot {
   probeInFlight: boolean;
 }
 
-/** Failures that say something about the provider (not about the client's request). */
+/**
+ * Failures that say something about the provider (not about the client's request).
+ * rate_limit is not one: a 429 is backpressure on the API key, not a broken model.
+ */
 const HEALTH_RELEVANT: ReadonlySet<ProviderErrorKind> = new Set([
   "auth",
-  "rate_limit",
   "timeout",
   "unavailable",
   "bad_response",
   "network",
 ]);
 
-type State = Omit<ProviderHealthSnapshot, "probeInFlight"> & {
+/** Outcomes kept per target for the windowed failure rate. */
+const RECENT_WINDOW = 10;
+/** Outcomes needed before the windowed failure rate counts. */
+const RECENT_MIN = 6;
+/** Windowed failure rate at which a target is down (after a failure) or degraded (after a success). */
+const RECENT_FAILURE_LIMIT = 0.5;
+
+type State = Omit<ProviderHealthSnapshot, "recentFailureRate" | "probeInFlight"> & {
+  recent: boolean[];
   /** When the current half-open probe was claimed (ms), or null. */
   probeClaimedAt: number | null;
   probeTtlMs: number;
@@ -37,8 +49,11 @@ type State = Omit<ProviderHealthSnapshot, "probeInFlight"> & {
 
 /**
  * Passive provider health derived from live traffic. No background polling.
- * healthy: last call succeeded (or no failures yet); degraded: 1-2 consecutive
- * failures; down: >= downThreshold consecutive failures. One success resets it.
+ *   down:     >= downThreshold consecutive failures, or at least half of the last
+ *             RECENT_WINDOW calls failed (a model failing every other request is down too);
+ *   degraded: 1-2 consecutive failures, or a success while the recent failure rate is
+ *             still at the limit;
+ *   healthy:  otherwise.
  *
  * Recovery: routing excludes a down model during a cooldown, then lets ONE probe request
  * through at a time (claimProbe). A failed probe adds a trip, which lengthens the next
@@ -64,6 +79,7 @@ export class ProviderHealthTracker {
         lastFailureAt: null,
         lastErrorKind: null,
         trips: 0,
+        recent: [],
         probeClaimedAt: null,
         probeTtlMs: 0,
       });
@@ -76,7 +92,9 @@ export class ProviderHealthTracker {
     s.consecutiveFailures = 0;
     s.totalSuccesses += 1;
     s.lastSuccessAt = new Date(this.now()).toISOString();
-    s.status = "healthy";
+    pushOutcome(s, false);
+    const rate = failureRate(s);
+    s.status = rate !== null && rate >= RECENT_FAILURE_LIMIT ? "degraded" : "healthy";
     s.trips = 0;
     s.probeClaimedAt = null;
   }
@@ -92,7 +110,9 @@ export class ProviderHealthTracker {
     s.lastFailureAt = new Date(this.now()).toISOString();
     s.lastErrorKind = kind;
     s.probeClaimedAt = null;
-    s.status = s.consecutiveFailures >= this.downThreshold ? "down" : "degraded";
+    pushOutcome(s, true);
+    const rate = failureRate(s);
+    s.status = s.consecutiveFailures >= this.downThreshold || (rate !== null && rate >= RECENT_FAILURE_LIMIT) ? "down" : "degraded";
     // A request already in flight when the model went down is not a probe: only a failed
     // probe lengthens the cooldown.
     if (s.status === "down" && !wasDown) s.trips = 1;
@@ -132,7 +152,17 @@ export class ProviderHealthTracker {
   }
 
   private snapshotOf(s: State): ProviderHealthSnapshot {
-    const { probeClaimedAt: _c, probeTtlMs: _t, ...rest } = s;
-    return { ...rest, probeInFlight: this.probeActive(s) };
+    const { recent: _recent, probeClaimedAt: _c, probeTtlMs: _t, ...rest } = s;
+    return { ...rest, recentFailureRate: failureRate(s), probeInFlight: this.probeActive(s) };
   }
+}
+
+function pushOutcome(s: State, failed: boolean): void {
+  s.recent.push(failed);
+  if (s.recent.length > RECENT_WINDOW) s.recent.shift();
+}
+
+function failureRate(s: State): number | null {
+  if (s.recent.length < RECENT_MIN) return null;
+  return s.recent.filter(Boolean).length / s.recent.length;
 }

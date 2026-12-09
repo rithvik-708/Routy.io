@@ -38,8 +38,9 @@ const FALLBACK_KINDS: ReadonlySet<ProviderErrorKind> = new Set([
 
 export function isFallbackEligible(err: unknown, from: ModelConfig, to: ModelConfig): err is ProviderError {
   if (!(err instanceof ProviderError) || !FALLBACK_KINDS.has(err.kind)) return false;
-  // Rejected credentials affect every model of that provider.
-  if (err.kind === "auth" && from.providerId === to.providerId) return false;
+  // Rejected credentials and rate limits are per API key: they affect every model of that
+  // provider, so trying a sibling model would only send more calls to a key that is already limited.
+  if ((err.kind === "auth" || err.kind === "rate_limit") && from.providerId === to.providerId) return false;
   return true;
 }
 

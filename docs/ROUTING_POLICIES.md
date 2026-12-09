@@ -56,8 +56,8 @@ A client that prefers availability can opt in per request:
 ```
 
 - The listed models are tried in order, under the same rules as automatic fallback: only on
-  provider failures **before any response bytes** (unavailable, timeout, rate limit, network,
-  bad response, model not found, and auth on another provider), never after a stream has
+  provider failures **before any response bytes** (unavailable, timeout, network, bad
+  response, model not found, and auth or rate limit on another provider), never after a stream has
   started, never when the provider rejected the request itself, never after the client left.
 - The response's `model` and `x-routy-model` name the model that served it. Telemetry keeps
   `requested_model` and records the list and the chain in `metadata.fallback`. A failed attempt
@@ -116,7 +116,7 @@ Ties are broken by known cost first, then estimated latency, then model id.
 For each candidate:
 
 ```
-utility =  wq · mult[complexity] · quality
+utility =  wq · mult[complexity] · quality · successRate
          − wc · normCost              (dropped if no candidate has known pricing)
          − unknownCostPenalty         (only if some candidates have known cost and this one doesn't)
          − wl · normLatency
@@ -126,6 +126,8 @@ utility =  wq · mult[complexity] · quality
 
 - `norm*` is min–max normalised over the eligible candidates.
 - `quality` is the estimate after the cut-off adjustment: multiplied by `1 − cut-off rate` of the model's recent agent turns (see [ROUTING_ARCHITECTURE.md](ROUTING_ARCHITECTURE.md)). `quality_first` ranks on the same adjusted score.
+- `successRate` is the model's recent share of calls without a provider failure (`stats.minSamples` or more calls; 1 without data). It scales the quality term because a reply that fails is worth nothing however good the model is; the additive `wr` term only breaks ties.
+- A model below `health.minSuccessRate` (default 0.5) is rejected as `low_success_rate` before any strategy ranks, unless no other model is eligible. `quality_first` ranks by quality × success rate; `cheapest` compares the cost per successful reply (cost ÷ success rate).
 - Missing quality is imputed as the **minimum** known value, never a maximum.
 - If no candidate has any quality data, the strategy falls back to a safe order: `safeDefaultModel` if eligible, then lowest latency.
 
@@ -204,6 +206,7 @@ also be listed in `allowedStrategies`. See [RESEARCH_MODEL_INTEGRATION.md](RESEA
 | `health.cooldownMs` | 30000 | How long a `down` model is excluded before half-open (one probe request at a time) |
 | `health.maxCooldownMs` | 300000 | Each failed probe doubles the cooldown, up to this |
 | `health.probeTimeoutMs` | 180000 | A probe with no recorded outcome after this long stops blocking the next probe |
+| `health.minSuccessRate` | 0.5 | Models with a lower recent success rate are excluded while a more reliable one is eligible. 0 disables |
 | `quality.tierScores` | small .55 / medium .65 / large .75 | **Provisional heuristic priors**, not measured correctness |
 | `quality.minSamples` / `priorStrength` | 3 / 2 | Backoff threshold and smoothing for benchmark scores |
 | `quality.truncationAdjustment.enabled` | true | Scale quality by `1 − cut-off rate` once a model has `stats.minSamples` agent turns (category rate first, then overall). Boolean: no tuned threshold |
