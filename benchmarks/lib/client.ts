@@ -1,7 +1,13 @@
 /**
  * Minimal streaming client for a running Routy gateway. Measures client-side TTFT
  * (first delta of any kind, including reasoning) and total latency, accumulates
- * content / reasoning / tool calls, and retries HTTP 429 with backoff (counted).
+ * content / reasoning / tool calls, and retries (counted):
+ *  - HTTP 429 and network errors, with backoff, up to maxRetries;
+ *  - transient infrastructure failures that arrive before any content (HTTP 503/504, or
+ *    an in-band provider_timeout / provider_unavailable error before the first delta),
+ *    up to maxInfraRetries. Nothing reached the agent, so the same turn is simply sent
+ *    again instead of the session being thrown away and rerun from turn 1.
+ * Client timeouts are never retried.
  */
 export interface ToolCall {
   id: string;
@@ -22,6 +28,8 @@ export interface ChatResult {
   ttftMs: number | null;
   latencyMs: number;
   retries: number;
+  /** The part of `retries` that retried a pre-content 503/504/provider timeout (H-21). */
+  infraRetries?: number;
   requestId: string | null;
   executedModel: string | null;
   provider: string | null;
@@ -37,7 +45,24 @@ export interface ClientOptions {
   apiKey: string;
   timeoutMs: number;
   maxRetries: number;
+  /** Retries of the same turn after a pre-content 503/504/provider timeout (default 2). */
+  maxInfraRetries?: number;
+  /** First back-off before such a retry; doubles each time (default 10 s). */
+  infraRetryBaseMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** Injectable fetch, for tests. */
+  fetchImpl?: typeof fetch;
+}
+
+/** Error codes of transient upstream failures that are worth sending the same turn again for. */
+export const TRANSIENT_INFRA_CODES: ReadonlySet<string> = new Set(["provider_timeout", "provider_unavailable", "http_503", "http_504"]);
+
+/** A failure that is safe and useful to retry as the same turn: transient, and before any content reached the client. */
+export function isPreContentInfraFailure(r: Pick<ChatResult, "ok" | "httpStatus" | "errorCode" | "ttftMs" | "content" | "reasoning" | "toolCalls">): boolean {
+  if (r.ok) return false;
+  const produced = r.ttftMs !== null || r.content !== "" || r.reasoning !== "" || r.toolCalls.length > 0;
+  if (produced) return false;
+  return r.httpStatus === 503 || r.httpStatus === 504 || (r.errorCode !== undefined && TRANSIENT_INFRA_CODES.has(r.errorCode));
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -62,13 +87,25 @@ export class RoutyClient {
 
   async chat(body: Record<string, unknown>, headers: Record<string, string> = {}): Promise<ChatResult> {
     const sleep = this.opts.sleep ?? defaultSleep;
+    const maxInfra = this.opts.maxInfraRetries ?? 2;
+    const infraBase = this.opts.infraRetryBaseMs ?? 10_000;
     let retries = 0;
+    let rateRetries = 0;
+    let infraRetries = 0;
     for (;;) {
       const r = await this.once(body, headers);
-      const retryable = r.httpStatus === 429 || (r.httpStatus === 0 && r.errorCode === "network");
-      if (!retryable || retries >= this.opts.maxRetries) return { ...r, retries };
+      const rateOrNetwork = r.httpStatus === 429 || (r.httpStatus === 0 && r.errorCode === "network");
+      let wait: number;
+      if (rateOrNetwork && rateRetries < this.opts.maxRetries) {
+        rateRetries++;
+        wait = r.retryAfterMs ?? Math.min(60_000, 5_000 * 2 ** (rateRetries - 1));
+      } else if (!rateOrNetwork && isPreContentInfraFailure(r) && infraRetries < maxInfra) {
+        infraRetries++;
+        wait = r.retryAfterMs ?? Math.min(120_000, infraBase * 2 ** (infraRetries - 1));
+      } else {
+        return { ...r, retries, ...(infraRetries > 0 ? { infraRetries } : {}) };
+      }
       retries++;
-      const wait = r.retryAfterMs ?? Math.min(60_000, 5_000 * 2 ** (retries - 1));
       await sleep(wait);
     }
   }
@@ -96,7 +133,7 @@ export class RoutyClient {
     const signal = AbortSignal.timeout(this.opts.timeoutMs);
     let res: Response;
     try {
-      res = await fetch(`${this.opts.baseUrl}/v1/chat/completions`, {
+      res = await (this.opts.fetchImpl ?? fetch)(`${this.opts.baseUrl}/v1/chat/completions`, {
         method: "POST",
         headers: { ...headers, authorization: `Bearer ${this.opts.apiKey}`, "content-type": "application/json" },
         body: JSON.stringify({ ...body, stream: true, stream_options: { include_usage: true } }),

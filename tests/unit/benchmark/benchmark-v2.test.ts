@@ -361,7 +361,7 @@ describe("v2 report helpers", () => {
         limits: { requestTimeoutMs: 600_000, clientRetries: 4, timeoutsRetried: false, slowRequestThresholdMs: 300_000, sessionBudget: "each task's timeoutMs" },
       } satisfies ReportMeta;
       const md = renderReport(meta, [rec("A", "t1", 1, "passed")], [summarize("A", [rec("A", "t1", 1, "passed")], new Set())], null);
-      expect(md).toContain("per-request client timeout 600 s for every strategy and model (4 client retries; timeouts are not retried)");
+      expect(md).toContain("per-request client timeout 600 s for every strategy and model (4 client retries on 429/network; client timeouts are not retried)");
       expect(md).toContain("requests over 300 s are reported separately");
       expect(md).not.toContain("Cut-off replies:");
       for (const policy of ["continue", "end"] as const) {
