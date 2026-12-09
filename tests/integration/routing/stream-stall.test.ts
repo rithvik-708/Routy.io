@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { InMemorySessionStore } from "../../../src/core/sessions/session-store.js";
 import type { RoutingConfigInput } from "../../../src/core/routing/routing.config.js";
-import { chunk, readSse, sendSse, sleep, startMockUpstream, textStream, type MockUpstream, type UpstreamHandler } from "../../helpers/mock-upstream.js";
+import { chunk, holdUntilClosed, readSse, sendSse, sleep, startMockUpstream, textStream, type MockUpstream, type UpstreamHandler } from "../../helpers/mock-upstream.js";
 import { post, routingSettled, settled, startTestApp, TEST_KEY, type TestApp } from "../../helpers/test-app.js";
 
 // Issue #4 (R-04): no recovery from a stall after the stream starts.
@@ -10,7 +10,9 @@ const ROUTING: RoutingConfigInput = {
   safeDefaultModel: "nim-test",
   models: { "nim-test": { tier: "small", fallbackLatencyMs: 1_000 }, "oai-test": { tier: "large", fallbackLatencyMs: 9_000 } },
 };
-const TIMEOUT_MS = 1_000;
+// A quarter second keeps the suite fast; stalled handlers hold the connection until the
+// gateway gives up and closes it, instead of sleeping in real time (T-30).
+const TIMEOUT_MS = 250;
 const hi = [{ role: "user", content: "hi there" }];
 const TOOLS = [{ type: "function", function: { name: "read_file", parameters: { type: "object", properties: { path: { type: "string" } } } } }];
 const agentTurn = (extra: Record<string, unknown> = {}) => ({
@@ -24,21 +26,18 @@ const agentTurn = (extra: Record<string, unknown> = {}) => ({
 /** Sends some output, then goes silent with the connection open (a mid-stream stall). */
 const stallAfterOutput: UpstreamHandler = async (_r, res) => {
   await sendSse(res, [chunk({ role: "assistant", content: "" }), chunk({ content: "partial" })], { end: false });
-  await sleep(TIMEOUT_MS * 4);
-  res.end();
+  await holdUntilClosed(res);
 };
 /** Sends 200 headers at once, then nothing. */
 const stallAfterHeaders: UpstreamHandler = async (_r, res) => {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
   res.flushHeaders();
-  await sleep(TIMEOUT_MS * 4);
-  res.end();
+  await holdUntilClosed(res);
 };
 /** Sends only the initial role chunk (no content, no tool call), then nothing. */
 const stallAfterRoleChunk: UpstreamHandler = async (_r, res) => {
   await sendSse(res, [chunk({ role: "assistant", content: "" })], { end: false });
-  await sleep(TIMEOUT_MS * 4);
-  res.end();
+  await holdUntilClosed(res);
 };
 const ok: UpstreamHandler = (_r, res) => sendSse(res, textStream());
 
@@ -64,17 +63,17 @@ describe("stalled streams (issue #4)", () => {
       const { app, upstream } = await start();
       upstream.setHandlers(async (_r, res) => {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-        // Comments every 300 ms keep the idle timer from firing, for 4.5 s: past the 2 s hold limit.
+        // Comments every 75 ms keep the 250 ms idle timer from firing, for about 1.1 s: past the 500 ms hold limit.
         for (let i = 0; i < 15; i++) {
           res.write(": PROCESSING\n\n");
-          await sleep(300);
+          await sleep(75);
         }
         for (const ev of textStream()) res.write(`data: ${typeof ev === "string" ? ev : JSON.stringify(ev)}\n\n`);
         res.end();
       });
       const started = Date.now();
       const res = await post(app, { model: "nim-test", stream: true, messages: hi });
-      // Headers come after about the hold limit (2 s), not after the 4.5 s of keep-alives.
+      // Headers come after about the hold limit (500 ms), not after the 1.1 s of keep-alives.
       expect(Date.now() - started).toBeLessThan(TIMEOUT_MS * 3);
       expect(res.status).toBe(200);
       const events = await readSse(res);
