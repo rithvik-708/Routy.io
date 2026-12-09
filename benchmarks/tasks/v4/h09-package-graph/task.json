@@ -1,0 +1,39 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "split": "holdout",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "id": "h09-package-graph",
+  "category": "tool_orchestration",
+  "taskType": "dependency_analysis",
+  "complexity": "moderate",
+  "description": "Work out a monorepo's build order and the packages no app needs; write answers.json.",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "write_file"
+  ],
+  "prompt": "This monorepo has packages under packages/*/package.json, named \"@acme/<name>\". Using only their \"dependencies\" on other @acme packages (ignore devDependencies and external packages), write `answers.json` at the repository root with exactly these keys, using names without the \"@acme/\" prefix:\n\n- \"buildOrder\": every package, each listed after all of its dependencies; whenever several packages could come next, take the alphabetically first.\n- \"notUsedByApps\": the packages that are not apps (an app has `\"app\": true` in its package.json) and that no app depends on, directly or indirectly, sorted alphabetically.\n\nDo not modify any other file.",
+  "evaluator": {
+    "type": "agent_file_json",
+    "file": "answers.json",
+    "expected": {
+      "buildOrder": [
+        "core",
+        "legacy",
+        "utils",
+        "api",
+        "cli",
+        "ui",
+        "web",
+        "docs"
+      ],
+      "notUsedByApps": [
+        "docs",
+        "legacy"
+      ]
+    },
+    "allowExtraKeys": false
+  }
+}

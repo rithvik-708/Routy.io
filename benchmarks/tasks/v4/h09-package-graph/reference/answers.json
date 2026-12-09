@@ -1,0 +1,16 @@
+{
+  "buildOrder": [
+    "core",
+    "legacy",
+    "utils",
+    "api",
+    "cli",
+    "ui",
+    "web",
+    "docs"
+  ],
+  "notUsedByApps": [
+    "docs",
+    "legacy"
+  ]
+}

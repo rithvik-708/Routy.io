@@ -163,7 +163,7 @@ describe.skipIf(!url)("routing telemetry persistence and analytics (PostgreSQL)"
     const [rd] = await db.db.select().from(routingDecisions);
     const [step] = rd!.fallbackChain as Array<{ fromModel: string; toModel: string; errorCode: string }>;
     expect(step).toMatchObject({ errorCode: "length_truncation" });
-    const rows = await db.sql<Array<{ had: boolean | null }>>`select request_had_tools as had from inference_requests order by id`;
+    const rows = await db.sql<Array<{ had: boolean | null }>>`select request_had_tools as had from inference_requests order by started_at, id`; // inserts are async: id order is not request order
     expect(rows.map((r) => r.had)).toEqual([true, false, true, true]);
 
     const stats = new PostgresRoutingStats(db, pino({ level: "silent" }), { windowHours: 1, refreshMs: 60_000 });

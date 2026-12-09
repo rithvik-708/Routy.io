@@ -2,7 +2,7 @@
   "name": "routy",
   "version": "0.1.0",
   "private": true,
-  "description": "Routy \u2014 OpenAI-compatible multi-provider LLM inference gateway",
+  "description": "Routy — OpenAI-compatible multi-provider LLM inference gateway",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -14,6 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "verify": "sh scripts/verify-ci.sh",
+    "prepare": "husky || true",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file-if-exists=.env scripts/migrate.ts",
     "db:setup-test": "tsx --env-file-if-exists=.env scripts/test-db-setup.ts",
@@ -22,7 +24,9 @@
     "bench": "tsx --env-file-if-exists=.env benchmarks/run.ts",
     "bench:routing-overhead": "tsx benchmarks/routing-overhead.ts",
     "bench:session-overhead": "tsx --env-file-if-exists=.env benchmarks/session-overhead.ts",
-    "bench:classifier": "tsx benchmarks/classifier-eval.ts"
+    "bench:classifier": "tsx benchmarks/classifier-eval.ts",
+    "bench:holdout": "tsx benchmarks/holdout.ts",
+    "bench:show": "tsx benchmarks/show-session.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
@@ -34,6 +38,7 @@
   "devDependencies": {
     "@types/node": "^26.6.11",
     "drizzle-kit": "^0.31.11",
+    "husky": "^9.1.7",
     "pino-pretty": "^13.2.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

@@ -17,8 +17,9 @@ import { extractFeatures } from "../src/core/routing/features/feature-extractor.
 import { loadRoutingConfigFile } from "../src/core/routing/routing.config.js";
 import type { ComplexityLevel, RoutingRequest } from "../src/core/routing/routing.types.js";
 import type { ChatMessage, ToolDefinition } from "../src/core/inference/inference.types.js";
-import { AGENT_SYSTEM_PROMPT, AGENT_SYSTEM_PROMPT_V2, AGENT_TOOLS, AGENT_TOOLS_V2 } from "./lib/agent.js";
+import { AGENT_SYSTEM_PROMPT, AGENT_TOOLS, DEFAULT_TOOLSET, v2Toolset } from "./lib/agent.js";
 import { benchArgv } from "./lib/cli-args.js";
+import { loadRegistry } from "./lib/holdouts.js";
 import { loadTasks, type BenchTask } from "./lib/tasks.js";
 
 const { values: args } = parseArgs({
@@ -55,14 +56,23 @@ export interface ClassifierEvalRow {
 
 /** The first request the benchmark sends for a task (same as benchmarks/run.ts firstMessages + tools). */
 export function firstRequest(t: BenchTask, dataset: string): RoutingRequest {
-  const v2 = dataset === "v2";
-  const system = t.kind === "agent" ? (t.system ?? (v2 ? AGENT_SYSTEM_PROMPT_V2 : AGENT_SYSTEM_PROMPT)) : t.system;
+  const v2 = dataset !== "v1"; // v2 and later share the agent tools and prompts
+  // Same tools and prompt as a default benchmark run (v2: the default tool set).
+  const system = t.kind === "agent" ? (t.system ?? (v2 ? v2Toolset(DEFAULT_TOOLSET).system : AGENT_SYSTEM_PROMPT)) : t.system;
   const messages: ChatMessage[] = [...(system ? [{ role: "system" as const, content: system }] : []), { role: "user", content: t.renderedPrompt }];
-  const tools = t.kind === "agent" ? ((v2 ? AGENT_TOOLS_V2 : AGENT_TOOLS) as unknown as ToolDefinition[]) : undefined;
+  const tools = t.kind === "agent" ? ((v2 ? v2Toolset(DEFAULT_TOOLSET).tools : AGENT_TOOLS) as unknown as ToolDefinition[]) : undefined;
   return { requestId: `eval_${t.id}`, messages, stream: false, constraints: {}, ...(tools ? { tools } : {}) };
 }
 
 export function evaluateClassifier(datasets: string[], split: string, configPath: string): ClassifierEvalRow[] {
+  if (split !== "dev") {
+    // Issue #14: a sealed holdout's labels must not be seen before its one run.
+    const reg = loadRegistry();
+    for (const d of datasets) {
+      const sealed = reg.datasets[d]?.status === "sealed" && loadTasks(d).some((t) => t.split === "holdout");
+      if (sealed) throw new Error(`the ${d} holdout is sealed (never run): evaluating the classifier on it would expose its labels. Use the dev split.`);
+    }
+  }
   const cfg = loadRoutingConfigFile(configPath);
   const rows: ClassifierEvalRow[] = [];
   for (const dataset of datasets) {
@@ -99,7 +109,12 @@ function main() {
     console.log(JSON.stringify(rows, null, 2));
     return;
   }
-  if (split !== "dev") console.log("NOTE: holdout tasks are for evaluation only. Do not tune the classifier on these results.\n");
+  if (split !== "dev") {
+    console.log("NOTE: holdout tasks are for evaluation only. Do not tune the classifier on these results.");
+    const reg = loadRegistry();
+    for (const d of datasets) console.log(`  ${d} holdout: ${reg.datasets[d]?.status ?? "not registered"}`);
+    console.log("");
+  }
   console.log("| Task | Author category | Routy category | Author complexity | Routy complexity (score) |");
   console.log("|---|---|---|---|---|");
   for (const r of rows) {

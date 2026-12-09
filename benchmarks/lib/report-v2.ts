@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { fmtPartial, partialTotal, percentile, tokensComplete, type RunRecord } from "./report.js";
+import { fmtEstimated, fmtEstimates, fmtPartial, partialTotal, percentile, tokenEstimateSummary, tokensComplete, type RunRecord, type TokenEstimateSummary } from "./report.js";
+import { TOKEN_ESTIMATE_METHOD } from "./token-estimate.js";
+import { phaseSummary } from "./phases.js";
 import type { BenchTask } from "./tasks.js";
 
 /** Routy's session id pattern (src/core/sessions/session-id.ts). */
@@ -100,6 +102,8 @@ export interface SessionSummary {
   tokensPartial: boolean;
   /** Sessions whose token counts are complete, of all scored sessions. */
   tokenSessionsComplete: number;
+  /** Issue #11: estimates for the requests without provider usage (never part of the provider totals above). */
+  tokenEstimates: TokenEstimateSummary;
   /** Requests slower than SLOW_REQUEST_MS, and the sessions containing one. */
   slowRequests: number;
   sessionsWithSlowRequest: number;
@@ -134,12 +138,40 @@ export interface CutOffSummary {
   policies: Array<"end" | "continue">;
 }
 
+/**
+ * Why runs already in a result directory cannot be resumed with `value` for a run-wide setting,
+ * or null when they can. Records without the setting predate it and used `legacy`.
+ */
+function settingConflict(previous: RunRecord[], flag: string, value: string, get: (r: RunRecord) => string | undefined, legacy: string): string | null {
+  const other = [...new Set(previous.map((r) => get(r) ?? legacy))].filter((v) => v !== value);
+  if (other.length === 0) return null;
+  return `its runs used ${flag} ${other.join(", ")}, but this run uses ${value}; one result directory must use one ${flag} value. Pass ${flag} ${other[0]} to resume it.`;
+}
+
 /** Why runs already in a result directory cannot be resumed with `policy`, or null when they can. */
 export function truncationPolicyConflict(previous: RunRecord[], policy: "end" | "continue"): string | null {
-  const used = [...new Set(previous.map((r) => r.onTruncation ?? "end"))];
-  const other = used.filter((p) => p !== policy);
-  if (other.length === 0) return null;
-  return `its runs used --on-truncation ${other.join(", ")}, but this run uses ${policy}; one result directory must use one policy. Pass --on-truncation ${other[0]} to resume it.`;
+  return settingConflict(previous, "--on-truncation", policy, (r) => r.onTruncation, "end");
+}
+
+/** Same for the agent tool set (issue #10). Records without one used "write-only". */
+export function toolsetConflict(previous: RunRecord[], toolset: "edit" | "write-only"): string | null {
+  return settingConflict(previous, "--toolset", toolset, (r) => r.toolset, "write-only");
+}
+
+/**
+ * The tool set behind the quality scores for `version`, when it differs from this run's (issue
+ * #10): routing must not be tuned on one tool set and measured on another. A file without
+ * `toolsets` predates edit_file, so its counts came from write-only runs. Null when the file
+ * has no scores for `version` or the tool sets match.
+ */
+export function qualityToolsetConflict(
+  quality: { datasetVersion?: string; toolsets?: Record<string, string> } | null,
+  version: string,
+  toolset: "edit" | "write-only",
+): string | null {
+  if (!quality?.datasetVersion?.split("+").includes(version)) return null;
+  const scored = quality.toolsets?.[version] ?? "write-only";
+  return scored === toolset ? null : scored;
 }
 
 export function cutOffSummary(rs: RunRecord[]): CutOffSummary {
@@ -242,6 +274,7 @@ export function sessionSummary(strategy: string, all: RunRecord[]): SessionSumma
     tokensPerSuccess: passed && (inTok.value !== null || outTok.value !== null) ? ((inTok.value ?? 0) + (outTok.value ?? 0)) / passed : null,
     tokensPartial,
     tokenSessionsComplete: rs.filter((r) => typeof r.inputTokens === "number" && typeof r.outputTokens === "number" && tokensComplete(r)).length,
+    tokenEstimates: tokenEstimateSummary(rs),
     slowRequests: sum(rs.map((r) => r.slowTurns?.length ?? 0)),
     sessionsWithSlowRequest: rs.filter((r) => (r.slowTurns?.length ?? 0) > 0).length,
     maxRequestMs: rs.some((r) => typeof r.maxTurnLatencyMs === "number") ? Math.max(...rs.map((r) => r.maxTurnLatencyMs ?? 0)) : null,
@@ -305,6 +338,50 @@ export function renderSessionReport(records: RunRecord[], strategies: string[], 
     );
   }
   L.push("");
+
+  // Issue #11: provider counts and estimates side by side, never mixed in one figure.
+  if (sums.some((s) => s.tokenEstimates.runsMissingUsage > 0)) {
+    L.push("### Token counts");
+    L.push("");
+    L.push(
+      `Provider-reported counts (\`≥N\`: lower bound) next to estimates for the requests whose provider reported no usage, made with ${TOKEN_ESTIMATE_METHOD}. Estimates are marked \`~\` and are not provider counts; for a stream that failed midway the output estimate covers only what arrived.`,
+    );
+    L.push("");
+    L.push("| Strategy | Input tok (provider) | Output tok (provider) | Without provider usage | Estimated for those requests (in / out) | Total incl. estimates (in / out) |");
+    L.push("|---|---|---|---|---|---|");
+    for (const s of sums) {
+      const e = s.tokenEstimates;
+      L.push(
+        `| \`${s.strategy}\` | ${fmtPartial(s.inputTokens, !s.tokensPartial)} | ${fmtPartial(s.outputTokens, !s.tokensPartial)} | ${e.runsMissingUsage ? `${e.runsMissingUsage} of ${s.runs} sessions, ${e.turnsMissingUsage} request(s)` : "none"} | ${fmtEstimates(e)} | ${fmtEstimated(e.totalInput, e)} / ${fmtEstimated(e.totalOutput, e)} |`,
+      );
+    }
+    const old = sums.reduce((a, s) => a + s.tokenEstimates.runsWithoutEstimate, 0);
+    if (old) {
+      L.push("");
+      L.push(`${old} session(s) without usage predate token estimates: totals that include them are still lower bounds (\`≥N\`, or \`≥~N\` where other sessions were estimated).`);
+    }
+    L.push("");
+  }
+
+  // v3 (issue #13): what happened in each phase of a two-phase session.
+  const phaseRows = sums.map((s) => ({ s, p: phaseSummary(records.filter((r) => r.strategy === s.strategy && r.failureKind !== "eval_error")) })).filter((x) => x.p);
+  if (phaseRows.length) {
+    L.push("### Two-phase sessions (v3)");
+    L.push("");
+    L.push(
+      "Each v3 task has a mechanical phase (any model passes it; speed matters) and a reasoning phase (only strong models pass it), in either order. A phase ends at the turn by which it has written its output files. Phase pass counts come from each phase's own evaluators; model shares are the share of that phase's turns each model served; \"switched at boundary\" counts sessions whose model changed exactly between the two phases.",
+    );
+    L.push("");
+    L.push("| Strategy | Sessions | Mechanical phase passed | Reasoning phase passed | Both | First phase finished | Median wall: mechanical / reasoning | Mechanical-phase models | Reasoning-phase models | Switched at boundary | Other switches |");
+    L.push("|---|---|---|---|---|---|---|---|---|---|---|");
+    const models = (m: Record<string, number>) => Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k.replace(/^nim-/, "")} ${pct(v)}`).join(", ") || "–";
+    for (const { s, p } of phaseRows) {
+      L.push(
+        `| \`${s.strategy}\` | ${p!.sessions} | ${p!.mechanicalPassed}/${p!.sessions} | ${p!.reasoningPassed}/${p!.sessions} | ${p!.bothPassed}/${p!.sessions} | ${p!.firstPhaseEnded}/${p!.sessions} | ${sec(p!.mechanicalWallMedianMs)} / ${sec(p!.reasoningWallMedianMs)} | ${models(p!.mechanicalModels)} | ${models(p!.reasoningModels)} | ${p!.switchedAtBoundary}/${p!.boundarySessions} | ${p!.switchesElsewhere} |`,
+      );
+    }
+    L.push("");
+  }
 
   L.push("### Cut-off replies");
   L.push("");

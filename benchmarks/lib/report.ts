@@ -1,3 +1,6 @@
+import type { PhaseOutcome, PhaseSwitch } from "./phases.js";
+import { renderInfraSection, type InfraSummary } from "./infra-policy.js";
+import { TOKEN_ESTIMATE_METHOD, type EstimatedTokens } from "./token-estimate.js";
 import type { RunStatus } from "./evaluate.js";
 
 export interface RunRecord {
@@ -13,6 +16,8 @@ export interface RunRecord {
   status: RunStatus;
   detail: string;
   testOutputTail?: string;
+  /** The session's transcript and workspace file, relative to the results directory (gitignored; #9). */
+  artifact?: string;
   errorCode?: string;
   httpStatus?: number;
   /** Executed model per request (agent tasks make several requests). */
@@ -31,6 +36,16 @@ export interface RunRecord {
   costKnown: boolean;
   finishReason: string | null;
   startedAt: string;
+  /** v3 two-phase tasks (issue #13): per-phase turns, models, time and status. */
+  phases?: PhaseOutcome[];
+  /** v3: where the phases ended, and whether the model changed there. */
+  phaseSwitch?: PhaseSwitch;
+  /**
+   * Attempt number of this session (1 = first). Issue #12: an infrastructure-errored session is
+   * re-attempted; every attempt is kept in runs.jsonl and only the latest is scored. Absent in
+   * older records: their order in runs.jsonl is their attempt order.
+   */
+  attempt?: number;
   /** Filled from routing_decisions when DATABASE_URL is available. */
   routing?: {
     selectedModels: string[];
@@ -61,9 +76,16 @@ export interface RunRecord {
    * before it was recorded: those runs used "end", the default at the time.
    */
   onTruncation?: "end" | "continue";
+  /** v2 agent tool set this run used (issue #10). Absent in older records: "write-only". */
+  toolset?: "edit" | "write-only";
   endedBy?: string;
   /** Turns that reported token usage, of all turns. Fewer than all: the run's token counts are lower bounds. */
   tokenCoverage?: { turnsWithUsage: number; turns: number };
+  /**
+   * Issue #11: ESTIMATED tokens for the requests whose provider usage was missing, kept apart from
+   * the provider-reported inputTokens / outputTokens (which never include estimates).
+   */
+  estimatedTokens?: EstimatedTokens;
   /** Requests slower than the slow-request threshold (300 s), recorded separately (v2). */
   slowTurns?: { turn: number; model: string | null; latencyMs: number }[];
   /** Slowest single request of the run. */
@@ -94,6 +116,57 @@ export function partialTotal(records: RunRecord[], pick: (r: RunRecord) => numbe
     runsWithValue: known.length,
     runs: records.length,
   };
+}
+
+/**
+ * Issue #11: provider-reported totals plus ESTIMATES for the requests without provider usage.
+ * Estimates are summed separately and only ever shown labelled ("~N").
+ */
+export interface TokenEstimateSummary {
+  /** Runs with at least one request whose provider usage was missing. */
+  runsMissingUsage: number;
+  /** Requests (turns) without provider usage, across those runs. */
+  turnsMissingUsage: number;
+  /** Estimated tokens for those requests only. */
+  estimatedInput: number;
+  estimatedOutput: number;
+  /** Provider-reported tokens plus the estimates. */
+  totalInput: number;
+  totalOutput: number;
+  /** Runs missing usage that carry no estimate (written before estimates existed): totals stay lower bounds. */
+  runsWithoutEstimate: number;
+}
+
+/** Runs whose token counts are incomplete: no provider count for some requests. */
+export const missingUsage = (r: RunRecord) => !(typeof r.inputTokens === "number" && typeof r.outputTokens === "number" && tokensComplete(r));
+
+export function tokenEstimateSummary(records: RunRecord[]): TokenEstimateSummary {
+  const missing = records.filter(missingUsage);
+  const est = (r: RunRecord) => r.estimatedTokens;
+  return {
+    runsMissingUsage: missing.length,
+    turnsMissingUsage: missing.reduce((a, r) => a + (est(r)?.turns ?? (r.tokenCoverage ? r.tokenCoverage.turns - r.tokenCoverage.turnsWithUsage : r.turns)), 0),
+    estimatedInput: records.reduce((a, r) => a + (est(r)?.input ?? 0), 0),
+    estimatedOutput: records.reduce((a, r) => a + (est(r)?.output ?? 0), 0),
+    totalInput: records.reduce((a, r) => a + (r.inputTokens ?? 0) + (est(r)?.input ?? 0), 0),
+    totalOutput: records.reduce((a, r) => a + (r.outputTokens ?? 0) + (est(r)?.output ?? 0), 0),
+    runsWithoutEstimate: missing.filter((r) => !est(r)).length,
+  };
+}
+
+/** The estimates for the requests without usage: "~in / ~out", "not estimated" when every such run predates estimates, "–" when none is missing. */
+export function fmtEstimates(s: Pick<TokenEstimateSummary, "runsMissingUsage" | "runsWithoutEstimate" | "estimatedInput" | "estimatedOutput">): string {
+  if (s.runsMissingUsage === 0) return "–";
+  if (s.runsWithoutEstimate === s.runsMissingUsage) return "not estimated (records predate estimates)";
+  return `~${s.estimatedInput} / ~${s.estimatedOutput}${s.runsWithoutEstimate ? ` (${s.runsMissingUsage - s.runsWithoutEstimate} of ${s.runsMissingUsage} runs)` : ""}`;
+}
+
+/** "~N" for a total that includes estimates ("≥~N" if some missing usage has no estimate); plain N when nothing was estimated. */
+export function fmtEstimated(total: number, s: Pick<TokenEstimateSummary, "runsMissingUsage" | "runsWithoutEstimate">): string {
+  const n = Math.round(total);
+  if (s.runsMissingUsage === 0) return String(n);
+  if (s.runsWithoutEstimate === s.runsMissingUsage) return `≥${n}`; // nothing estimated: still the provider lower bound
+  return `${s.runsWithoutEstimate > 0 ? "≥" : ""}~${n}`;
 }
 
 /** "–" when nothing is known, "≥N" for a lower bound, "N" when complete. */
@@ -127,6 +200,10 @@ export interface StrategySummary {
   ttftP50Ms: number | null;
   avgInputTokens: number | null;
   avgOutputTokens: number | null;
+  /** Runs whose provider reported both token counts for every request (the averages above use those with a count). */
+  runsWithCompleteTokens: number;
+  /** Issue #11: estimates for the requests without provider usage. */
+  tokenEstimates: TokenEstimateSummary;
   avgToolCalls: number;
   avgToolCallsAgentTasks: number | null;
   retryFrequency: number;
@@ -203,6 +280,8 @@ export function summarize(strategy: string, records: RunRecord[], agentTaskIds: 
     ttftP50Ms: percentile(nums(responded.map((r) => r.ttftMs)), 0.5),
     avgInputTokens: avg(nums(records.map((r) => r.inputTokens))),
     avgOutputTokens: avg(nums(records.map((r) => r.outputTokens))),
+    runsWithCompleteTokens: records.filter((r) => !missingUsage(r)).length,
+    tokenEstimates: tokenEstimateSummary(records),
     avgToolCalls: avg(records.map((r) => r.toolCalls)) ?? 0,
     avgToolCallsAgentTasks: avg(agent.map((r) => r.toolCalls)),
     retryFrequency: n ? records.reduce((a, r) => a + r.retries, 0) / n : 0,
@@ -251,8 +330,14 @@ export interface ReportMeta {
   baseUrl: string;
   node: string;
   notes: string[];
+  /** Issue #12: infrastructure errors per run and strategy, re-attempts, pauses and an early stop. */
+  infra?: InfraSummary;
   /** v2: what the harness did with an agent reply cut off at max_tokens without tool calls (issue #8). */
   onTruncation?: "end" | "continue";
+  /** Issue #14: the holdout's registry status when the run started, and the burned-holdout warning. */
+  holdout?: { version: string; status: "sealed" | "burned"; warning?: string };
+  /** v2: the agent tool set (issue #10). */
+  toolset?: "edit" | "write-only";
   /** Benchmark-client limits (v2): one per-request timeout for every strategy and model. */
   limits?: { requestTimeoutMs: number; clientRetries: number; timeoutsRetried: boolean; slowRequestThresholdMs: number; sessionBudget: string };
 }
@@ -263,6 +348,12 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
   L.push(`# Routy routing benchmark: ${meta.datasetVersion} / ${meta.split}`);
   L.push("");
   L.push(`- Run: ${meta.startedAt} → ${meta.finishedAt}, ${meta.runs} run(s) per task, temperature ${meta.temperature}`);
+  if (meta.holdout?.warning) L.push(`- **${meta.holdout.warning}**`);
+  else if (meta.holdout) L.push(`- Holdout: the ${meta.holdout.version} holdout was ${meta.holdout.status} when this run started${meta.holdout.status === "sealed" ? "; this run burns it" : ""}.`);
+  if (meta.toolset)
+    L.push(
+      `- Agent tools: \`--toolset ${meta.toolset}\` (${meta.toolset === "edit" ? "write_file plus edit_file for exact-text edits" : "whole-file write_file only, as in the committed 2026-12-07 results"}). Runs with different tool sets are not comparable.`,
+    );
   if (meta.onTruncation)
     L.push(
       `- Cut-off replies: \`--on-truncation ${meta.onTruncation}\` (${meta.onTruncation === "continue" ? "the agent is asked to continue; the turn counts against the turn limit" : "the session ends as incomplete_length"}). Runs with different policies are not comparable.`,
@@ -290,16 +381,32 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
   L.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const s of [...summaries, ...(oracle ? [oracle] : [])]) {
     L.push(
-      `| ${s.strategy === "oracle" ? "_oracle (hindsight, fixed best-of)_" : `\`${s.strategy}\``} | ${pct(s.passRate)} | ${pct(s.completionRate)} | ${s.passed} | ${s.failed} | ${s.invalid} | ${s.incomplete} | ${s.error} | ${ms(s.latencyP50Ms)} | ${ms(s.latencyP95Ms)} | ${ms(s.ttftP50Ms)} | ${num(s.avgInputTokens)} | ${num(s.avgOutputTokens)} | ${fmtPartial(s.tokensPerSuccess, !s.tokensPerSuccessPartial)} | ${num(s.avgToolCallsAgentTasks, 1)} | ${s.retryFrequency.toFixed(2)} |`,
+      `| ${s.strategy === "oracle" ? "_oracle (hindsight, fixed best-of)_" : `\`${s.strategy}\``} | ${pct(s.passRate)} | ${pct(s.completionRate)} | ${s.passed} | ${s.failed} | ${s.invalid} | ${s.incomplete} | ${s.error} | ${ms(s.latencyP50Ms)} | ${ms(s.latencyP95Ms)} | ${ms(s.ttftP50Ms)} | ${tokAvg(s.avgInputTokens, s)} | ${tokAvg(s.avgOutputTokens, s)} | ${fmtPartial(s.tokensPerSuccess, !s.tokensPerSuccessPartial)} | ${num(s.avgToolCallsAgentTasks, 1)} | ${s.retryFrequency.toFixed(2)} |`,
     );
   }
   L.push("");
+  // Issue #11: say which token figures are incomplete, and give estimates separately.
+  const withMissing = summaries.filter((s) => s.tokenEstimates.runsMissingUsage > 0);
+  if (withMissing.length) {
+    L.push(
+      `Token columns are provider-reported only. Where some runs lack provider usage (a request that failed or timed out reports none), the averages cover the runs with any count and say how many runs are complete (\`k/n runs complete\`), and \`≥N\` marks a lower bound. Estimates for the missing requests (${TOKEN_ESTIMATE_METHOD}; not provider counts):`,
+    );
+    L.push("");
+    for (const s of withMissing) {
+      const e = s.tokenEstimates;
+      L.push(
+        `- \`${s.strategy}\`: ${e.runsMissingUsage} run(s), ${e.turnsMissingUsage} request(s) without usage; estimates for them (input / output): ${fmtEstimates(e)}; total incl. estimates ${fmtEstimated(e.totalInput, e)} input / ${fmtEstimated(e.totalOutput, e)} output${e.runsWithoutEstimate ? ` (${e.runsWithoutEstimate} run(s) predate estimates: still lower bounds)` : ""}.`,
+      );
+    }
+    L.push("");
+  }
   if (meta.runs > 1) {
     L.push("Pass rate per run (variability):");
     L.push("");
     for (const s of summaries) L.push(`- \`${s.strategy}\`: ${s.passRateByRun.map(pct).join(", ")}${s.passRateStdDev !== null ? ` (sd ${pct(s.passRateStdDev)})` : ""}`);
     L.push("");
   }
+  if (meta.infra) L.push(...renderInfraSection(meta.infra));
   L.push("## Cost");
   L.push("");
   L.push("| Strategy | Avg cost | Median cost | Runs with unknown cost | Cost per successful task |");
@@ -380,4 +487,11 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
   L.push("- Retries = client-side HTTP 429 / network retries. Gateway fallbacks are counted separately when routing telemetry is available.");
   L.push("");
   return L.join("\n");
+}
+
+/** Average token count, with its coverage when some runs lack provider counts (issue #11). */
+function tokAvg(value: number | null, s: Pick<StrategySummary, "runs" | "runsWithCompleteTokens">): string {
+  if (value === null) return "–";
+  const v = Math.round(value).toString();
+  return s.runsWithCompleteTokens < s.runs ? `${v} (${s.runsWithCompleteTokens}/${s.runs} runs complete)` : v;
 }

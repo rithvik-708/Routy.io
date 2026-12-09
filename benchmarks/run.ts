@@ -24,13 +24,30 @@
  *   --timeout-ms N                 per-request client timeout, same for every strategy and model (default 600000;
  *                                  the v2 dev run of 2026-12-07 used 300000). Timeouts are not retried.
  *   --write-quality-scores         dev split only: write config/quality-scores.json from fixed runs
- *   --resume <dir>                 continue a previous run directory (completed non-error runs are kept;
- *                                  it must use the same --on-truncation policy)
+ *   --infra-retries N              re-attempt a session that ended in an infrastructure error N more times at the
+ *                                  end of the run (default 1); only its latest attempt is scored
+ *   --infra-retry-cooldown-ms MS   wait before each re-attempt round (default 300000)
+ *   --infra-pause-after N          pause after N consecutive infrastructure errors (default 3; 0 = never)
+ *   --infra-pause-ms MS            length of such a pause (default 600000)
+ *   --infra-max-pause-ms MS        stop cleanly (exit code 3) once pauses would exceed this (default 3600000);
+ *                                  continue the run later with --resume
+ *   --resume <dir>                 continue a previous run directory (sessions whose latest attempt was scored are kept,
+ *                                  errored ones run again as a new attempt;
+ *                                  it must use the same --on-truncation policy and --toolset)
+ *   --toolset edit|write-only      v2 agent tools: edit (default) adds edit_file (exact-text edits); write-only is the
+ *                                  committed results' tool set (whole-file write_file). v1 keeps its own tools.
  *   --on-truncation continue|end   v2 agent replies cut off at max_tokens without tool calls: ask the agent
  *                                  to continue (default) or end the session (strict; reproduces the
  *                                  committed 2026-12-07 holdout)
+ *   --artifacts all|failed|none    save each session's transcript and final workspace under <dir>/sessions/
+ *                                  (gitignored; default all). failed = every session that did not pass.
  *   --allow-dirty                  allow a holdout run with uncommitted config/source changes
  *   --allow-tier-quality           allow holdout auto runs without benchmark quality scores loaded
+ *   --allow-burned-holdout         run a holdout the registry (benchmarks/tasks/holdouts.json) marks as burned; the
+ *                                  report then says it is not an unbiased estimate. A sealed holdout is burned
+ *                                  by the run that uses it (see docs/SPLIT_HYGIENE.md)
+ *   --allow-toolset-mismatch       allow a v2 holdout run whose --toolset differs from the one that produced
+ *                                  the quality scores (recorded per dataset in `toolsets`)
  *
  * Env (read from .env via --env-file): ROUTY_API_KEY (required), ROUTY_ADMIN_API_KEY,
  * ROUTY_BASE_URL (default http://127.0.0.1:$PORT), DATABASE_URL (optional enrichment).
@@ -39,15 +56,20 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { AGENT_SYSTEM_PROMPT, AGENT_SYSTEM_PROMPT_V2, AGENT_TOOLS, AGENT_TOOLS_V2, DEFAULT_TRUNCATION_POLICY, runAgent, type TruncationPolicy } from "./lib/agent.js";
+import { AGENT_SYSTEM_PROMPT, AGENT_TOOLS, DEFAULT_TOOLSET, DEFAULT_TRUNCATION_POLICY, runAgent, TOOLSETS, v2Toolset, type Toolset, type TruncationPolicy } from "./lib/agent.js";
 import { RoutyClient } from "./lib/client.js";
-import { evaluateAgentWorkspace, evaluateChat } from "./lib/evaluate.js";
+import { evaluateAgentWorkspace, evaluateChat , type EvalResult } from "./lib/evaluate.js";
 import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord } from "./lib/report.js";
 import { redactLocalPaths } from "./lib/redact.js";
-import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf, truncationPolicyConflict } from "./lib/report-v2.js";
+import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf, qualityToolsetConflict, toolsetConflict, truncationPolicyConflict } from "./lib/report-v2.js";
+import { burnHoldout, checkHoldoutRun, loadRegistry, saveRegistry } from "./lib/holdouts.js";
+import { phaseOutcomes } from "./lib/phases.js";
+import { DEFAULT_INFRA_POLICY, fmtDuration, runPlan, summarizeInfra, type InfraPolicy } from "./lib/infra-policy.js";
 import { createWorkspace } from "./lib/sandbox.js";
+import { estimateMissingUsage, sumEstimates } from "./lib/token-estimate.js";
+import { artifactFileName, shouldSaveArtifact, workspaceDiff, writeSessionArtifact, type ArtifactsMode, type SessionArtifact } from "./lib/session-artifacts.js";
 import { benchArgv } from "./lib/cli-args.js";
 import { BENCH_ROOT, loadManifest, loadTasks, type BenchTask } from "./lib/tasks.js";
 
@@ -64,17 +86,29 @@ const { values: args } = parseArgs({
     tasks: { type: "string" },
     runs: { type: "string", default: "1" },
     "pause-ms": { type: "string", default: "30000" },
+    // Issue #12: infrastructure-error policy (see lib/infra-policy.ts).
+    "infra-retries": { type: "string", default: String(DEFAULT_INFRA_POLICY.retries) },
+    "infra-retry-cooldown-ms": { type: "string", default: String(DEFAULT_INFRA_POLICY.retryCooldownMs) },
+    "infra-pause-after": { type: "string", default: String(DEFAULT_INFRA_POLICY.pauseAfter) },
+    "infra-pause-ms": { type: "string", default: String(DEFAULT_INFRA_POLICY.pauseMs) },
+    "infra-max-pause-ms": { type: "string", default: String(DEFAULT_INFRA_POLICY.maxPauseMs) },
     "timeout-ms": { type: "string", default: String(DEFAULT_REQUEST_TIMEOUT_MS) },
     "write-quality-scores": { type: "boolean", default: false },
     resume: { type: "string" },
     "allow-dirty": { type: "boolean", default: false },
     "allow-tier-quality": { type: "boolean", default: false },
+    // Issue #14: run a holdout the registry marks as burned (the report says it is biased).
+    "allow-burned-holdout": { type: "boolean", default: false },
+    "allow-toolset-mismatch": { type: "boolean", default: false },
     dataset: { type: "string", default: "v1" },
     order: { type: "string" },
     seed: { type: "string", default: "20261206" },
     merge: { type: "boolean", default: false },
     // continue (default) | end (the committed 2026-12-07 v2 holdout's rule): see AgentOptions.onTruncation.
     "on-truncation": { type: "string", default: DEFAULT_TRUNCATION_POLICY },
+    artifacts: { type: "string", default: "all" },
+    // v2 agent tool set: edit (default) | write-only (the committed results' tool set). See lib/agent.ts.
+    toolset: { type: "string" },
   },
   allowPositionals: false,
 });
@@ -88,6 +122,18 @@ const adminKey = process.env["ROUTY_ADMIN_API_KEY"] ?? apiKey;
 const baseUrl = (process.env["ROUTY_BASE_URL"] ?? `http://127.0.0.1:${process.env["PORT"] ?? 4000}`).replace(/\/+$/, "");
 const runs = Math.max(1, Number(args.runs));
 const pauseMs = Math.max(0, Number(args["pause-ms"]));
+const intFlag = (name: string, min: number, max: number): number => {
+  const v = Number(args[name as keyof typeof args]);
+  if (!Number.isInteger(v) || v < min || v > max) throw new Error(`--${name} must be an integer between ${min} and ${max}`);
+  return v;
+};
+const infraPolicy: InfraPolicy = {
+  retries: intFlag("infra-retries", 0, 5),
+  retryCooldownMs: intFlag("infra-retry-cooldown-ms", 0, 3_600_000),
+  pauseAfter: intFlag("infra-pause-after", 0, 1_000),
+  pauseMs: intFlag("infra-pause-ms", 0, 3_600_000),
+  maxPauseMs: intFlag("infra-max-pause-ms", 0, 24 * 3_600_000),
+};
 const split = args.split as "dev" | "holdout" | "all";
 if (!["dev", "holdout", "all"].includes(split)) throw new Error("--split must be dev, holdout or all");
 if (args["write-quality-scores"] && split !== "dev") throw new Error("--write-quality-scores only works on the dev split (never tune on holdout)");
@@ -95,11 +141,17 @@ if (args["write-quality-scores"] && split !== "dev") throw new Error("--write-qu
 const V2 = args.dataset !== "v1";
 const order = (args.order ?? (V2 ? "interleaved" : "blocks")) as "blocks" | "interleaved";
 if (!["blocks", "interleaved"].includes(order)) throw new Error("--order must be blocks or interleaved");
-const tools = V2 ? AGENT_TOOLS_V2 : AGENT_TOOLS;
-const agentSystem = V2 ? AGENT_SYSTEM_PROMPT_V2 : AGENT_SYSTEM_PROMPT;
+// Issue #10: v2 defaults to the tool set with edit_file. v1 is frozen with its original tools.
+if (args.toolset !== undefined && !TOOLSETS.includes(args.toolset as Toolset)) throw new Error(`--toolset must be one of ${TOOLSETS.join(", ")}`);
+if (!V2 && args.toolset !== undefined && args.toolset !== "write-only") throw new Error("--toolset applies to dataset v2 only: v1 keeps its original agent tools");
+const toolset: Toolset = V2 ? ((args.toolset as Toolset | undefined) ?? DEFAULT_TOOLSET) : "write-only";
+const tools = V2 ? v2Toolset(toolset).tools : AGENT_TOOLS;
+const agentSystem = V2 ? v2Toolset(toolset).system : AGENT_SYSTEM_PROMPT;
 
 const onTruncation = args["on-truncation"] as TruncationPolicy;
 if (!["end", "continue"].includes(onTruncation)) throw new Error("--on-truncation must be end or continue");
+const artifactsMode = args.artifacts as ArtifactsMode;
+if (!["all", "failed", "none"].includes(artifactsMode)) throw new Error("--artifacts must be all, failed or none");
 
 const requestTimeoutMs = Number(args["timeout-ms"]);
 if (!Number.isFinite(requestTimeoutMs) || requestTimeoutMs <= 0) throw new Error("--timeout-ms must be a positive number of milliseconds");
@@ -119,7 +171,7 @@ interface ModelsList {
   data: { id: string; routy?: { routing?: boolean; pricing: { input_per_million_tokens: number; output_per_million_tokens: number } | null } }[];
 }
 interface RoutingModels {
-  data: { id: string; servable: boolean; quality: { overall: { source: string } | null; benchmark_dataset: string | null } }[];
+  data: { id: string; servable: boolean; quality: { overall: { source: string } | null; benchmark_dataset: string | null; benchmark_toolsets?: Record<string, string> | null } }[];
 }
 
 async function main() {
@@ -176,16 +228,48 @@ async function main() {
   const dirty = git("status", "--porcelain", "--", "config", "src", "benchmarks/tasks", "benchmarks/lib", "benchmarks/run.ts") !== "";
   if (split !== "dev" && dirty && !args["allow-dirty"]) throw new Error("holdout runs require committed config/source (commit first, or --allow-dirty and it will be reported)");
   const qualityPath = resolve(REPO, process.env["QUALITY_SCORES_PATH"] ?? "config/quality-scores.json");
-  const qualityFile = existsSync(qualityPath) ? (JSON.parse(readFileSync(qualityPath, "utf8")) as { datasetVersion?: string; gitSha?: string }) : null;
+  const qualityFile = existsSync(qualityPath)
+    ? (JSON.parse(readFileSync(qualityPath, "utf8")) as { datasetVersion?: string; gitSha?: string })
+    : null;
   const loadedDataset = routingModels.data.find((m) => m.quality.benchmark_dataset)?.quality.benchmark_dataset ?? null;
   const loadedVersions = (loadedDataset ?? "").split("+");
-  if (split !== "dev" && strategies.some((s) => !s.startsWith("fixed:")) && !loadedVersions.includes(manifest.version) && !args["allow-tier-quality"]) {
-    throw new Error(`the gateway has not loaded benchmark quality scores for ${manifest.version} (restart Routy after --write-quality-scores, or pass --allow-tier-quality)`);
+  // A holdout-only dataset (v4) is scored by its dev counterpart's quality scores (v2).
+  const scoresFor = manifest.devCounterpart ?? manifest.version;
+  if (split !== "dev" && strategies.some((s) => !s.startsWith("fixed:")) && !loadedVersions.includes(scoresFor) && !args["allow-tier-quality"]) {
+    throw new Error(`the gateway has not loaded benchmark quality scores for ${scoresFor} (restart Routy after --write-quality-scores, or pass --allow-tier-quality)`);
+  }
+  // v2 quality scores depend on the agent tool set: routing must not be tuned on one and measured on the other.
+  // Checked against the scores the gateway loaded, not the file on disk (it may be newer, or another file).
+  const loadedToolsets = routingModels.data.find((m) => m.quality.benchmark_dataset)?.quality.benchmark_toolsets ?? undefined;
+  const scoredToolset = V2
+    ? qualityToolsetConflict(loadedDataset ? { datasetVersion: loadedDataset, ...(loadedToolsets ? { toolsets: loadedToolsets } : {}) } : null, scoresFor, toolset)
+    : null;
+  if (scoredToolset && split !== "dev" && strategies.some((s) => !s.startsWith("fixed:")) && !args["allow-toolset-mismatch"]) {
+    throw new Error(
+      `the quality scores the gateway loaded for ${manifest.version} came from --toolset ${scoredToolset} runs, but this run uses --toolset ${toolset} (regenerate them on dev with --toolset ${toolset} and restart Routy, or pass --allow-toolset-mismatch)`,
+    );
   }
 
   // Output directory (resume or new).
   const outDir = args.resume ? resolve(args.resume) : join(BENCH_ROOT, "results", `${new Date().toISOString().replace(/[:.]/g, "-")}-${split}`);
+  // Issue #14: a holdout may only be run while sealed (unchanged since sealing, never run), or explicitly
+  // as a burned holdout; resuming the run that burned it is allowed.
+  const runDirRel = relative(REPO, outDir).replace(/\\/g, "/");
+  // Gated on the tasks actually selected, not on --split: "--split all --tasks <dev ids>" runs no holdout task.
+  const runsHoldout = tasks.some((t) => t.split === "holdout");
+  const holdout = runsHoldout ? checkHoldoutRun(manifest.version, { registry: loadRegistry(), runDir: runDirRel, allowBurned: args["allow-burned-holdout"] }) : null;
+  if (holdout?.warning) console.warn(`\n${holdout.warning}\n`);
   mkdirSync(outDir, { recursive: true });
+  // Results are seen as each session finishes (console, runs.jsonl), so the run is recorded before the
+  // first one: an interrupted run, or a second run started meanwhile, cannot pass as a first run.
+  if (holdout && !holdout.continuing) {
+    saveRegistry(burnHoldout(loadRegistry(), manifest.version, { dir: runDirRel, date: new Date().toISOString().slice(0, 10), gitSha: git("rev-parse", "HEAD") }));
+    console.log(
+      holdout.status === "sealed"
+        ? `The ${manifest.version} holdout is now BURNED (benchmarks/tasks/holdouts.json records this run). Commit the registry with the results; do not tune on them.`
+        : `Recorded this run on the burned ${manifest.version} holdout in benchmarks/tasks/holdouts.json.`,
+    );
+  }
   const jsonl = join(outDir, "runs.jsonl");
   const previous: RunRecord[] = existsSync(jsonl)
     ? readFileSync(jsonl, "utf8")
@@ -195,9 +279,11 @@ async function main() {
     : [];
   // One truncation policy per result directory: a resumed run must not mix "end" and "continue".
   // Records without the field predate it and used "end", the default at the time.
-  const conflict = V2 ? truncationPolicyConflict(previous, onTruncation) : null;
+  // Report every conflict at once, so fixing one flag does not just reveal the next.
+  const conflict = V2 ? [truncationPolicyConflict(previous, onTruncation), toolsetConflict(previous, toolset)].filter(Boolean).join("; ") || null : null;
   if (conflict) throw new Error(`--resume ${outDir}: ${conflict}`);
-  const done = new Map(previous.filter((r) => r.status !== "error").map((r) => [`${r.strategy}|${r.taskId}|${r.run}`, r]));
+  // The latest previous attempt per session (runs.jsonl is append-only, so the last line wins).
+  const priorLatest = new Map(previous.map((r) => [`${r.strategy}|${r.taskId}|${r.run}`, r]));
   // Attempts per key (a resumed, previously errored run gets a NEW session id: no inherited anchor or failure streak).
   const attempts = new Map<string, number>();
   for (const r of previous) attempts.set(`${r.strategy}|${r.taskId}|${r.run}`, (attempts.get(`${r.strategy}|${r.taskId}|${r.run}`) ?? 0) + 1);
@@ -228,10 +314,11 @@ async function main() {
   }
 
   // Run plan.
-  type Job = { strategy: string; task: BenchTask; run: number };
+  type Job = { strategy: string; task: BenchTask; run: number; key: string };
+  const job = (strategy: string, task: BenchTask, run: number): Job => ({ strategy, task, run, key: `${strategy}|${task.id}|${run}` });
   const jobs: Job[] = [];
   if (order === "blocks") {
-    for (const strategy of strategies) for (let run = 1; run <= runs; run++) for (const task of tasks) jobs.push({ strategy, task, run });
+    for (const strategy of strategies) for (let run = 1; run <= runs; run++) for (const task of tasks) jobs.push(job(strategy, task, run));
   } else {
     const rand = mulberry32(Number(args.seed));
     for (let run = 1; run <= runs; run++)
@@ -241,32 +328,52 @@ async function main() {
           const j = Math.floor(rand() * (i + 1));
           [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
         }
-        for (const strategy of shuffled) jobs.push({ strategy, task, run });
+        for (const strategy of shuffled) jobs.push(job(strategy, task, run));
       }
   }
 
   const startedAt = new Date().toISOString();
-  const records: RunRecord[] = [];
   let prevStrategy: string | null = null;
-  for (const { strategy, task, run } of jobs) {
-    if (order === "blocks" && prevStrategy !== null && prevStrategy !== strategy && pauseMs > 0) await sleep(pauseMs);
-    prevStrategy = strategy;
-    const key = `${strategy}|${task.id}|${run}`;
-    const prior = done.get(key);
-    if (prior) {
-      records.push(prior);
-      continue;
-    }
-    const attempt = (attempts.get(key) ?? 0) + 1;
+  // One attempt of one session: run, persist, log. The infra-error policy decides what runs when.
+  const runAttempt = async ({ strategy, task, run, key }: Job, attempt: number): Promise<RunRecord> => {
+    attempts.set(key, attempt);
     const sessionId = V2 ? sessionIdFor(runTag, strategy, task.id, run, attempt) : null;
-    const rec = redactRecord(await runOne(strategy, task, run, classification.get(task.id), pricing, sessionId));
-    records.push(rec);
+    const one = await runOne(strategy, task, run, classification.get(task.id), pricing, sessionId);
+    const rec: RunRecord = { ...redactRecord(one.rec), attempt };
+    if (shouldSaveArtifact(artifactsMode, rec.status)) {
+      try {
+        rec.artifact = writeSessionArtifact(outDir, artifactFileName(strategy, task.id, run, attempt), { ...one.artifact, record: rec });
+      } catch (err) {
+        console.warn(`  could not save the session artifact: ${(err as Error).message}`);
+      }
+    }
     appendFileSync(jsonl, JSON.stringify(rec) + "\n");
     const models = [...new Set(rec.modelPerTurn.filter(Boolean))].join("→") || "–";
     console.log(
-      `[${strategy}] ${task.id} run ${run}: ${rec.status}${rec.failureKind ? `/${rec.failureKind}` : ""} (${models}, ${((rec.wallMs ?? rec.latencyMs) / 1000).toFixed(1)} s, ${rec.turns} turns${rec.retries ? `, ${rec.retries} retries` : ""}) ${rec.status === "passed" ? "" : rec.detail.slice(0, 100)}`,
+      `[${strategy}] ${task.id} run ${run}${attempt > 1 ? ` (attempt ${attempt})` : ""}: ${rec.status}${rec.failureKind ? `/${rec.failureKind}` : ""} (${models}, ${((rec.wallMs ?? rec.latencyMs) / 1000).toFixed(1)} s, ${rec.turns} turns${rec.retries ? `, ${rec.retries} retries` : ""}) ${rec.status === "passed" ? "" : rec.detail.slice(0, 100)}`,
     );
-  }
+    return rec;
+  };
+  const plan = await runPlan(jobs, {
+    prior: priorLatest,
+    nextAttempt: (key) => (attempts.get(key) ?? 0) + 1,
+    run: runAttempt,
+    beforeJob: async ({ strategy }) => {
+      if (order === "blocks" && prevStrategy !== null && prevStrategy !== strategy && pauseMs > 0) await sleep(pauseMs);
+      prevStrategy = strategy;
+    },
+    policy: infraPolicy,
+    sleep,
+    log: (msg) => console.log(`[infra] ${msg}`),
+  });
+  // Scored records: each session's latest attempt, in plan order (sessions not reached are absent).
+  const records: RunRecord[] = jobs.flatMap((j) => (plan.latest.has(j.key) ? [plan.latest.get(j.key)!] : []));
+  const planKeys = new Set(jobs.map((j) => j.key));
+  const infra = summarizeInfra(
+    [...previous.filter((r) => planKeys.has(`${r.strategy}|${r.taskId}|${r.run}`)), ...plan.ran],
+    records.filter((r) => r.failureKind !== "eval_error"),
+    { policy: infraPolicy, pauses: plan.pauses, stopped: plan.stopped },
+  );
 
   await enrichFromDatabase(records);
 
@@ -289,9 +396,17 @@ async function main() {
       onTruncation === "continue"
         ? "Cut-off replies (finish_reason=length, no tool calls) do NOT end a session (--on-truncation continue, the default): the agent is asked to continue, as an interactive agent client would, and the turn counts against the turn limit. Not comparable with runs that used --on-truncation end, such as the committed 2026-12-07 v2 holdout."
         : "A reply cut off at max_tokens with no tool calls ends the session as incomplete_length (--on-truncation end, the strict rule of the committed 2026-12-07 v2 holdout). Gateway recovery after a cut-off cannot show up under this rule.",
+      toolset === "edit"
+        ? "Agent tools: --toolset edit (the default): write_file plus edit_file, which replaces one exact piece of text that must occur exactly once. Not comparable with runs that used --toolset write-only, such as the committed 2026-12-07 results."
+        : "Agent tools: --toolset write-only: files can only be changed by rewriting them whole with write_file (the committed 2026-12-07 results' tool set).",
       "Every v2 run is its own Routy session (fresh X-Routy-Session-ID per strategy, task, run and attempt). auto:* runs send session_affinity=disabled, i.e. request-level routing on every turn; session:* runs use affinity. The primary comparison (fixed before any run) is session:adaptive and session:strict, each paired against auto:balanced.",
     );
   }
+  notes.push(
+    artifactsMode === "none"
+      ? "Session transcripts and workspaces were not saved (--artifacts none)."
+      : `Session transcripts and final workspaces are in \`sessions/\` (--artifacts ${artifactsMode}; not committed to git; local paths redacted). Read one with \`pnpm bench:show <file>\`.`,
+  );
   const meta: ReportMeta = {
     datasetVersion: manifest.version,
     split: args.tasks ? `${split} (subset: ${tasks.map((t) => t.id).join(", ")})` : split,
@@ -314,7 +429,9 @@ async function main() {
     baseUrl,
     node: process.version,
     notes,
-    ...(V2 ? { onTruncation } : {}),
+    ...(V2 ? { onTruncation, toolset } : {}),
+    ...(holdout ? { holdout: { version: manifest.version, status: holdout.status, ...(holdout.warning ? { warning: holdout.warning } : {}) } } : {}),
+    infra,
     limits: {
       requestTimeoutMs,
       clientRetries: CLIENT_RETRIES,
@@ -331,7 +448,15 @@ async function main() {
   for (const s of summaries) console.log(`  ${s.strategy.padEnd(34)} pass ${(s.passRate * 100).toFixed(1)}%  p95 ${s.latencyP95Ms ? (s.latencyP95Ms / 1000).toFixed(1) : "–"} s  errors ${s.error}`);
   if (oracle) console.log(`  ${"oracle (hindsight)".padEnd(34)} pass ${(oracle.passRate * 100).toFixed(1)}%`);
 
-  if (args["write-quality-scores"]) writeQualityScores(scored, manifest.version, gitSha, qualityPath, args.merge);
+  if (plan.stopped) {
+    console.log(
+      `\nThe run STOPPED EARLY: infrastructure errors outlasted ${fmtDuration(infraPolicy.maxPauseMs)} of pauses (${plan.stopped.notRun} session(s) not run, ${plan.stopped.pendingRetries} with an infrastructure error). Continue it later with:\n  pnpm bench <same flags> --resume ${outDir}`,
+    );
+    if (args["write-quality-scores"]) console.log("Quality scores were NOT written: the run is incomplete.");
+    process.exitCode = 3;
+    return;
+  }
+  if (args["write-quality-scores"]) writeQualityScores(scored, manifest.version, gitSha, qualityPath, args.merge, V2 ? toolset : null);
 }
 
 /** Stored and published text must not carry local paths (they include the OS user name). Grading is unaffected. */
@@ -373,8 +498,17 @@ async function runOne(
   cls: { category: string; complexity: string } | undefined,
   pricing: Map<string, { input_per_million_tokens: number; output_per_million_tokens: number } | null>,
   sessionId: string | null = null,
-): Promise<RunRecord> {
+): Promise<{ rec: RunRecord; artifact: SessionArtifact }> {
   const base = requestBase(strategy);
+  const request = { base, maxTokens: task.maxTokens, ...(task.kind === "agent" ? { onTruncation, ...(V2 ? { toolset } : {}) } : {}) };
+  const artifact = (transcript: SessionArtifact["transcript"], workspace: SessionArtifact["workspace"], evaluation: SessionArtifact["evaluation"]): SessionArtifact => ({
+    version: 1,
+    record: null,
+    request,
+    transcript,
+    workspace,
+    evaluation,
+  });
   const startedAt = new Date().toISOString();
   const common = {
     strategy,
@@ -390,7 +524,9 @@ async function runOne(
   };
 
   if (task.kind === "chat") {
-    const r = await client.chat({ ...base, messages: firstMessages(task), max_tokens: task.maxTokens });
+    const messages = firstMessages(task);
+    const r = await client.chat({ ...base, messages, max_tokens: task.maxTokens });
+    const estimatedTokens = sumEstimates([estimateMissingUsage(r, messages)]);
     const inTok = r.usage?.prompt_tokens ?? null;
     const outTok = r.usage?.completion_tokens ?? null;
     const cost = costOf(r.executedModel, inTok, outTok, pricing);
@@ -407,14 +543,40 @@ async function runOne(
       inputTokens: inTok,
       outputTokens: outTok,
       reasoningTokens: r.usage?.reasoning_tokens ?? null,
+      ...(estimatedTokens ? { estimatedTokens } : {}),
       costUsd: cost,
       costKnown: cost !== null,
       finishReason: r.finishReason,
     };
-    if (!r.ok) return { ...shared, status: "error", detail: `${r.errorCode}: ${r.errorMessage ?? ""}`, errorCode: r.errorCode ?? "error", httpStatus: r.httpStatus };
-    if (r.finishReason === "length") return { ...shared, status: "incomplete", detail: `truncated at max_tokens=${task.maxTokens}` };
+    const transcript: SessionArtifact["transcript"] = [
+      ...firstMessages(task).map((m) => ({ role: m.role as "system" | "user", content: m.content })),
+      r.ok
+        ? {
+            role: "assistant" as const,
+            turn: 1,
+            content: r.content,
+            reasoning: r.reasoning,
+            tool_calls: [],
+            finishReason: r.finishReason,
+            model: r.executedModel,
+            provider: r.provider,
+            sessionAction: r.sessionAction,
+            requestId: r.requestId,
+            decisionId: r.decisionId,
+            latencyMs: r.latencyMs,
+            ttftMs: r.ttftMs,
+            usage: { prompt: inTok, completion: outTok, reasoning: r.usage?.reasoning_tokens ?? null },
+            retries: r.retries,
+          }
+        : { role: "error" as const, turn: 1, code: r.errorCode ?? "error", message: r.errorMessage ?? "", httpStatus: r.httpStatus, model: r.executedModel, requestId: r.requestId, retries: r.retries },
+    ];
+    if (!r.ok) return { rec: { ...shared, status: "error", detail: `${r.errorCode}: ${r.errorMessage ?? ""}`, errorCode: r.errorCode ?? "error", httpStatus: r.httpStatus }, artifact: artifact(transcript, null, null) };
+    if (r.finishReason === "length") return { rec: { ...shared, status: "incomplete", detail: `truncated at max_tokens=${task.maxTokens}` }, artifact: artifact(transcript, null, null) };
     const ev = await evaluateChat(task, r.content);
-    return { ...shared, status: ev.status, detail: ev.detail, ...(ev.testOutput && ev.status !== "passed" ? { testOutputTail: ev.testOutput.slice(-1500) } : {}) };
+    return {
+      rec: { ...shared, status: ev.status, detail: ev.detail, ...(ev.testOutput && ev.status !== "passed" ? { testOutputTail: ev.testOutput.slice(-1500) } : {}) },
+      artifact: artifact(transcript, null, { status: ev.status, detail: ev.detail, ...(ev.testOutput ? { testOutput: ev.testOutput } : {}) }),
+    };
   }
 
   const ws = createWorkspace(join(task.dir, "workspace"));
@@ -423,6 +585,8 @@ async function runOne(
     // Sum the turns that reported usage (a failed or timed-out request reports none); coverage says how many did.
     const sum = (k: "promptTokens" | "completionTokens") => (out.turns.some((t) => t[k] !== null) ? out.turns.reduce((a, t) => a + (t[k] ?? 0), 0) : null);
     const turnsWithUsage = out.turns.filter((t) => t.promptTokens !== null && t.completionTokens !== null).length;
+    // Estimates for the turns without provider usage, kept apart from the provider counts above.
+    const estimatedTokens = sumEstimates(out.turns.map((t) => t.estimatedTokens));
     const slowTurns = slowTurnsOf(out.turns);
     const costs = out.turns.map((t) => costOf(t.executedModel, t.promptTokens, t.completionTokens, pricing));
     const cost = costs.every((c) => c !== null) ? costs.reduce((a, c) => a + c!, 0) : null;
@@ -444,6 +608,7 @@ async function runOne(
       outputTokens: sum("completionTokens"),
       reasoningTokens: reasoning,
       tokenCoverage: { turnsWithUsage, turns: out.turns.length },
+      ...(estimatedTokens ? { estimatedTokens } : {}),
       ...(slowTurns.length ? { slowTurns } : {}),
       maxTurnLatencyMs: out.turns.length ? Math.round(Math.max(...out.turns.map((t) => t.latencyMs))) : null,
       costUsd: cost,
@@ -457,28 +622,45 @@ async function runOne(
             sessionActions: out.turns.map((t) => t.sessionAction ?? null),
             lengthTruncations: out.lengthTruncations ?? 0,
             onTruncation,
+            toolset,
             endedBy: out.endedBy,
           }
         : {}),
     };
+    // Snapshot the agent's workspace BEFORE evaluation, which copies pristine and hidden tests over it.
+    let diff: SessionArtifact["workspace"];
+    try {
+      diff = workspaceDiff(join(task.dir, "workspace"), ws.dir);
+    } catch (err) {
+      diff = { error: (err as Error).message };
+    }
+    let evaluation: SessionArtifact["evaluation"] = null;
+    // v3 two-phase tasks: per-phase turns, models, time and status (issue #13).
+    let evalForPhases: Pick<EvalResult, "parts"> | null = null;
+    const done = (rec: RunRecord) => {
+      const ph = phaseOutcomes(task, out.turns, evalForPhases);
+      return { rec: ph ? { ...rec, phases: ph.phases, phaseSwitch: ph.phaseSwitch } : rec, artifact: artifact(out.transcript, diff, evaluation) };
+    };
     if (out.endedBy === "error") {
-      return {
+      return done({
         ...shared,
         status: "error",
         ...(V2 ? { failureKind: "error_infra" as const } : {}),
         detail: `turn ${out.turns.length}: ${out.error!.code}: ${out.error!.message}`,
         errorCode: out.error!.code,
         httpStatus: out.error!.httpStatus,
-      };
+      });
     }
     let ev;
     try {
       ev = await evaluateAgentWorkspace(task, ws.dir);
     } catch (err) {
       if (!V2) throw err;
-      return { ...shared, status: "error", failureKind: "eval_error", detail: `evaluator error: ${(err as Error).message}` };
+      return done({ ...shared, status: "error", failureKind: "eval_error", detail: `evaluator error: ${(err as Error).message}` });
     }
-    if (ev.status === "passed") return { ...shared, status: "passed", detail: `${ev.detail}; ended by ${out.endedBy} after ${out.turns.length} turns` };
+    evaluation = { status: ev.status, detail: ev.detail, ...(ev.testOutput ? { testOutput: ev.testOutput } : {}) };
+    evalForPhases = ev;
+    if (ev.status === "passed") return done({ ...shared, status: "passed", detail: `${ev.detail}; ended by ${out.endedBy} after ${out.turns.length} turns` });
     const status = out.endedBy === "final_answer" ? (ev.status === "invalid" ? "invalid" : "failed") : "incomplete";
     const failureKind = !V2
       ? undefined
@@ -489,13 +671,13 @@ async function runOne(
           : out.endedBy === "timeout"
             ? ("incomplete_timeout" as const)
             : ("incomplete_turns" as const);
-    return {
+    return done({
       ...shared,
       status: V2 ? status : out.endedBy === "final_answer" ? "failed" : "incomplete",
       ...(failureKind ? { failureKind } : {}),
       detail: `${ev.detail}; ended by ${out.endedBy} after ${out.turns.length} turns${out.lengthTruncations ? ` (${out.lengthTruncations} turn(s) hit max_tokens)` : ""}`,
       ...(ev.testOutput ? { testOutputTail: ev.testOutput.slice(-1500) } : {}),
-    };
+    });
   } finally {
     ws.dispose();
   }
@@ -580,7 +762,7 @@ function buildNotes(
 
 type QualityModels = Record<string, { overall: { passed: number; total: number }; categories: Record<string, { passed: number; total: number }> }>;
 
-function writeQualityScores(records: RunRecord[], datasetVersion: string, gitSha: string, path: string, merge: boolean) {
+function writeQualityScores(records: RunRecord[], datasetVersion: string, gitSha: string, path: string, merge: boolean, toolset: Toolset | null) {
   // Dev split, fixed strategies, FIRST run only (repeats are not independent samples),
   // infrastructure and evaluator errors excluded (they say nothing about model quality).
   const models: QualityModels = {};
@@ -600,11 +782,16 @@ function writeQualityScores(records: RunRecord[], datasetVersion: string, gitSha
   }
   // --merge: per-dataset counts are kept separately, so re-running one dataset replaces (never double counts) it.
   let datasets: Record<string, { gitSha: string; models: QualityModels }> = { [datasetVersion]: { gitSha, models } };
+  // The agent tool set behind each v2 dataset's counts (v1 has one fixed tool set and is not listed).
+  let toolsets: Record<string, string> = {};
   if (merge && existsSync(path)) {
-    const prev = JSON.parse(readFileSync(path, "utf8")) as { datasetVersion: string; gitSha?: string; models: QualityModels; datasets?: typeof datasets };
+    const prev = JSON.parse(readFileSync(path, "utf8")) as { datasetVersion: string; gitSha?: string; models: QualityModels; datasets?: typeof datasets; toolsets?: Record<string, string> };
     const prevSets = prev.datasets ?? { [prev.datasetVersion]: { gitSha: prev.gitSha ?? "", models: prev.models } };
     datasets = { ...prevSets, [datasetVersion]: { gitSha, models } };
+    toolsets = { ...(prev.toolsets ?? {}) };
+    delete toolsets[datasetVersion];
   }
+  if (toolset) toolsets[datasetVersion] = toolset;
   const versions = Object.keys(datasets).sort();
   const total: QualityModels = {};
   for (const v of versions)
@@ -628,6 +815,7 @@ function writeQualityScores(records: RunRecord[], datasetVersion: string, gitSha
     note: "Pass counts from the DEV split only (fixed-model runs, first run, infrastructure/evaluator errors excluded), summed over the datasets listed in `datasets`. Categories are Routy's classifier output for each task. Regenerate with `pnpm bench --split dev --strategies fixed --write-quality-scores [--dataset v2 --merge]`.",
     models: total,
     ...(versions.length > 1 || merge ? { datasets } : {}),
+    ...(Object.keys(toolsets).length ? { toolsets } : {}),
   };
   writeFileSync(path, JSON.stringify(file, null, 2) + "\n");
   console.log(`Wrote quality scores (${file.datasetVersion}) for ${Object.keys(total).length} models to ${path} (restart Routy to load them).`);

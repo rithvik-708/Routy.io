@@ -1,0 +1,14 @@
+{
+  "version": "v3",
+  "description": "Routy session-affinity experiment (issue #13): two-phase agent tasks where the best model changes mid-session (mechanical work any model passes, and reasoning work only strong models pass), in both orders. Stratified dev / holdout split. Pre-registered plan: docs/EXPERIMENT_V3.md. Do not tune on holdout.",
+  "tasks": [
+    "d01-inventory-then-scheduler",
+    "d02-query-parser-then-migrate",
+    "d03-config-docs-then-backoff",
+    "d04-depth-analysis-then-annotate",
+    "h01-locale-sync-then-plurals",
+    "h02-line-diff-then-logger",
+    "h03-todo-report-then-rate-limiter",
+    "h04-topo-sort-then-move-module"
+  ]
+}

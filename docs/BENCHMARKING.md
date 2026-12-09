@@ -9,8 +9,10 @@ benchmarks/
   tasks/generate-v1.mjs  deterministic generator (seeded PRNG for long-context data)
   lib/                 task loader, evaluators, sandbox, streaming client, agent loop, report
   run.ts               pnpm bench
+  show-session.ts      pnpm bench:show <session file>
   routing-overhead.ts  pnpm bench:routing-overhead
   results/<timestamp>-<split>/  runs.jsonl, results.json, report.md
+    sessions/          one .json.gz per session: transcript + final workspace (gitignored)
 ```
 
 ## Dataset v1
@@ -38,7 +40,7 @@ Every task ships a reference answer that must pass and a wrong answer that must 
 
 - **Code tasks:** the last fenced code block is written to a fresh temp workspace and the task's test file is run.
 - **Tool-oriented tasks:** a minimal agent loop works through Routy's tool calling.
-  - It has four tools: `list_files`, `read_file`, `write_file`, `run_tests`, all confined to the workspace.
+  - v1 has four tools: `list_files`, `read_file`, `write_file`, `run_tests`, all confined to the workspace. v2 adds `search_files`, lets `run_tests` target files, and by default adds `edit_file` (see "Agent tools" below).
   - Turns are capped at 12–14 per task.
   - At the end, **pristine** test files are restored, so editing the tests doesn't help, and the tests are run.
 
@@ -71,8 +73,91 @@ pnpm bench:routing-overhead
 
 Options: `--tasks id,id` (subset, flagged in the report), `--runs N`,
 `--pause-ms` (between strategy blocks; defaults to the model-health cooldown),
-`--timeout-ms`, `--resume <dir>` (keeps completed non-error runs), and
-`--on-truncation continue|end` (see below).
+`--timeout-ms`, `--resume <dir>` and the `--infra-*` flags (see "Infrastructure errors"
+below), `--toolset edit|write-only` and `--on-truncation continue|end` (both below).
+`--artifacts all|failed|none` (default `all`) controls which sessions are saved for
+diagnosis (see below).
+
+### Infrastructure errors (`--infra-*`, `--resume`)
+
+**Decision (issue #12):** an infrastructure error is not a model outcome, so the harness
+re-attempts it, pauses during an outage instead of burning sessions on it, and reports how
+provider conditions differed between runs. In the 2026-12-07 v2 holdout, 26 of 29
+infrastructure errors fell in run 2 during a provider slowdown (ultra: 10/12 passes in run 1,
+4/12 in run 2). The harness ran straight through it, and nothing in the report said the runs
+were not comparable.
+
+- **What counts:** an infrastructure error is a session that got no answer it could be scored on
+  (timeout, rate limit, provider or network failure; v2 `error_infra`, v1 `error`). Evaluator
+  errors are harness faults: they are never re-attempted.
+- **Re-attempt** (`--infra-retries`, default 1; `--infra-retry-cooldown-ms`, default 300000):
+  - After the main pass, every session whose latest attempt is an infrastructure error runs
+    again, after the cooldown, up to N rounds.
+  - Each attempt is a fresh Routy session (new session id) with its own artifacts.
+  - Every attempt is kept in `runs.jsonl` with its `attempt` number. Only a session's latest
+    attempt is scored.
+- **Pause** (`--infra-pause-after`, default 3; `--infra-pause-ms`, default 600000):
+  - After N consecutive infrastructure errors, across sessions, the run pauses before
+    continuing. Any other outcome resets the count. `--infra-pause-after 0` never pauses.
+- **Stop** (`--infra-max-pause-ms`, default 3600000):
+  - Once another pause would exceed this total, the run stops cleanly. It writes the results and
+    report for what ran, says how many sessions were not run, does not write quality scores,
+    prints the `--resume` command, and exits with code 3. CI still uploads the result directory.
+- **`--resume <dir>`** continues a result directory:
+  - Sessions whose latest attempt was scored (passed, failed, invalid, incomplete) are kept.
+  - Sessions whose latest attempt was an error (infrastructure or evaluator) run again as the next
+    attempt, and so do sessions never reached.
+  - It must use the same `--toolset` and `--on-truncation`.
+  - Re-attempts from a resume are reported like in-run ones. Records written before the
+    `attempt` field existed are ordered by their position in `runs.jsonl`.
+- **Report:** an "Infrastructure errors and re-attempts" section with:
+  - the policy used
+  - infrastructure errors per run, counted on *first* attempts (they reflect provider
+    conditions) and after re-attempts
+  - **a warning that runs are not comparable** when runs' first-attempt infrastructure-error rates
+    differ by 10 points or more. This is a heuristic, not a statistical test; compare such runs on
+    the rates that exclude infrastructure errors.
+  - per strategy: first-attempt errors, recovered and still failing
+  - every re-attempted session, with each attempt's outcome and time
+  - every pause, and an early stop
+- **Caveat:** a re-attempt runs later than the original session, under whatever conditions hold
+  then. That is why the first-attempt figures are reported alongside the scored outcome.
+
+### Agent tools (`--toolset`)
+
+**Decision (issue #10):** v2 agents get an exact-text edit tool by default, as interactive
+coding agents do.
+
+- `edit` (default): `list_files`, `read_file`, `write_file`, `edit_file`, `search_files`,
+  `run_tests`. `edit_file { path, old_text, new_text }` replaces one exact piece of text in an
+  existing file:
+  - `old_text` must occur exactly once. If it occurs zero times or more than once, nothing
+    changes and the error says which, so the model can re-read the file or add context.
+  - The replacement is literal (`$&` stays `$&`), the result is capped like `write_file`, and the
+    path is confined to the workspace.
+  - Appending is an edit of the file's last line. Creating or fully rewriting a file is still
+    `write_file`.
+  - The system prompt names the tool and suggests it for changes to existing files.
+- `write-only`: the tool set of the committed 2026-12-07 v2 results. A file can only be changed
+  by rewriting all of it with `write_file`. Use it to reproduce those results.
+- Without `edit_file`, adding one row to a README means reproducing the entire file perfectly.
+  The issue names this as the likely cause of the `h08` failures. That was not confirmed (no
+  transcripts existed); session artifacts (#9) make it checkable in the next run.
+- v1 is frozen and always uses its original four tools; `--toolset edit` with v1 is an error.
+- The harness only executes tools it offered in the run: a model that calls `edit_file` in a
+  `write-only` run gets "unknown tool", exactly as for any other tool it was not given.
+- Runs with different tool sets are not comparable. Every v2 run record stores `toolset`
+  (records written before this field existed used `write-only`). The report header and notes
+  state it, and `--resume` refuses to mix tool sets in one result directory.
+- `--write-quality-scores` records the tool set behind each v2 dataset's counts in
+  `quality-scores.json` (`toolsets`; a file without it came from `write-only` runs). A v2
+  holdout run with routed strategies refuses quality scores from the other tool set
+  (`--allow-toolset-mismatch` overrides). It checks the scores the gateway has loaded
+  (`benchmark_toolsets` in `GET /v1/routing/models`), so restart Routy after regenerating
+  them. The committed scores predate `edit_file`, so regenerate them on dev with the default
+  tool set before a default holdout run.
+- The offline classifier evaluation (`pnpm bench:classifier`) uses the default tool set, like a
+  default run. Adding `edit_file` did not change its results.
 
 ### Cut-off replies (`--on-truncation`)
 
@@ -99,6 +184,36 @@ triggered workflow (`.github/workflows/benchmark.yml`) also defaults to `continu
 The session report has a **Cut-off replies** table per strategy: sessions with a cut-off,
 how many of those still passed, how many a cut-off ended, and the number of cut-off turns.
 
+### Diagnosing a session
+
+Every session's transcript and final workspace are saved to
+`results/<run>/sessions/<strategy>__<task>__r<run>-a<attempt>.json.gz`, and the session's
+`runs.jsonl` record names the file in `artifact`. Each file holds:
+
+- `record`: the same record as in `runs.jsonl`.
+- `request`: the request base (model, routing), `max_tokens` and `--on-truncation`.
+- `transcript`: the system prompt and task, then every turn. A turn carries the reply's
+  content, the **reasoning text**, the tool calls with their full arguments, the model,
+  the finish reason, tokens, latency and session action, followed by each tool's result.
+  Replies that never went back to the model are kept too: a final cut-off reply, the
+  continue prompt and a failed turn (`role: "error"`).
+- `workspace`: what the agent changed against the task's seed workspace (files added or
+  modified, with their final content, and files deleted), captured **before** evaluation
+  copies the pristine and hidden tests back in. Files over 200 KB and binary files are
+  listed but not stored.
+- `evaluation`: the evaluator's status, detail and test output (last 4,000 characters).
+
+```bash
+pnpm bench:show benchmarks/results/<run>/sessions/<file>.json.gz          # turn by turn, long text clipped
+pnpm bench:show benchmarks/results/<run>/sessions/<file>.json.gz --full --files
+```
+
+Local paths (temp and home directories, which include the OS user name) are redacted
+before the file is written. `sessions/` is not committed to git. The GitHub Actions
+benchmark artifact does include it, and that artifact is public like the repository.
+A resumed run writes a new file for each session it reruns (a new attempt number), so
+the earlier attempt's file is kept.
+
 Strategies:
 - `fixed:<model>`: one model, or `fixed` for every servable model
 - `auto:<strategy>`: `model: "auto"` with `routing.strategy`
@@ -109,15 +224,36 @@ reference, not a strategy.
 
 ### Discipline: no tuning on holdout
 
+**Holdout registry (issue #14):** `benchmarks/tasks/holdouts.json` records whether each dataset's
+holdout is sealed (never run, content hash recorded) or burned (results seen). The runner refuses
+burned holdouts, refuses sealed holdouts that changed since sealing, and burns a sealed holdout when
+it runs it. The v1 and v2 holdouts are burned, and v4 is the fresh, sealed holdout. See
+[SPLIT_HYGIENE.md](SPLIT_HYGIENE.md).
+
+
 - Quality scores come from the dev split only: fixed runs, first run, infrastructure errors excluded.
 - The runner **refuses a holdout run** while `config/`, `src/` or the benchmark tasks and library have uncommitted changes (`--allow-dirty` overrides this and is reported).
-- It also refuses when the gateway hasn't loaded quality scores for this dataset version (`--allow-tier-quality` overrides).
+- It also refuses when the gateway hasn't loaded quality scores for this dataset version (`--allow-tier-quality` overrides), or, for v2, when they came from the other agent tool set (`--allow-toolset-mismatch` overrides).
 - Each report records:
   - the git sha
   - hashes of `routing.json`, `models.json`, `quality-scores.json` and the rendered dataset
   - the servable models with their provider model ids
 - Temperature is 0. The models are hosted, so outputs can still vary between runs.
   Use `--runs` and read the per-run variability.
+
+## Dataset v3: two-phase tasks (session-affinity experiment)
+
+`--dataset v3` runs 8 two-phase agent tasks (4 dev, 4 holdout), built for issue #13. Each task
+has a mechanical phase that any model passes and a reasoning phase that only strong models pass,
+in either order, so the best model changes partway through the session. Each phase is scored by
+its own evaluators. The run record stores, per phase, the turns, the models, the wall time and
+the status, and whether the model changed at the phase boundary. The session report adds a
+**Two-phase sessions** table.
+
+The hypotheses, precondition, analysis, power rule and procedure are pre-registered in
+[EXPERIMENT_V3.md](EXPERIMENT_V3.md). The dataset is regenerated by
+`node benchmarks/tasks/generate-v3.mjs benchmarks/tasks/v3`, and the self-tests check that it
+matches the generator byte for byte.
 
 ## Classifier evaluation
 
@@ -188,6 +324,40 @@ Nothing is excluded from any denominator.
 **Cost in this deployment:** every NVIDIA NIM model has `pricing: null`, so monetary
 cost is reported as **unknown**, never zero. "Tokens per successful task" is shown as
 a clearly labelled proxy.
+
+### Token counts: provider-reported, flagged, and estimated separately
+
+A request that fails or times out reports no token usage, so the token figures of any run
+containing one are lower bounds (issue #11; 29 sessions in the 2026-12-07 v2 holdout).
+
+- **Provider counts are never mixed with estimates.** A run record's `inputTokens`,
+  `outputTokens` and `reasoningTokens` are the sums of what the provider reported, and
+  `tokenCoverage` says how many requests reported usage. Routy's own telemetry never
+  estimates tokens either.
+- **Flagged in both reports:**
+  - v2 marks lower bounds with `≥N` and lists every affected session.
+  - v1 averages state their coverage when some runs are incomplete (`750 (1/3 runs complete)`),
+    and tokens per success is `≥N`.
+- **Estimates, kept separate:** for each request without provider usage, the harness records an
+  estimate in the turn and in the run's `estimatedTokens` (`input`, `output`, `turns`, `method`).
+  - Input is the request as sent: messages, tool calls, tool results and the tool definitions
+    offered. A request that never reached a provider (a connection failure, a 4xx such as a
+    429 after the retries, or another gateway error) consumed nothing, so its input estimate
+    is 0. Timeouts count as reached: the provider was still working.
+  - Output is what arrived before the request ended: content, reasoning and tool calls. For a
+    stream that failed midway this is a lower bound, because the provider may have generated
+    more than reached the client.
+  - The method is the gateway's routing heuristic: characters ÷ 4, plus 4 tokens per message.
+    Models use different tokenizers, so an estimate can be off by tens of percent.
+- **Where they appear:**
+  - The v2 session report has a **Token counts** table per strategy: provider counts, how many
+    sessions and requests lacked usage, the estimates for those requests, and totals including
+    estimates (`~N`).
+  - The v1 report lists the same per strategy under the summary table.
+  - Records written before estimates existed have none. Their totals stay lower bounds (`≥N`, or
+    `≥~N` when mixed with estimated runs), and the report says so.
+- Only the final attempt of a retried request is estimated. Earlier attempts were rejected
+  before any output (429s, network errors) and are counted in the retry figures.
 
 ## Interpreting results
 
@@ -332,7 +502,7 @@ Primary comparison (named before the run), paired by (task, run) against `auto:b
 - 27 are `provider_timeout`, 1 is `provider_unavailable`, and 1 is a client timeout at 600 s.
   - `provider_timeout` is Routy's own streaming limit (`REQUEST_TIMEOUT_MS` = 60 s, the default), which fires when the upstream sends no first byte or no chunk for 60 s.
   - All 7 `fixed:nim-nemotron-ultra` errors are exactly this, at 60 s on turn 1.
-- **26 of the 29 fell in run 2.** Errors ran steadily from 20:34 to 01:08 IST.
+- **26 of the 29 fell in run 2.** Errors ran steadily from 20:34 to 01:08 IST. (Since issue #12 the harness pauses during such a burst, re-attempts infrastructure errors and flags runs that are not comparable; see "Infrastructure errors". This run predates that and was not re-run.)
   - Gateway logs show upstream 429s and 60 s stalls starting around 20:00 IST. They peaked at 23:00 (52 rate limits and 15 timeouts in that hour), against 0–2 per hour earlier in the day.
   - Request volume was similar at 16:00 (333 successful requests, 2 rate limits) and 23:00 (342 successful requests, 52 rate limits). The benchmark's own traffic therefore doesn't explain it on its own. The cause on the provider side (load or a tighter free-tier limit) can't be determined from Routy's side.
 - **Fixed and routed configurations don't get the same protection** (`src/api/routes/chat-completions.ts`):

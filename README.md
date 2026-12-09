@@ -48,6 +48,8 @@ Docs:
 - [docs/ROUTING_POLICIES.md](docs/ROUTING_POLICIES.md): strategies, constraints and config
 - [docs/SESSION_ROUTING.md](docs/SESSION_ROUTING.md): sessions, affinity, task phases, session analytics
 - [docs/BENCHMARKING.md](docs/BENCHMARKING.md): the benchmark and its results
+- [docs/SPLIT_HYGIENE.md](docs/SPLIT_HYGIENE.md): burned and sealed holdouts, dev validation of fixes, the fresh v4 holdout
+- [docs/EXPERIMENT_V3.md](docs/EXPERIMENT_V3.md): the pre-registered session-affinity experiment (dataset v3)
 - [docs/RESEARCH_MODEL_INTEGRATION.md](docs/RESEARCH_MODEL_INTEGRATION.md): the research model's status
 
 ## Requirements
@@ -57,6 +59,15 @@ Docs:
 - Credentials for at least one provider (e.g. an NVIDIA NIM API key from build.nvidia.com)
 
 ## Quick start
+
+With Docker (Routy and PostgreSQL, nothing else to install):
+
+```bash
+cp .env.example .env          # set ROUTY_API_KEY and NVIDIA_NIM_API_KEY
+docker compose up -d          # http://127.0.0.1:4000, migrations run on start
+```
+
+From source:
 
 ```bash
 pnpm install
@@ -217,6 +228,15 @@ pnpm db:migrate
 The automated suite uses a mock upstream HTTP server and never calls paid APIs. The
 Postgres persistence tests run when `TEST_DATABASE_URL` is set (they truncate that
 database) and are skipped otherwise.
+
+**Git hooks** (husky, installed by `pnpm install`):
+
+- **pre-commit:** runs `pnpm typecheck` and the tests related to the staged files.
+- **pre-push:** runs `pnpm verify`, which is exactly what CI runs: typecheck, the full test
+  suite and the build. It includes the Postgres tests: if `TEST_DATABASE_URL` is unset, it starts
+  a throwaway `postgres:16-alpine` container, so Docker must be running.
+  - Set `ROUTY_VERIFY_SKIP_PG=1` to run without the Postgres tests.
+  - Use `--no-verify` to skip a hook once.
 
 ### Layout
 

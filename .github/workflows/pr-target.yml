@@ -1,0 +1,33 @@
+# Branch flow: feature/fix branches -> dev -> main.
+# Every PR should target dev. Only dev itself may be merged into main (a release PR).
+# This check is required on main by branch protection, so a PR from any other branch
+# into main cannot be merged. Retarget such a PR to dev ("Edit" next to the PR title).
+name: PR target
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  check-target:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only dev may be merged into main
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$BASE" != "main" ]; then
+            echo "PR targets '$BASE': OK."
+            exit 0
+          fi
+          if [ "$HEAD" = "dev" ] && [ "$HEAD_REPO" = "$REPO" ]; then
+            echo "Release PR dev -> main: OK."
+            exit 0
+          fi
+          echo "::error::PRs must target 'dev', not 'main'. Only '$REPO:dev' may be merged into main. Change the base branch of this PR to dev."
+          exit 1

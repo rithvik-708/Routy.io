@@ -1,0 +1,50 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "split": "holdout",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "id": "h10-cli-dry-run-docs",
+  "category": "code_generation",
+  "taskType": "documentation_update",
+  "complexity": "moderate",
+  "description": "Add a --dry-run flag to a small CLI, then document it in the README options table and the changelog.",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "Add a `--dry-run` option to run() in src/cli.mjs: with it, run() returns the same actions it would normally return, each prefixed with \"[dry-run] \", and does not call fs.copy. It combines with --verbose. Then document it: add a row for `--dry-run` to the Options table in README.md in the same style as the existing row (option name in backticks, then what it does), and add a bullet mentioning `--dry-run` directly under the \"## Unreleased\" heading of CHANGELOG.md (no sub-heading in between). Keep existing behaviour and tests passing.",
+  "evaluator": {
+    "type": "all",
+    "evaluators": [
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/cli.test.mjs"
+        ],
+        "hiddenTests": [
+          "test/cli.hidden.test.mjs"
+        ]
+      },
+      {
+        "type": "agent_files_regex",
+        "files": [
+          {
+            "path": "README.md",
+            "required": [
+              "^\\| `--dry-run` \\| [^|\\n]+\\|$",
+              "^\\| `--verbose` \\|"
+            ]
+          },
+          {
+            "path": "CHANGELOG.md",
+            "required": [
+              "## Unreleased\\n\\n- [^\\n]*--dry-run"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

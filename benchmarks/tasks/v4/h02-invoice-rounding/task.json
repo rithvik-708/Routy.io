@@ -1,0 +1,27 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "split": "holdout",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "id": "h02-invoice-rounding",
+  "category": "code_debugging",
+  "taskType": "bug_fix",
+  "complexity": "moderate",
+  "description": "Fix the invoice calculation so it follows README.md; hidden tests check every rule.",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "Customers report invoices that are off by a cent and tax charged on items that should not be taxed. README.md documents the rules. Fix the code in src/ so that invoice() follows README.md exactly. The visible test suite covers only part of the rules.",
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/invoice.test.mjs"
+    ],
+    "hiddenTests": [
+      "test/invoice.hidden.test.mjs"
+    ]
+  }
+}

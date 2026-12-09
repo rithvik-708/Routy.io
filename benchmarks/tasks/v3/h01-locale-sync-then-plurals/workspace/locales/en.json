@@ -1,0 +1,14 @@
+{
+  "app.title": "Inbox",
+  "app.empty": "No messages",
+  "app.search": "Search",
+  "msg.unread": "Unread",
+  "msg.archive": "Archive",
+  "msg.delete": "Delete",
+  "msg.reply": "Reply",
+  "msg.forward": "Forward",
+  "settings.title": "Settings",
+  "settings.language": "Language",
+  "settings.theme": "Theme",
+  "settings.signout": "Sign out"
+}
