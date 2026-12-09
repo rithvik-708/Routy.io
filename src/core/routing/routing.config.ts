@@ -332,8 +332,19 @@ export const routingConfigSchema = z
 
     health: z
       .object({
-        /** A down model is excluded for this long after its last failure, then half-open. */
+        /**
+         * A down model is excluded for this long after its last failure, then half-open: one
+         * probe request at a time. Each failed probe doubles the cooldown, up to maxCooldownMs.
+         */
         cooldownMs: z.number().int().nonnegative().default(30_000),
+        maxCooldownMs: z.number().int().nonnegative().default(300_000),
+        /** A probe claim that has not been resolved by an outcome within this long lapses. */
+        probeTimeoutMs: z.number().int().positive().default(180_000),
+        /**
+         * A model whose recent success rate (stats.minSamples or more calls) is below this
+         * is excluded while a model above it is eligible. 0 disables the floor.
+         */
+        minSuccessRate: z.number().min(0).max(1).default(0.5),
         degradedLatencyFactor: z.number().min(1).default(1.25),
         downLatencyFactor: z.number().min(1).default(2.0),
       })

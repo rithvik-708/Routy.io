@@ -47,6 +47,7 @@ async function main() {
 
   let db: DatabaseHandle | null = null;
   let retention: TelemetryRetention | null = null;
+  let analyticsDb: DatabaseHandle | null = null;
   let sink: TelemetrySink;
   let routingSink: RoutingTelemetrySink;
   let routingStats: RoutingStatsSource | undefined;
@@ -54,18 +55,29 @@ async function main() {
   let sessionStore: SessionStore | undefined;
   let sessionAnalytics: SessionAnalyticsService | null = null;
   if (env.TELEMETRY_SINK === "postgres") {
-    db = createDatabase(env.DATABASE_URL!);
-    if (!(await db.ping())) {
+    db = createDatabase(env.DATABASE_URL!, {
+      max: env.DATABASE_POOL_MAX,
+      statementTimeoutMs: env.DATABASE_STATEMENT_TIMEOUT_MS,
+      applicationName: "routy",
+    });
+    if (!(await db.ping(10_000))) {
       logger.fatal("cannot connect to PostgreSQL at DATABASE_URL (is it running? did you run `pnpm db:migrate`?)");
       await db.close();
       process.exit(1);
     }
+    // Heavy reads (stats refresh, admin analytics) get their own small pool, so they can
+    // never take every connection from request-path session lookups and writes.
+    analyticsDb = createDatabase(env.DATABASE_URL!, {
+      max: env.DATABASE_ANALYTICS_POOL_MAX,
+      statementTimeoutMs: env.DATABASE_ANALYTICS_STATEMENT_TIMEOUT_MS,
+      applicationName: "routy-analytics",
+    });
     sink = new PostgresTelemetrySink(db);
     routingSink = new PostgresRoutingTelemetrySink(db);
-    routingStats = new PostgresRoutingStats(db, logger, { windowHours: routing.stats.windowHours, refreshMs: routing.stats.refreshMs });
-    analytics = new RoutingAnalyticsService(db);
+    routingStats = new PostgresRoutingStats(analyticsDb, logger, { windowHours: routing.stats.windowHours, refreshMs: routing.stats.refreshMs });
+    analytics = new RoutingAnalyticsService(analyticsDb);
     sessionStore = new PostgresSessionStore(db);
-    sessionAnalytics = new SessionAnalyticsService(db);
+    sessionAnalytics = new SessionAnalyticsService(analyticsDb);
     retention = new TelemetryRetention(db, logger, { retentionDays: env.TELEMETRY_RETENTION_DAYS });
   } else {
     logger.warn("TELEMETRY_SINK=log: telemetry is written to logs only, not persisted");
@@ -98,6 +110,7 @@ async function main() {
     retryBaseDelayMs: env.RETRY_BASE_DELAY_MS,
     logRequestContent: env.LOG_REQUEST_CONTENT,
     firstDataHoldMs: env.REQUEST_TIMEOUT_MS * 2,
+    telemetryMaxPending: env.TELEMETRY_MAX_PENDING,
     routing,
     qualityScores,
     predictor,
@@ -113,7 +126,7 @@ async function main() {
     logger.info({ signal }, "shutting down");
     await retention?.stop();
     await app.close();
-    await db?.close();
+    await Promise.allSettled([db?.close(), analyticsDb?.close()]);
     process.exit(0);
   };
   process.once("SIGINT", () => void shutdown("SIGINT"));

@@ -34,6 +34,15 @@ export const envSchema = z
 
     TELEMETRY_SINK: z.enum(["postgres", "log"]).default("postgres"),
     DATABASE_URL: optionalString,
+    /** Request-path pool (session lookups and saves, telemetry writes). */
+    DATABASE_POOL_MAX: intWithDefault(10, 1, 200),
+    /** Server-side statement_timeout on the request-path pool (0 = none). */
+    DATABASE_STATEMENT_TIMEOUT_MS: intWithDefault(15_000, 0, 600_000),
+    /** Separate small pool for the routing stats refresh and the analytics endpoints, so they cannot starve request-path lookups. */
+    DATABASE_ANALYTICS_POOL_MAX: intWithDefault(2, 1, 50),
+    DATABASE_ANALYTICS_STATEMENT_TIMEOUT_MS: intWithDefault(30_000, 0, 600_000),
+    /** Telemetry writes held in memory at most when the database is slow; beyond it records are dropped (and counted). */
+    TELEMETRY_MAX_PENDING: intWithDefault(5_000, 100, 1_000_000),
     /** Telemetry rows (inference_requests, routing_decisions) older than this are deleted hourly. 0 = keep forever. */
     TELEMETRY_RETENTION_DAYS: intWithDefault(30, 0, 3_650),
 
@@ -57,6 +66,15 @@ export const envSchema = z
     RESEARCH_PREDICTOR_URL: z.preprocess(emptyToUndefined, z.url().optional()),
     RESEARCH_PREDICTOR_TIMEOUT_MS: intWithDefault(200, 10, 10_000),
     RESEARCH_PREDICTOR_SEND_TEXT: booleanFlag(false),
+
+    // Limits toward each provider (one API key carries all of its models' traffic). A request
+    // over the limit waits in a queue for up to PROVIDER_QUEUE_TIMEOUT_MS, then gets a 429 with
+    // Retry-After. 0 = unlimited. NIM defaults follow the hosted free tier (40 requests/min).
+    NVIDIA_NIM_MAX_RPM: intWithDefault(40, 0, 100_000),
+    NVIDIA_NIM_MAX_CONCURRENT: intWithDefault(8, 0, 10_000),
+    OPENAI_MAX_RPM: intWithDefault(0, 0, 100_000),
+    OPENAI_MAX_CONCURRENT: intWithDefault(0, 0, 10_000),
+    PROVIDER_QUEUE_TIMEOUT_MS: intWithDefault(20_000, 0, 600_000),
 
     REQUEST_TIMEOUT_MS: intWithDefault(60_000, 1_000, 900_000),
     MAX_RETRIES: intWithDefault(0, 0, 3),

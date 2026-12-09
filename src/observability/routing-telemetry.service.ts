@@ -160,11 +160,19 @@ export class PostgresRoutingTelemetrySink implements RoutingTelemetrySink {
 /** Non-blocking writer: failures are logged, never thrown to the request path. */
 export class RoutingTelemetryService {
   private readonly pending = new Set<Promise<void>>();
+  private droppedCount = 0;
+  private lastDropLog = 0;
 
   constructor(
     private readonly sink: RoutingTelemetrySink,
     private readonly logger: Logger,
+    /** Writes in flight at most; beyond it decisions are dropped (counted, logged). */
+    private readonly maxPending = 5_000,
   ) {}
+
+  get dropped(): number {
+    return this.droppedCount;
+  }
 
   get sinkName() {
     return this.sink.name;
@@ -172,6 +180,16 @@ export class RoutingTelemetryService {
 
   /** Track an async write (e.g. waiting for a shadow decision) so flush() covers it. */
   track(work: Promise<RoutingTelemetryRecord | null>): void {
+    if (this.pending.size >= this.maxPending) {
+      this.droppedCount++;
+      work.catch(() => {});
+      const now = Date.now();
+      if (now - this.lastDropLog >= 10_000) {
+        this.lastDropLog = now;
+        this.logger.warn({ sink: this.sink.name, pending: this.pending.size, droppedTotal: this.droppedCount }, "routing telemetry is not keeping up: decision dropped");
+      }
+      return;
+    }
     const p = work
       .then((r) => (r ? this.write(r) : undefined))
       .catch((err: unknown) => this.logger.error({ err }, "failed to build routing telemetry"))
