@@ -12,10 +12,11 @@ on:
   pull_request:
     branches: [dev, main]
 
-# One run per PR (or branch): a newer push cancels the older run. A PR's runs group on its
-# head branch, the same key a push to that branch would use.
+# One run per PR (or pushed branch): a newer push cancels the older run. A PR's runs group on its
+# number, a push's on its ref, so a push to dev never cancels the dev -> main PR's run (or the
+# reverse), and PRs from forks or to two bases never cancel each other.
 concurrency:
-  group: ci-${{ github.head_ref || github.ref_name }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:

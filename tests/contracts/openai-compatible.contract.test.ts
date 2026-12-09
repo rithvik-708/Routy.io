@@ -300,6 +300,12 @@ describe.each(adapters)("$name contract", ({ make, maxTokensField }) => {
         await sleep(delayMs);
         if (!res.destroyed) await sendSse(res, events);
       };
+      /** Headers at once, then no body until the client gives up. */
+      const sseHeadersThenHold = async (_r: unknown, res: Parameters<typeof sendSse>[0]) => {
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+        res.flushHeaders();
+        await holdUntilClosed(res);
+      };
 
       it("a shorter first-byte limit fires before the default and says which limit", async () => {
         upstream.setHandlers(stall);
@@ -321,14 +327,14 @@ describe.each(adapters)("$name contract", ({ make, maxTokensField }) => {
 
       it("the first-byte deadline covers the headers and the first body chunk together", async () => {
         // Headers arrive at once, the body only after the limit: the headers do not restart the clock.
-        upstream.setHandlers(sseHeadersThen(400, textStream()));
+        upstream.setHandlers(sseHeadersThenHold);
         const err = await expectProviderError(collect(make(5_000).stream(baseRequest, withTimeouts({ firstByteMs: 250 }))), "timeout");
         expect(err.message).toContain("did not start responding");
         expect(err.upstreamStatus).toBe(200);
       });
 
       it("a first-byte timeout after the headers fires before any event, so the caller can still fall back", async () => {
-        upstream.setHandlers(sseHeadersThen(400, textStream()));
+        upstream.setHandlers(sseHeadersThenHold);
         const it = make(5_000).stream(baseRequest, withTimeouts({ firstByteMs: 250 }))[Symbol.asyncIterator]();
         // The very first next() fails: "start" is not yielded before the first body chunk.
         await expectProviderError(it.next(), "timeout");
@@ -342,15 +348,16 @@ describe.each(adapters)("$name contract", ({ make, maxTokensField }) => {
       });
 
       it("without a per-model first-byte limit, headers and the first chunk each get the default", async () => {
-        // 100 ms to headers, then 100 ms to the first chunk: 200 ms in all, over one 150 ms window.
+        // 150 ms to headers, then 150 ms to the first chunk: 300 ms in all, over one 250 ms
+        // window, with 100 ms of slack on each step for a loaded CI runner.
         upstream.setHandlers(async (_r, res) => {
-          await sleep(100);
+          await sleep(150);
           res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
           res.flushHeaders();
-          await sleep(100);
+          await sleep(150);
           await sendSse(res, textStream());
         });
-        const events = await collect(make(150).stream(baseRequest, withTimeouts({ idleMs: 5_000 })));
+        const events = await collect(make(250).stream(baseRequest, withTimeouts({ idleMs: 5_000 })));
         expect(events.some((e) => e.type === "content_delta")).toBe(true);
       });
 
