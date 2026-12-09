@@ -238,6 +238,10 @@ database) and are skipped otherwise.
   - Set `ROUTY_VERIFY_SKIP_PG=1` to run without the Postgres tests.
   - Use `--no-verify` to skip a hook once.
 
+**CI** (`.github/workflows/ci.yml`) runs on pull requests to `dev` and `main` and on pushes to
+those two branches, once per push: a feature branch is checked through its pull request, and a
+newer push cancels the older run.
+
 ### Layout
 
 ```
