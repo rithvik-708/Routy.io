@@ -129,7 +129,7 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `MODELS_CONFIG_PATH` | `config/models.json` | Model registry file |
 | `REQUEST_TIMEOUT_MS` | `60000` | Default upstream timeout. Non-streaming: total time. Streaming: time to the first body byte (headers included), then the max gap between chunks. Models can override it (see Models) |
 | `MAX_RETRIES` | `0` | Retries (0–3) for non-streaming requests on 429/5xx/network errors |
-| `LOG_LEVEL`, `LOG_PRETTY` | `info`, `false` | Structured logging (pino) |
+| `LOG_LEVEL`, `LOG_PRETTY` | `info`, `false` | Structured logging (pino). JSON logs are written to stdout asynchronously in small batches (flushed on shutdown and exit), so logging never blocks token streaming |
 | `LOG_REQUEST_CONTENT` | `false` | Debug only: log prompts at debug level. Never stored in the database |
 | `ROUTING_CONFIG_PATH` | `config/routing.json` | Routing engine config (strategies, policy, weights, tiers) |
 | `QUALITY_SCORES_PATH` | `config/quality-scores.json` | Benchmark dev-split quality scores (optional) |
@@ -221,6 +221,7 @@ pnpm smoke           # REAL provider calls through a running gateway (pnpm dev f
 pnpm smoke -- --model auto           # automatic routing smoke test
 pnpm bench ...       # REAL benchmark through a running gateway (docs/BENCHMARKING.md)
 pnpm bench:routing-overhead          # in-process routing decision latency
+pnpm bench:streaming                 # in-process per-token streaming cost (CPU per token, socket writes)
 pnpm db:generate     # after editing src/database/schema.ts
 pnpm db:migrate
 ```
