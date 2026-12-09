@@ -41,7 +41,10 @@ export interface OutputTokenStats {
 export interface RoutingStatsSnapshot {
   generatedAt: Date;
   source: "postgres" | "memory" | "none";
+  /** Long window: output-token priors and cut-off rates. */
   windowHours: number;
+  /** Recent window: success rate and latency (absent: the same as windowHours). */
+  recentWindowHours?: number;
   models: ReadonlyMap<string, ModelStats>;
   /** Keyed by `${modelId}|${category}`. */
   outputTokens: ReadonlyMap<string, OutputTokenStats>;
@@ -146,9 +149,22 @@ export class InMemoryRoutingStats implements RoutingStatsSource {
   constructor(
     private readonly windowSize = 500,
     private readonly windowHours = 24 * 7,
-    private readonly minRebuildMs = 0,
-    private readonly now: () => number = Date.now,
-  ) {}
+    opts: {
+      /** Success rate and latency use only this recent part of the window (default: all of it). */
+      recentWindowHours?: number;
+      /** Rebuild the snapshot at most this often after new observations (0 = on every read after a change). */
+      minRebuildMs?: number;
+      now?: () => number;
+    } = {},
+  ) {
+    this.recentWindowHours = opts.recentWindowHours ?? windowHours;
+    this.minRebuildMs = opts.minRebuildMs ?? 0;
+    this.now = opts.now ?? Date.now;
+  }
+
+  private readonly recentWindowHours: number;
+  private readonly minRebuildMs: number;
+  private readonly now: () => number;
 
   observe(o: StatsObservation): void {
     if (!o.success && !o.providerFailure) return; // client errors say nothing about the model
@@ -171,9 +187,10 @@ export class InMemoryRoutingStats implements RoutingStatsSource {
     this.dirty = false;
     this.builtAt = now;
     const cutoff = now - this.windowHours * 3_600_000;
+    const recentCutoff = now - Math.min(this.recentWindowHours, this.windowHours) * 3_600_000;
     const models = new Map<string, ModelStats>();
     for (const [modelId, all] of this.byModel) {
-      const obs = all.filter((o) => o.timestamp >= cutoff);
+      const obs = all.filter((o) => o.timestamp >= recentCutoff);
       if (obs.length === 0) continue;
       const ok = obs.filter((o) => o.success);
       const lat = obs.filter((o) => o.success || o.timedOut).map((o) => o.latencyMs).sort((a, b) => a - b);
@@ -210,7 +227,15 @@ export class InMemoryRoutingStats implements RoutingStatsSource {
       const s = [...values].sort((a, b) => a - b);
       outputTokens.set(key, { sampleCount: s.length, p10: percentile(s, 0.1), p50: percentile(s, 0.5), p90: percentile(s, 0.9) });
     }
-    this.cached = { generatedAt: new Date(), source: "memory", windowHours: this.windowHours, models, outputTokens, truncationByCategory };
+    this.cached = {
+      generatedAt: new Date(),
+      source: "memory",
+      windowHours: this.windowHours,
+      recentWindowHours: Math.min(this.recentWindowHours, this.windowHours),
+      models,
+      outputTokens,
+      truncationByCategory,
+    };
     return this.cached;
   }
 

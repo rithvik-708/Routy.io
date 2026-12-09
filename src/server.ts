@@ -76,7 +76,7 @@ async function main() {
     const batch = { maxBuffered: env.TELEMETRY_MAX_PENDING };
     sink = new PostgresTelemetrySink(db, { logger, batch });
     routingSink = new PostgresRoutingTelemetrySink(db, { logger, batch });
-    routingStats = new PostgresRoutingStats(analyticsDb, logger, { windowHours: routing.stats.windowHours, refreshMs: routing.stats.refreshMs });
+    routingStats = new PostgresRoutingStats(analyticsDb, logger, routing.stats);
     analytics = new RoutingAnalyticsService(analyticsDb);
     sessionStore = new PostgresSessionStore(db);
     sessionAnalytics = new SessionAnalyticsService(analyticsDb);

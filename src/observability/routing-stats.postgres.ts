@@ -15,22 +15,60 @@ import type { Logger } from "./logger.js";
 
 const failureCodes = [...PROVIDER_FAILURE_CODES];
 
+type ModelRecentRow = { model: string; n: number; ok: number; avg_lat: number | null; p50: number | null; p95: number | null; ttft: number | null; tps: number | null };
+
+/** Long-window part: per-model cut-off counts, output-token priors, per-category cut-off rates. */
+interface LongStats {
+  cutOffByModel: Map<string, { agentOk: number; cutOff: number }>;
+  discardedByModel: Map<string, number>;
+  truncationByCategory: Map<string, TruncationStats>;
+  outputTokens: Map<string, OutputTokenStats>;
+}
+
+export interface PostgresRoutingStatsOptions {
+  /** Long window: output-length priors and cut-off rates (slow-moving, need many samples). */
+  windowHours: number;
+  /** How often the recent part is recomputed. */
+  refreshMs: number;
+  /**
+   * Recent window: success rate and latency. Short, so a failure in the last hour moves
+   * routing within minutes and an outage last week no longer depresses a model for days.
+   * Defaults to min(6, windowHours).
+   */
+  recentWindowHours?: number;
+  /** How often the long-window part is recomputed (default 15 min). */
+  longRefreshMs?: number;
+}
+
 /**
- * Historical aggregates computed by a few grouped queries per refresh (per model,
- * per model+category, and the fallback chain), on a timer off the request path. Routing reads
- * the last snapshot; a failed refresh keeps the previous one and is logged.
+ * Historical aggregates computed by a few grouped queries, on a timer off the request path.
+ * Routing reads the last snapshot; a failed refresh keeps the previous one and is logged.
+ *
+ * Two windows:
+ *   recent (recentWindowHours, every refreshMs): success rate, latency, TTFT, throughput,
+ *     and attempts that failed before a fallback;
+ *   long (windowHours, every longRefreshMs): output-token priors and cut-off rates.
+ * Each minute's refresh therefore scans only the recent window; the long scan runs a few
+ * times an hour.
  */
 export class PostgresRoutingStats implements RoutingStatsSource {
   readonly name = "postgres";
   private current: RoutingStatsSnapshot = { ...EMPTY_STATS, source: "postgres" };
   private timer: NodeJS.Timeout | null = null;
   private inFlight: Promise<void> | null = null;
+  private long: LongStats | null = null;
+  private longLoadedAt = 0;
+  private readonly recentHours: number;
+  private readonly longRefreshMs: number;
 
   constructor(
     private readonly handle: DatabaseHandle,
     private readonly logger: Logger,
-    private readonly opts: { windowHours: number; refreshMs: number },
-  ) {}
+    private readonly opts: PostgresRoutingStatsOptions,
+  ) {
+    this.recentHours = Math.min(opts.recentWindowHours ?? 6, opts.windowHours);
+    this.longRefreshMs = opts.longRefreshMs ?? 900_000;
+  }
 
   snapshot(): RoutingStatsSnapshot {
     return this.current;
@@ -42,7 +80,7 @@ export class PostgresRoutingStats implements RoutingStatsSource {
 
   start(): void {
     void this.refresh();
-    this.timer = setInterval(() => void this.refresh(), this.opts.refreshMs);
+    this.timer = setInterval(() => void this.tick(), this.opts.refreshMs);
     this.timer.unref();
   }
 
@@ -52,11 +90,24 @@ export class PostgresRoutingStats implements RoutingStatsSource {
     await this.inFlight;
   }
 
+  /** Recompute everything now (startup, tests). */
   refresh(): Promise<void> {
-    this.inFlight ??= this.load()
-      .then((snap) => {
-        this.current = snap;
-      })
+    return this.run(true);
+  }
+
+  /** Timer: the recent part always, the long part when it is due. */
+  private tick(): Promise<void> {
+    return this.run(Date.now() - this.longLoadedAt >= this.longRefreshMs);
+  }
+
+  private run(withLong: boolean): Promise<void> {
+    this.inFlight ??= (async () => {
+      if (withLong || !this.long) {
+        this.long = await this.loadLong();
+        this.longLoadedAt = Date.now();
+      }
+      this.current = await this.loadRecent(this.long);
+    })()
       .catch((err: unknown) => this.logger.warn({ err }, "routing stats refresh failed; keeping previous snapshot"))
       .finally(() => {
         this.inFlight = null;
@@ -64,29 +115,81 @@ export class PostgresRoutingStats implements RoutingStatsSource {
     return this.inFlight;
   }
 
-  private async load(): Promise<RoutingStatsSnapshot> {
+  private async loadLong(): Promise<LongStats> {
     const secs = Math.round(this.opts.windowHours * 3600);
     const sql = this.handle.sql;
-    const modelRows = await sql<
-      Array<{
-        model: string;
-        n: number;
-        ok: number;
-        agent_ok: number;
-        cut_off: number;
-        avg_lat: number | null;
-        p50: number | null;
-        p95: number | null;
-        ttft: number | null;
-        tps: number | null;
-      }>
-    >`
+    const [cutModelRows, outRows, cutRows, discardRows] = await Promise.all([
+      sql<Array<{ model: string; agent_ok: number; cut_off: number }>>`
+      select resolved_model as model,
+             -- cut-off replies (isCutOffReply); rows written before request_had_tools existed are NULL and not counted
+             count(*) filter (where request_had_tools)::int as agent_ok,
+             count(*) filter (where request_had_tools and finish_reason = 'length' and tool_call_count = 0)::int as cut_off
+      from inference_requests
+      where created_at > now() - make_interval(secs => ${secs})
+        and resolved_model is not null and status = 'success' and not client_disconnected
+      group by resolved_model`,
+      sql<Array<{ model: string; category: string; n: number; p10: number; p50: number; p90: number }>>`
+      select ir.resolved_model as model, rd.task_category as category, count(*)::int as n,
+             (percentile_cont(0.1) within group (order by ir.output_tokens))::float8 as p10,
+             (percentile_cont(0.5) within group (order by ir.output_tokens))::float8 as p50,
+             (percentile_cont(0.9) within group (order by ir.output_tokens))::float8 as p90
+      from inference_requests ir
+      join routing_decisions rd on rd.request_id = ir.request_id
+      where ir.created_at > now() - make_interval(secs => ${secs})
+        and ir.status = 'success' and ir.output_tokens is not null and rd.task_category is not null
+      group by ir.resolved_model, rd.task_category`,
+      sql<Array<{ model: string; category: string; n: number; cut_off: number }>>`
+      select ir.resolved_model as model, rd.task_category as category,
+             count(*)::int as n,
+             count(*) filter (where ir.finish_reason = 'length' and ir.tool_call_count = 0)::int as cut_off
+      from inference_requests ir
+      join routing_decisions rd on rd.request_id = ir.request_id
+      where ir.created_at > now() - make_interval(secs => ${secs})
+        and ir.status = 'success' and ir.request_had_tools and not ir.client_disconnected
+        and ir.resolved_model is not null and rd.task_category is not null
+      group by ir.resolved_model, rd.task_category`,
+      // Cut-off replies discarded by the truncation fallback have no inference row of their own.
+      sql<Array<{ model: string; category: string | null; n: number }>>`
+      select step->>'fromModel' as model, rd.task_category as category, count(*)::int as n
+      from routing_decisions rd, jsonb_array_elements(rd.fallback_chain) as step
+      where rd.created_at > now() - make_interval(secs => ${secs})
+        and rd.fallback_occurred
+        and (step->>'errorCode') = ${LENGTH_TRUNCATION_CODE}
+      group by 1, 2`,
+    ]);
+    const add = (m: Map<string, number>, k: string, n: number) => m.set(k, (m.get(k) ?? 0) + n);
+    const discardedByModel = new Map<string, number>();
+    const discardedByCategory = new Map<string, number>();
+    for (const r of discardRows) {
+      add(discardedByModel, r.model, r.n);
+      if (r.category !== null) add(discardedByCategory, outputKey(r.model, r.category), r.n);
+    }
+    const truncationByCategory = new Map<string, TruncationStats>();
+    for (const r of cutRows) {
+      const key = outputKey(r.model, r.category);
+      const discarded = discardedByCategory.get(key) ?? 0;
+      discardedByCategory.delete(key);
+      truncationByCategory.set(key, truncationStats(r.n + discarded, r.cut_off + discarded)!);
+    }
+    for (const [key, discarded] of discardedByCategory) truncationByCategory.set(key, truncationStats(discarded, discarded)!);
+    const outputTokens = new Map<string, OutputTokenStats>();
+    for (const r of outRows) outputTokens.set(outputKey(r.model, r.category), { sampleCount: r.n, p10: r.p10, p50: r.p50, p90: r.p90 });
+    return {
+      cutOffByModel: new Map(cutModelRows.map((r) => [r.model, { agentOk: r.agent_ok, cutOff: r.cut_off }])),
+      discardedByModel,
+      truncationByCategory,
+      outputTokens,
+    };
+  }
+
+  private async loadRecent(long: LongStats): Promise<RoutingStatsSnapshot> {
+    const secs = Math.round(this.recentHours * 3600);
+    const sql = this.handle.sql;
+    const [modelRows, fbRows] = await Promise.all([
+      sql<ModelRecentRow[]>`
       select resolved_model as model,
              count(*)::int as n,
              count(*) filter (where status = 'success')::int as ok,
-             -- cut-off replies (isCutOffReply); rows written before request_had_tools existed are NULL and not counted
-             count(*) filter (where status = 'success' and request_had_tools)::int as agent_ok,
-             count(*) filter (where status = 'success' and request_had_tools and finish_reason = 'length' and tool_call_count = 0)::int as cut_off,
              -- latency: successes and provider timeouts (a model that times out is slow, not only unreliable)
              avg(latency_ms) filter (where status = 'success' or error_code = 'provider_timeout')::float8 as avg_lat,
              (percentile_cont(0.5) within group (order by latency_ms) filter (where status = 'success' or error_code = 'provider_timeout'))::float8 as p50,
@@ -100,62 +203,33 @@ export class PostgresRoutingStats implements RoutingStatsSource {
         and resolved_model is not null
         and not client_disconnected
         and (status = 'success' or error_code = any(${failureCodes}))
-      group by resolved_model`;
-    const outRows = await sql<Array<{ model: string; category: string; n: number; p10: number; p50: number; p90: number }>>`
-      select ir.resolved_model as model, rd.task_category as category, count(*)::int as n,
-             (percentile_cont(0.1) within group (order by ir.output_tokens))::float8 as p10,
-             (percentile_cont(0.5) within group (order by ir.output_tokens))::float8 as p50,
-             (percentile_cont(0.9) within group (order by ir.output_tokens))::float8 as p90
-      from inference_requests ir
-      join routing_decisions rd on rd.request_id = ir.request_id
-      where ir.created_at > now() - make_interval(secs => ${secs})
-        and ir.status = 'success' and ir.output_tokens is not null and rd.task_category is not null
-      group by ir.resolved_model, rd.task_category`;
-    const cutRows = await sql<Array<{ model: string; category: string; n: number; cut_off: number }>>`
-      select ir.resolved_model as model, rd.task_category as category,
-             count(*)::int as n,
-             count(*) filter (where ir.finish_reason = 'length' and ir.tool_call_count = 0)::int as cut_off
-      from inference_requests ir
-      join routing_decisions rd on rd.request_id = ir.request_id
-      where ir.created_at > now() - make_interval(secs => ${secs})
-        and ir.status = 'success' and ir.request_had_tools and not ir.client_disconnected
-        and ir.resolved_model is not null and rd.task_category is not null
-      group by ir.resolved_model, rd.task_category`;
-
-    // Attempts recovered by a fallback have no inference row of their own; they are only
-    // in routing_decisions.fallback_chain. A provider failure counts against the success
-    // rate; a cut-off reply that was discarded counts only towards the cut-off rate.
-    const fbRows = await sql<Array<{ model: string; category: string | null; cut_off: boolean; n: number }>>`
-      select step->>'fromModel' as model, rd.task_category as category,
-             (step->>'errorCode') = ${LENGTH_TRUNCATION_CODE} as cut_off, count(*)::int as n
+      group by resolved_model`,
+      // Attempts that failed before a fallback have no inference row of their own: they count
+      // against the success rate. Only decisions with a fallback have steps to expand.
+      sql<Array<{ model: string; n: number }>>`
+      select step->>'fromModel' as model, count(*)::int as n
       from routing_decisions rd, jsonb_array_elements(rd.fallback_chain) as step
       where rd.created_at > now() - make_interval(secs => ${secs})
+        and rd.fallback_occurred
+        and (step->>'errorCode') <> ${LENGTH_TRUNCATION_CODE}
         -- a 429 is per API key, not evidence about the model
         and (step->>'errorKind') is distinct from 'rate_limit'
-      group by 1, 2, 3`;
-    const fallbackFailures = new Map<string, number>();
-    const discardedByModel = new Map<string, number>();
-    const discardedByCategory = new Map<string, number>();
-    const add = (m: Map<string, number>, k: string, n: number) => m.set(k, (m.get(k) ?? 0) + n);
-    for (const r of fbRows) {
-      if (!r.cut_off) {
-        add(fallbackFailures, r.model, r.n);
-        continue;
-      }
-      add(discardedByModel, r.model, r.n);
-      if (r.category !== null) add(discardedByCategory, outputKey(r.model, r.category), r.n);
-    }
+      group by 1`,
+    ]);
+    const fallbackFailures = new Map(fbRows.map((r) => [r.model, r.n]));
+    const discarded = new Map(long.discardedByModel);
+    const cutOffOf = (model: string) => {
+      const c = long.cutOffByModel.get(model) ?? { agentOk: 0, cutOff: 0 };
+      const d = discarded.get(model) ?? 0;
+      discarded.delete(model);
+      return truncationStats(c.agentOk + d, c.cutOff + d);
+    };
 
     const models = new Map<string, ModelStats>();
-    const cutOffOf = (model: string, agentOk: number, cutOff: number) => {
-      const discarded = discardedByModel.get(model) ?? 0;
-      discardedByModel.delete(model);
-      return truncationStats(agentOk + discarded, cutOff + discarded);
-    };
     for (const r of modelRows) {
       const n = r.n + (fallbackFailures.get(r.model) ?? 0);
       fallbackFailures.delete(r.model);
-      const truncation = cutOffOf(r.model, r.agent_ok, r.cut_off);
+      const truncation = cutOffOf(r.model);
       models.set(r.model, {
         modelId: r.model,
         sampleCount: n,
@@ -169,22 +243,23 @@ export class PostgresRoutingStats implements RoutingStatsSource {
       } as ModelStats);
     }
     for (const [model, n] of fallbackFailures) {
-      const truncation = cutOffOf(model, 0, 0);
+      const truncation = cutOffOf(model);
       models.set(model, { modelId: model, sampleCount: n, successRate: 0, ...(truncation ? { truncation } : {}) });
     }
-    for (const [model, discarded] of discardedByModel) {
-      models.set(model, { modelId: model, sampleCount: 0, truncation: truncationStats(discarded, discarded)! });
+    // Models with only long-window cut-off evidence (no recent calls).
+    for (const model of new Set([...long.cutOffByModel.keys(), ...discarded.keys()])) {
+      if (models.has(model)) continue;
+      const truncation = cutOffOf(model);
+      if (truncation) models.set(model, { modelId: model, sampleCount: 0, truncation });
     }
-    const truncationByCategory = new Map<string, TruncationStats>();
-    for (const r of cutRows) {
-      const key = outputKey(r.model, r.category);
-      const discarded = discardedByCategory.get(key) ?? 0;
-      discardedByCategory.delete(key);
-      truncationByCategory.set(key, truncationStats(r.n + discarded, r.cut_off + discarded)!);
-    }
-    for (const [key, discarded] of discardedByCategory) truncationByCategory.set(key, truncationStats(discarded, discarded)!);
-    const outputTokens = new Map<string, OutputTokenStats>();
-    for (const r of outRows) outputTokens.set(outputKey(r.model, r.category), { sampleCount: r.n, p10: r.p10, p50: r.p50, p90: r.p90 });
-    return { generatedAt: new Date(), source: "postgres", windowHours: this.opts.windowHours, models, outputTokens, truncationByCategory };
+    return {
+      generatedAt: new Date(),
+      source: "postgres",
+      windowHours: this.opts.windowHours,
+      recentWindowHours: this.recentHours,
+      models,
+      outputTokens: long.outputTokens,
+      truncationByCategory: long.truncationByCategory,
+    };
   }
 }

@@ -139,7 +139,10 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   validateRouting(routingConfig, models, predictor, opts.logger);
   const routingStats =
     opts.routingStats ??
-    new InMemoryRoutingStats(routingConfig.stats.inMemoryWindowSize, routingConfig.stats.windowHours, routingConfig.stats.inMemoryRebuildMs);
+    new InMemoryRoutingStats(routingConfig.stats.inMemoryWindowSize, routingConfig.stats.windowHours, {
+      recentWindowHours: routingConfig.stats.recentWindowHours,
+      minRebuildMs: routingConfig.stats.inMemoryRebuildMs,
+    });
   const quality = new QualityStore(opts.qualityScores ?? null, routingConfig.quality, routingConfig.models);
   const routingTelemetry = new RoutingTelemetryService(opts.routingTelemetrySink ?? new LogRoutingTelemetrySink(opts.logger), opts.logger, opts.telemetryMaxPending);
   const engine = new RoutingEngine({

@@ -8,7 +8,7 @@ const obs = (latencyMs: number): StatsObservation => ({
 describe("in-memory stats snapshot rebuilds are rate-limited (R-36)", () => {
   it("serves the previous snapshot within the interval, rebuilds after it", () => {
     let now = 1_000;
-    const s = new InMemoryRoutingStats(500, 24, 1_000, () => now);
+    const s = new InMemoryRoutingStats(500, 24, { minRebuildMs: 1_000, now: () => now });
     s.observe(obs(100));
     const first = s.snapshot();
     expect(first.models.get("m")?.sampleCount).toBe(1);
@@ -23,13 +23,13 @@ describe("in-memory stats snapshot rebuilds are rate-limited (R-36)", () => {
 
   it("does not rebuild when nothing changed, and rebuilds at once with interval 0", () => {
     let now = 0;
-    const lazy = new InMemoryRoutingStats(500, 24, 1_000, () => now);
+    const lazy = new InMemoryRoutingStats(500, 24, { minRebuildMs: 1_000, now: () => now });
     lazy.observe(obs(100));
     const a = lazy.snapshot();
     now += 10_000;
     expect(lazy.snapshot()).toBe(a);
 
-    const eager = new InMemoryRoutingStats(500, 24, 0, () => now);
+    const eager = new InMemoryRoutingStats(500, 24, { minRebuildMs: 0, now: () => now });
     eager.observe(obs(100));
     eager.snapshot();
     eager.observe(obs(100));

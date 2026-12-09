@@ -36,7 +36,7 @@ const REPO = resolve(BENCH_ROOT, "..");
 const models = new ModelRegistry(loadModelsFile(join(REPO, "config/models.json")), (p) => p === "nvidia-nim");
 const cfg = loadRoutingConfigFile(join(REPO, "config/routing.json"));
 const quality = loadQualityScoresFile(join(REPO, "config/quality-scores.json"));
-const stats = new InMemoryRoutingStats(cfg.stats.inMemoryWindowSize, cfg.stats.windowHours, cfg.stats.inMemoryRebuildMs);
+const stats = new InMemoryRoutingStats(cfg.stats.inMemoryWindowSize, cfg.stats.windowHours, { recentWindowHours: cfg.stats.recentWindowHours, minRebuildMs: cfg.stats.inMemoryRebuildMs });
 /** One finished request, as the gateway feeds stats after every request (TELEMETRY_SINK=log). */
 let observed = 0;
 const observeOne = () => {
