@@ -8,7 +8,7 @@ const obs = (over: Partial<StatsObservation>): StatsObservation => ({
 
 describe("recent and long stats windows (D-25)", () => {
   it("success rate and latency use only the recent window; output priors and cut-offs the long one", () => {
-    const s = new InMemoryRoutingStats(500, 168, 6);
+    const s = new InMemoryRoutingStats(500, 168, { recentWindowHours: 6 });
     // An outage 10 hours ago: outside the 6 h recent window.
     for (let i = 0; i < 5; i++) s.observe(obs({ success: false, providerFailure: true, latencyMs: 60_000, timestamp: Date.now() - 10 * H }));
     for (let i = 0; i < 5; i++) s.observe(obs({ success: true, outputTokens: 900, agentTurn: true, truncated: true, timestamp: Date.now() - 10 * H }));
@@ -25,7 +25,7 @@ describe("recent and long stats windows (D-25)", () => {
   });
 
   it("a recent failure moves the success rate at once", () => {
-    const s = new InMemoryRoutingStats(500, 168, 6);
+    const s = new InMemoryRoutingStats(500, 168, { recentWindowHours: 6 });
     for (let i = 0; i < 4; i++) s.observe(obs({}));
     expect(s.snapshot().models.get("m")!.successRate).toBe(1);
     s.observe(obs({ success: false, providerFailure: true }));

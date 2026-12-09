@@ -10,7 +10,7 @@ import { resolveSessionRef } from "../../core/sessions/session-id.js";
 import type { ClientRoutingControls } from "../../core/routing/routing.types.js";
 import { SseWriter } from "../../core/streaming/sse.js";
 import type { TelemetryService } from "../../observability/telemetry.service.js";
-import { ProviderError, toErrorEnvelope, toRoutyError, unsupportedParameter } from "../../utils/errors.js";
+import { ProviderError, serverShuttingDown, toErrorEnvelope, toRoutyError, unsupportedParameter } from "../../utils/errors.js";
 import { newCompletionId } from "../../utils/ids.js";
 import {
   parseChatCompletionRequest,
@@ -38,6 +38,8 @@ export interface ChatCompletionsRouteDeps {
    * Defaults to 120 s.
    */
   firstDataHoldMs?: number;
+  /** Aborted when the server ends in-flight requests during shutdown. */
+  shutdownSignal?: AbortSignal;
 }
 
 const DEFAULT_FIRST_DATA_HOLD_MS = 120_000;
@@ -126,6 +128,10 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
   app.post("/v1/chat/completions", async (request: FastifyRequest, reply: FastifyReply) => {
     const tracker = new InferenceTracker(request.id, deps.telemetry);
     const client = clientDisconnectSignal(reply);
+    // Upstream work stops when the client leaves or the server ends in-flight requests on shutdown.
+    const work = deps.shutdownSignal ? AbortSignal.any([client.signal, deps.shutdownSignal]) : client.signal;
+    const shuttingDown = () => deps.shutdownSignal?.aborted === true && !client.signal.aborted;
+    const asRoutyError = (err: unknown) => (shuttingDown() ? serverShuttingDown() : toRoutyError(err));
     const rawModel = (request.body as { model?: unknown } | null)?.model;
     tracker.requestedModel = typeof rawModel === "string" ? rawModel.slice(0, 256) : "";
 
@@ -253,11 +259,11 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
           attemptModels,
           async (model, i) => {
             const p = prepareAttempt(model, i);
-            const res = await deps.inference.complete(p, tracker, client.signal);
+            const res = await deps.inference.complete(p, tracker, work);
             return { p, res } as { p: PreparedInference; res: NormalizedResponse; snap?: AttemptSnapshot };
           },
           {
-            signal: client.signal,
+            signal: work,
             enabled: fallbackEnabled,
             onFallback: (s) => (chain.push(s), onFallback(s)),
             ...(truncationFallback ? { rejectResult: rejectCutOff } : {}),
@@ -270,7 +276,7 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
         void reply.headers(routyHeaders(request.id, result.p, routing, session));
         return toChatCompletion(result.res, { id, created, model: result.p.model.id });
       } catch (err) {
-        const e = toRoutyError(err);
+        const e = asRoutyError(err);
         tracker.fail(e, { clientDisconnected: client.signal.aborted });
         throw e;
       }
@@ -291,10 +297,10 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
         attemptModels,
         async (model, i) => {
           const p = prepareAttempt(model, i);
-          const ev = deps.inference.stream(p, tracker, client.signal);
+          const ev = deps.inference.stream(p, tracker, work);
           return { p, ev, ...(await untilFirstData(ev, deps.firstDataHoldMs ?? DEFAULT_FIRST_DATA_HOLD_MS)) };
         },
-        { signal: client.signal, enabled: fallbackEnabled, onFallback: (s) => (chain.push(s), onFallback(s)) },
+        { signal: work, enabled: fallbackEnabled, onFallback: (s) => (chain.push(s), onFallback(s)) },
       );
       prepared = result.p;
       events = result.ev;
@@ -303,7 +309,7 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
       pending = result.pending;
       if (plan && routing) deps.routing!.noteFallbackForHeaders(session, routing, plan, chain, prepared.model.id);
     } catch (err) {
-      const e = toRoutyError(err);
+      const e = asRoutyError(err);
       tracker.fail(e, { clientDisconnected: client.signal.aborted });
       throw e;
     }
@@ -346,7 +352,7 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
       sse.end();
       tracker.succeed(200);
     } catch (err) {
-      const e = toRoutyError(err);
+      const e = asRoutyError(err);
       const disconnected = client.signal.aborted || sse.isClosed;
       tracker.fail(e, { clientDisconnected: disconnected });
       if (disconnected) {

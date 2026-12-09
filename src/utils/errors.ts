@@ -128,6 +128,15 @@ export const analyticsUnavailable = () =>
     message: "Routing analytics require the PostgreSQL telemetry sink (TELEMETRY_SINK=postgres).",
   });
 
+/** The gateway is shutting down: in-flight requests past the drain deadline end with this. */
+export const serverShuttingDown = () =>
+  new RoutyError({
+    status: 503,
+    type: "service_unavailable_error",
+    code: "server_shutting_down",
+    message: "Routy is shutting down and ended this request. Retry it.",
+  });
+
 export const notFoundRoute = (method: string, url: string) =>
   new RoutyError({
     status: 404,

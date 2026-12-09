@@ -36,6 +36,20 @@
       "when": 1796735142209,
       "tag": "0004_truncation_tracking",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796824019069,
+      "tag": "0005_session_request_number",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796832696216,
+      "tag": "0006_write_amplification",
+      "breakpoints": true
     }
   ]
 }

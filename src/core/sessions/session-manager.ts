@@ -179,11 +179,19 @@ export class SessionManager {
   private touchCache(id: string, s: SessionState): void {
     this.cache.delete(id);
     this.cache.set(id, s);
-    if (this.cache.size <= this.opts.config.cacheMaxEntries) return;
-    // Evict least recently used sessions that have no request in flight and no pending write.
+    if (this.cache.size > this.opts.config.cacheMaxEntries) this.evictIdle(this.opts.config.cacheMaxEntries, id);
+  }
+
+  /**
+   * Evict least recently used sessions down to `target` entries, skipping any with a
+   * request in flight or a write pending (those must stay: their state is not persisted
+   * yet, or a request is using it). An evicted session is reloaded from the store on its
+   * next request.
+   */
+  private evictIdle(target: number, keep?: string): void {
     for (const [key] of this.cache) {
-      if (this.cache.size <= this.opts.config.cacheMaxEntries) break;
-      if (key === id || (this.activeRequests.get(key) ?? 0) > 0 || this.writing.has(key) || this.dirty.has(key)) continue;
+      if (this.cache.size <= target) break;
+      if (key === keep || (this.activeRequests.get(key) ?? 0) > 0 || this.writing.has(key) || this.dirty.has(key)) continue;
       this.cache.delete(key);
     }
   }
@@ -266,6 +274,8 @@ export class SessionManager {
         return { ok: false, reason: timeout ? "store_timeout" : "store_error" };
       }
       if (!state) {
+        // Idle cached sessions are already persisted: evict them before refusing a new one.
+        if (this.cache.size >= this.opts.config.maxActiveSessions) this.evictIdle(this.opts.config.maxActiveSessions - 1);
         if (this.cache.size >= this.opts.config.maxActiveSessions) return { ok: false, reason: "capacity" };
         state = this.newState(ref, this.now());
       }

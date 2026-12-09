@@ -79,6 +79,9 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
       stats,
       minSamples: cfg.stats.minSamples,
       cfg: cfg.outputLength,
+      ...(request.session
+        ? { session: { avgOutputTokens: request.session.avgOutputTokens, samples: request.session.outputSamples, minTurns: cfg.session.outputPriorMinTurns } }
+        : {}),
     });
     const cost = estimateCandidateCost(inputTokens, output, model.pricing);
     const latency = estimateLatency({ modelId: model.id, expectedOutputTokens: output.expectedTokens, stats, minSamples: cfg.stats.minSamples, health, cfg });
