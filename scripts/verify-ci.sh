@@ -33,7 +33,7 @@ if [ -z "${TEST_DATABASE_URL:-}" ] && [ "${ROUTY_VERIFY_SKIP_PG:-}" != "1" ]; th
   echo "verify: throwaway Postgres on port ${port}"
 fi
 
-echo "verify: pnpm typecheck"; pnpm -s typecheck
-echo "verify: pnpm test";      pnpm -s test
-echo "verify: pnpm build";     pnpm -s build
+echo "verify: pnpm typecheck"; pnpm --silent typecheck
+echo "verify: pnpm test";      pnpm --silent test
+echo "verify: pnpm build";     pnpm --silent build
 echo "verify: all CI checks passed"
