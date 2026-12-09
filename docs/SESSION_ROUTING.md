@@ -162,7 +162,7 @@ Routy stores no prompts, completions or tool output.
 - Twenty concurrent first requests of a new session produce one row, one preferred model and `request_count = 20` (tested).
 
 **When the store is unavailable**
-- A lookup error or timeout, an open circuit breaker (3 failures → 30 s), or a full cache (`maxActiveSessions`) all fall back to request-level routing with action `unavailable`.
+- A lookup error or timeout, an open circuit breaker (3 failures → 30 s), or a full cache all fall back to request-level routing with action `unavailable`. The cache only counts as full when `maxActiveSessions` sessions have a request in flight or a write pending: before refusing a new session, idle cached sessions (already persisted) are evicted, least recently used first, and reload from the store on their next request.
 - Write failures are logged and never fail a request.
 - On a cold PostgreSQL pool, the first connection can take longer than the 50 ms lookup budget (about 140 ms measured locally). That first request after startup is routed per request.
 

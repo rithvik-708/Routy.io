@@ -100,7 +100,11 @@ const sessionConfigSchema = z
     /** Bound on a session lookup that misses the in-process cache (DB read). */
     lookupTimeoutMs: z.number().int().positive().default(50),
     cacheMaxEntries: z.number().int().positive().default(10_000),
-    /** Beyond this many cached active sessions, new sessions are routed per request. */
+    /**
+     * Sessions held in memory at most. A new session first evicts idle cached ones (they are
+     * persisted); only when this many have a request in flight or a write pending is it
+     * routed per request (capacity).
+     */
     maxActiveSessions: z.number().int().positive().default(10_000),
     sweepIntervalMs: z.number().int().nonnegative().default(60_000),
     /** Sessions that ended more than this many days ago are deleted (by the sweeper, about once per cleanupIntervalMs). */
@@ -326,6 +330,8 @@ export const routingConfigSchema = z
         refreshMs: z.number().int().positive().default(60_000),
         minSamples: z.number().int().positive().default(5),
         inMemoryWindowSize: z.number().int().positive().default(500),
+        /** TELEMETRY_SINK=log: rebuild the in-memory stats snapshot at most this often (0 = after every change). */
+        inMemoryRebuildMs: z.number().int().nonnegative().default(1_000),
       })
       .strict()
       .prefault({}),

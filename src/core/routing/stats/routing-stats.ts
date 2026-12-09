@@ -126,6 +126,11 @@ export function truncationStats(sampleCount: number, truncatedCount: number): Tr
 /**
  * Rolling-window statistics kept in process memory. Used when there is no
  * database, and in tests. Bounded: at most `windowSize` observations per key.
+ *
+ * Rebuilding the snapshot sorts the whole window, which costs more than a routing
+ * decision itself. It is rebuilt at most once per `minRebuildMs` (when observations
+ * arrived since); in between, routing reads the previous snapshot. 0 = rebuild on
+ * every read after a change.
  */
 export class InMemoryRoutingStats implements RoutingStatsSource {
   readonly name = "memory";
@@ -135,10 +140,14 @@ export class InMemoryRoutingStats implements RoutingStatsSource {
   private readonly cutOffsByModel = new Map<string, CutOffSample[]>();
   private readonly cutOffsByCategory = new Map<string, CutOffSample[]>();
   private cached: RoutingStatsSnapshot | null = null;
+  private dirty = false;
+  private builtAt = 0;
 
   constructor(
     private readonly windowSize = 500,
     private readonly windowHours = 24 * 7,
+    private readonly minRebuildMs = 0,
+    private readonly now: () => number = Date.now,
   ) {}
 
   observe(o: StatsObservation): void {
@@ -148,18 +157,20 @@ export class InMemoryRoutingStats implements RoutingStatsSource {
       push(this.cutOffsByModel, o.modelId, sample, this.windowSize);
       if (o.category) push(this.cutOffsByCategory, outputKey(o.modelId, o.category), sample, this.windowSize);
     }
-    this.cached = null;
+    this.dirty = true;
     if (o.truncationOnly) return;
     push(this.byModel, o.modelId, o, this.windowSize);
     if (o.success && o.category && o.outputTokens !== null) {
       push(this.byModelCategory, outputKey(o.modelId, o.category), o.outputTokens, this.windowSize);
     }
-    this.cached = null;
   }
 
   snapshot(): RoutingStatsSnapshot {
-    if (this.cached) return this.cached;
-    const cutoff = Date.now() - this.windowHours * 3_600_000;
+    const now = this.now();
+    if (this.cached && (!this.dirty || now - this.builtAt < this.minRebuildMs)) return this.cached;
+    this.dirty = false;
+    this.builtAt = now;
+    const cutoff = now - this.windowHours * 3_600_000;
     const models = new Map<string, ModelStats>();
     for (const [modelId, all] of this.byModel) {
       const obs = all.filter((o) => o.timestamp >= cutoff);

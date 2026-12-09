@@ -137,7 +137,9 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   const routingConfig = parseRoutingConfig(opts.routing ?? {});
   const predictor = opts.predictor ?? new DisabledResearchPredictor();
   validateRouting(routingConfig, models, predictor, opts.logger);
-  const routingStats = opts.routingStats ?? new InMemoryRoutingStats(routingConfig.stats.inMemoryWindowSize, routingConfig.stats.windowHours);
+  const routingStats =
+    opts.routingStats ??
+    new InMemoryRoutingStats(routingConfig.stats.inMemoryWindowSize, routingConfig.stats.windowHours, routingConfig.stats.inMemoryRebuildMs);
   const quality = new QualityStore(opts.qualityScores ?? null, routingConfig.quality, routingConfig.models);
   const routingTelemetry = new RoutingTelemetryService(opts.routingTelemetrySink ?? new LogRoutingTelemetrySink(opts.logger), opts.logger, opts.telemetryMaxPending);
   const engine = new RoutingEngine({
