@@ -14,6 +14,14 @@ export interface ModelStats {
   latencyP50Ms?: number;
   latencyP95Ms?: number;
   ttftP50Ms?: number;
+  /**
+   * TTFT as a function of prompt size, fitted over successful streamed calls with
+   * provider-reported input tokens: ttft ~ interceptMs + perInputTokenMs x inputTokens.
+   * Prefill dominates TTFT for large agent prompts, so one median for a 200-token title
+   * request and a 100k-token agent turn misestimates both. Absent without enough data or
+   * when the fitted slope is not positive.
+   */
+  ttftByInput?: { interceptMs: number; perInputTokenMs: number; sampleCount: number };
   /** Median decode throughput: output tokens / (latency - TTFT), streamed successful calls with usage. */
   outputTokensPerSec?: number;
   /** Cut-off rate over all of this model's agent turns in the window; see TruncationStats. */
@@ -58,6 +66,8 @@ export interface StatsObservation {
   latencyMs: number;
   ttftMs: number | null;
   generationMs: number | null;
+  /** Provider-reported prompt tokens, when known (TTFT regression). */
+  inputTokens?: number | null;
   outputTokens: number | null;
   timestamp: number;
   /** The request carried tool definitions (an agent turn). */
@@ -100,6 +110,30 @@ export function percentile(sorted: number[], p: number): number {
   const lo = Math.floor(idx);
   const hi = Math.ceil(idx);
   return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (idx - lo);
+}
+
+/** Least-squares fit of TTFT on input tokens; null without at least 3 points, input variance or a positive slope. */
+export function ttftRegression(points: ReadonlyArray<readonly [number, number]>): ModelStats["ttftByInput"] | null {
+  const n = points.length;
+  if (n < 3) return null;
+  let sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (const [x, y] of points) {
+    sx += x;
+    sy += y;
+    sxx += x * x;
+    sxy += x * y;
+  }
+  const den = n * sxx - sx * sx;
+  if (den <= 0) return null;
+  const slope = (n * sxy - sx * sy) / den;
+  const intercept = (sy - slope * sx) / n;
+  return regressionOrNull(intercept, slope, n);
+}
+
+/** A fit usable for estimates: finite, with a positive slope (the intercept is clamped at 0). */
+export function regressionOrNull(intercept: number | null, slope: number | null, n: number): ModelStats["ttftByInput"] | null {
+  if (intercept === null || slope === null || !Number.isFinite(intercept) || !Number.isFinite(slope) || slope <= 0) return null;
+  return { interceptMs: Math.max(0, intercept), perInputTokenMs: slope, sampleCount: n };
 }
 
 export const EMPTY_STATS: RoutingStatsSnapshot = {
@@ -164,9 +198,11 @@ export class InMemoryRoutingStats implements RoutingStatsSource {
           o.outputTokens && o.ttftMs !== null && o.latencyMs > o.ttftMs ? [(o.outputTokens * 1000) / (o.latencyMs - o.ttftMs)] : [],
         )
         .sort((a, b) => a - b);
+      const fit = ttftRegression(ok.flatMap((o) => (o.ttftMs !== null && o.inputTokens != null ? [[o.inputTokens, o.ttftMs] as const] : [])));
       models.set(modelId, {
         modelId,
         sampleCount: obs.length,
+        ...(fit ? { ttftByInput: fit } : {}),
         successRate: ok.length / obs.length,
         ...(lat.length ? { latencyAvgMs: lat.reduce((s, v) => s + v, 0) / lat.length, latencyP50Ms: percentile(lat, 0.5), latencyP95Ms: percentile(lat, 0.95) } : {}),
         ...(ttft.length ? { ttftP50Ms: percentile(ttft, 0.5) } : {}),

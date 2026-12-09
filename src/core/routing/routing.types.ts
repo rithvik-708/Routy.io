@@ -139,6 +139,11 @@ export interface LatencyEstimate {
   expectedMs: number;
   source: "historical" | "historical_p50" | "config_fallback";
   sampleCount: number;
+  /**
+   * The prompt-size part of the TTFT (perInputTokenMs x input tokens) when the model's
+   * TTFT regression was used; absent when the TTFT median was.
+   */
+  inputTermMs?: number;
   /** Multiplier applied for degraded/down health (1 = none). */
   healthPenaltyFactor: number;
 }
@@ -222,6 +227,8 @@ export interface CandidateEvaluation {
   costKnown?: boolean;
   estimatedLatencyMs?: number;
   latencySource?: LatencyEstimate["source"];
+  /** The prompt-size part of the latency estimate (ms), when the TTFT regression was used. */
+  latencyInputTermMs?: number;
   estimatedOutputTokens?: number;
   qualityScore?: number;
   qualitySource?: QualityEstimate["source"];
