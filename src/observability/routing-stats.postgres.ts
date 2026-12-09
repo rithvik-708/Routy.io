@@ -190,9 +190,10 @@ export class PostgresRoutingStats implements RoutingStatsSource {
       select resolved_model as model,
              count(*)::int as n,
              count(*) filter (where status = 'success')::int as ok,
-             avg(latency_ms) filter (where status = 'success')::float8 as avg_lat,
-             (percentile_cont(0.5) within group (order by latency_ms) filter (where status = 'success'))::float8 as p50,
-             (percentile_cont(0.95) within group (order by latency_ms) filter (where status = 'success'))::float8 as p95,
+             -- latency: successes and provider timeouts (a model that times out is slow, not only unreliable)
+             avg(latency_ms) filter (where status = 'success' or error_code = 'provider_timeout')::float8 as avg_lat,
+             (percentile_cont(0.5) within group (order by latency_ms) filter (where status = 'success' or error_code = 'provider_timeout'))::float8 as p50,
+             (percentile_cont(0.95) within group (order by latency_ms) filter (where status = 'success' or error_code = 'provider_timeout'))::float8 as p95,
              (percentile_cont(0.5) within group (order by ttft_ms) filter (where status = 'success' and ttft_ms is not null))::float8 as ttft,
              -- decode throughput: tokens after the first one arrived (streamed calls only), so TTFT is not counted twice
              (percentile_cont(0.5) within group (order by output_tokens * 1000.0 / (latency_ms - ttft_ms))
@@ -211,6 +212,8 @@ export class PostgresRoutingStats implements RoutingStatsSource {
       where rd.created_at > now() - make_interval(secs => ${secs})
         and rd.fallback_occurred
         and (step->>'errorCode') <> ${LENGTH_TRUNCATION_CODE}
+        -- a 429 is per API key, not evidence about the model
+        and (step->>'errorKind') is distinct from 'rate_limit'
       group by 1`,
     ]);
     const fallbackFailures = new Map(fbRows.map((r) => [r.model, r.n]));

@@ -3,6 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase, type DatabaseHandle } from "../../src/database/client.js";
 import { inferenceRequests } from "../../src/database/schema.js";
 import { PostgresTelemetrySink } from "../../src/observability/telemetry.service.js";
+import { TelemetryRetention } from "../../src/observability/telemetry-retention.js";
+import { pino } from "pino";
 import { completion, sendJson, sendSse, startMockUpstream, toolCallStream, type MockUpstream } from "../helpers/mock-upstream.js";
 import { post, startTestApp, type TestApp } from "../helpers/test-app.js";
 
@@ -97,5 +99,30 @@ describe.skipIf(!url)("telemetry persistence (PostgreSQL)", () => {
       errorCode: "model_not_found",
       costStatus: "pricing_unknown",
     });
+  });
+
+  it("prunes telemetry past the retention window in batches, and keeps recent rows (D-18)", async () => {
+    await app.telemetry.flush();
+    await db.sql`truncate table inference_requests, routing_decisions`;
+    const insertOld = (n: number, daysAgo: number) => db.sql`
+      insert into inference_requests (request_id, requested_model, streaming, status, http_status, usage_source, latency_ms, cost_status, started_at, created_at)
+      select 'old-' || ${daysAgo} || '-' || g, 'm', false, 'success', 200, 'unavailable', 1, 'usage_unavailable', now(), now() - make_interval(days => ${daysAgo})
+      from generate_series(1, ${n}) g`;
+    await insertOld(7, 40);
+    await insertOld(3, 1);
+    await db.sql`
+      insert into routing_decisions (decision_id, request_id, mode, strategy, inference_status, created_at)
+      values ('rd-old', 'x', 'intelligent', 'balanced', 'success', now() - interval '40 days'),
+             ('rd-new', 'y', 'intelligent', 'balanced', 'success', now())`;
+
+    const retention = new TelemetryRetention(db, pino({ level: "silent" }), { retentionDays: 30, batchSize: 2 });
+    expect(await retention.run()).toEqual({ inference_requests: 7, routing_decisions: 1 });
+    const [{ n }] = (await db.sql`select count(*)::int as n from inference_requests`) as unknown as [{ n: number }];
+    expect(n).toBe(3);
+    const rd = await db.sql`select decision_id from routing_decisions`;
+    expect(rd.map((r) => r["decision_id"])).toEqual(["rd-new"]);
+
+    const off = new TelemetryRetention(db, pino({ level: "silent" }), { retentionDays: 0 });
+    expect(off.enabled).toBe(false);
   });
 });
