@@ -83,13 +83,16 @@ export interface RoutingStatsSource {
 
 export const outputKey = (modelId: string, category: string) => `${modelId}|${category}`;
 
-/** Provider-attributable error codes (client errors and cancellations are excluded). */
+/**
+ * Provider-attributable error codes (client errors and cancellations are excluded).
+ * provider_rate_limited is not one: a 429 is per API key, says nothing about the model,
+ * and must not lower its success rate.
+ */
 export const PROVIDER_FAILURE_CODES: ReadonlySet<string> = new Set([
   "provider_timeout",
   "provider_unavailable",
   "provider_bad_response",
   "provider_network_error",
-  "provider_rate_limited",
   "provider_authentication_failed",
   "provider_model_not_found",
 ]);

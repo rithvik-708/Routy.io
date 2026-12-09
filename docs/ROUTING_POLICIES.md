@@ -56,8 +56,8 @@ A client that prefers availability can opt in per request:
 ```
 
 - The listed models are tried in order, under the same rules as automatic fallback: only on
-  provider failures **before any response bytes** (unavailable, timeout, rate limit, network,
-  bad response, model not found, and auth on another provider), never after a stream has
+  provider failures **before any response bytes** (unavailable, timeout, network, bad
+  response, model not found, and auth or rate limit on another provider), never after a stream has
   started, never when the provider rejected the request itself, never after the client left.
 - The response's `model` and `x-routy-model` name the model that served it. Telemetry keeps
   `requested_model` and records the list and the chain in `metadata.fallback`. A failed attempt
