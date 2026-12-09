@@ -86,7 +86,8 @@ export async function startTestApp(opts: {
     maxRetries: opts.maxRetries ?? 0,
     retryBaseDelayMs: 10,
     firstDataHoldMs: opts.firstDataHoldMs ?? timeoutMs * 2,
-    routing: opts.routing ?? {},
+    // Integration tests assert on stats right after a request: no snapshot rebuild delay unless a test sets one.
+    routing: { ...opts.routing, stats: { inMemoryRebuildMs: 0, ...opts.routing?.stats } },
     routingTelemetrySink: opts.routingSink ?? routingMemory!,
     ...(opts.qualityScores !== undefined ? { qualityScores: opts.qualityScores } : {}),
     ...(opts.predictor ? { predictor: opts.predictor } : {}),
