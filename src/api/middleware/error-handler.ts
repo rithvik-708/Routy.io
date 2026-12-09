@@ -1,5 +1,6 @@
 import type { FastifyError, FastifyInstance } from "fastify";
 import {
+  ProviderError,
   RoutyError,
   internalError,
   invalidRequest,
@@ -41,6 +42,10 @@ export function registerErrorHandling(app: FastifyInstance): void {
       request.log.info({ errorCode: routyErr.code, status: routyErr.status }, "request failed");
     }
     if (reply.sent || reply.raw.headersSent) return;
+    // Pass the provider's back-off hint on, so OpenAI SDK clients wait as asked.
+    if (routyErr instanceof ProviderError && routyErr.status === 429 && routyErr.retryAfterSeconds !== null) {
+      void reply.header("retry-after", String(Math.max(0, Math.ceil(routyErr.retryAfterSeconds))));
+    }
     void reply.status(routyErr.status).send(toErrorEnvelope(routyErr, request.id));
   });
 

@@ -48,6 +48,8 @@ export interface AppOptions {
   firstDataHoldMs?: number;
   /** On close, the longest wait for pending telemetry and session writes. */
   shutdownFlushMs?: number;
+  /** Telemetry writes in flight at most (TELEMETRY_MAX_PENDING). */
+  telemetryMaxPending?: number;
 
   // ---- Phase 2: routing (all optional; defaults keep Phase 1 behaviour for explicit models) ----
   /** Routing configuration (config/routing.json). Defaults apply when omitted. */
@@ -118,7 +120,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   for (const id of opts.providers.ids()) health.register(id);
   const modelHealth = new ProviderHealthTracker();
   const models = new ModelRegistry(opts.models, (providerId) => opts.providers.has(providerId));
-  const telemetry = new TelemetryService(opts.telemetrySink, opts.logger);
+  const telemetry = new TelemetryService(opts.telemetrySink, opts.logger, opts.telemetryMaxPending);
   const shutdown = new AbortController();
   const inference = new InferenceService({
     models,
@@ -137,7 +139,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   validateRouting(routingConfig, models, predictor, opts.logger);
   const routingStats = opts.routingStats ?? new InMemoryRoutingStats(routingConfig.stats.inMemoryWindowSize, routingConfig.stats.windowHours);
   const quality = new QualityStore(opts.qualityScores ?? null, routingConfig.quality, routingConfig.models);
-  const routingTelemetry = new RoutingTelemetryService(opts.routingTelemetrySink ?? new LogRoutingTelemetrySink(opts.logger), opts.logger);
+  const routingTelemetry = new RoutingTelemetryService(opts.routingTelemetrySink ?? new LogRoutingTelemetrySink(opts.logger), opts.logger, opts.telemetryMaxPending);
   const engine = new RoutingEngine({
     config: routingConfig,
     models,
