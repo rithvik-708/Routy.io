@@ -156,9 +156,13 @@ its aliases (`routy/auto`), the union of servable capabilities, and `candidates`
 | `GET /v1/analytics/sessions/summary` | admin key | Session totals and distributions |
 | `GET /v1/analytics/sessions` | admin key | Sessions, newest first. Filters: `status`, `model`, `affinity`, `since`, `until`. Paging: `limit` 1–100, `cursor`. |
 | `GET /v1/analytics/sessions/:sessionId` | admin key | One session: state, model and provider history, recent requests |
-| `GET /v1/analytics/sessions/:sessionId/decisions` | admin key | The session's routing decisions in chronological order (`limit`, `cursor`) |
+| `GET /v1/analytics/sessions/:sessionId/decisions` | admin key | The session's routing decisions in request order (`session_request_number`; rows without one last), with `limit` and `cursor` |
 
 Analytics accept `since` and `until` (ISO 8601 with offset) and `mode` (`intelligent` or `shadow`).
+The window defaults to the last 30 days and may span at most 90 days. A longer window, or
+`since` not before `until`, is `400 invalid_request` (param `since`). The routing summary,
+routing models and session summary responses are cached for 30 s per filter, so a repeat
+call within that time can lag the newest requests.
 The admin key is `ROUTY_ADMIN_API_KEY`, or `ROUTY_API_KEY` when that is unset.
 Analytics return `503 analytics_unavailable` when telemetry is not in PostgreSQL.
 
@@ -177,7 +181,8 @@ Public, cheap, never calls providers and never returns credentials.
 Provider status is passive, based on live traffic: `unknown` before any call,
 `healthy` after a success, `degraded` after 1–2 consecutive provider failures, `down`
 after 3. `status` becomes `degraded` if the database is unreachable, no model is
-servable, or a provider is degraded or down.
+servable, or a provider is degraded or down. The database check is bounded at about
+1 s: a stuck database reports `telemetry.healthy: false` instead of hanging the probe.
 
 `GET /health/providers` (authenticated) actively probes each provider's `/models`
 endpoint.
@@ -202,11 +207,12 @@ All errors use one envelope:
 | 400 | `strategy_unavailable` | The requested routing strategy has nothing to rank by, e.g. `cheapest` when no eligible model has a verified price or a declared `relativeCost` (type `routing_error`, param `routing.strategy`). Nothing is executed |
 | 503 | `no_available_model` | Automatic routing: every candidate was excluded by health or configuration (type `routing_error`) |
 | 503 | `analytics_unavailable` | Analytics need the PostgreSQL telemetry sink |
+| 503 | `server_shutting_down` | Routy is shutting down and ended the request after its drain period. In a stream this arrives as the final in-band error event. Retry it |
 | 400 | `provider_rejected_request` | Provider rejected the request (sanitized reason, e.g. context length) |
 | 401 | `invalid_api_key` | Missing or invalid Routy key |
 | 404 | `model_not_found`, `not_found` | Unknown model or route |
 | 413 | `request_too_large` | Body over 20 MB |
-| 429 | `provider_rate_limited` | Provider is rate limiting |
+| 429 | `provider_rate_limited` | Provider is rate limiting. Carries `Retry-After` (seconds) when the provider sent one |
 | 502 | `provider_authentication_failed` | Routy's provider credentials were rejected (operator problem) |
 | 502 | `provider_model_not_found` | Provider does not know the configured `providerModelId` |
 | 502 | `provider_bad_response`, `provider_network_error` | Malformed upstream response, connection failure, stream ended early |

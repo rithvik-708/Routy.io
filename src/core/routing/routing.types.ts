@@ -123,7 +123,7 @@ export interface OutputLengthEstimate {
   upperBound: number;
   /** Heuristic confidence, not calibrated. */
   confidence: number;
-  source: "heuristic" | "historical" | "model";
+  source: "heuristic" | "historical" | "session" | "model";
 }
 
 export interface CostEstimate {
@@ -208,6 +208,7 @@ export type RejectionReason =
   | "missing_capability:vision"
   | "context_window_exceeded"
   | "model_down"
+  | "low_success_rate"
   | "cost_unknown_under_cost_constraint"
   | "cost_exceeds_limit"
   | "latency_exceeds_limit"
@@ -305,4 +306,6 @@ export interface RoutingDecision {
   taskPhase?: TaskPhaseResult;
   /** Phase 3: what session affinity did (absent for request-level routing). */
   session?: SessionRoutingOutcome;
+  /** Recovering models whose single half-open probe this decision claimed (executing decisions only). */
+  probeClaims?: string[];
 }

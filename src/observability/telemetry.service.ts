@@ -1,8 +1,10 @@
 import type { FinishReason, TokenUsage } from "../core/inference/inference.types.js";
 import type { ModelPricing } from "../core/models/model.types.js";
+import { pino } from "pino";
 import type { DatabaseHandle } from "../database/client.js";
-import { inferenceRequests } from "../database/schema.js";
+import { inferenceRequests, type NewInferenceRequestRow } from "../database/schema.js";
 import type { CostStatus } from "../pricing/cost-calculator.js";
+import { BatchWriter, type BatchWriterOptions } from "./batch-writer.js";
 import type { Logger } from "./logger.js";
 
 export interface RequestTelemetry {
@@ -82,12 +84,38 @@ export class LogTelemetrySink implements TelemetrySink {
   }
 }
 
+export type BatchSettings = Pick<BatchWriterOptions<unknown>, "maxBatch" | "flushIntervalMs" | "maxBuffered" | "maxAttempts">;
+
+/**
+ * inference_requests rows, written in micro-batches (one multi-row INSERT per batch, see
+ * BatchWriter). record() only enqueues; flush() writes what is buffered.
+ */
 export class PostgresTelemetrySink implements TelemetrySink {
   readonly name = "postgres";
-  constructor(private readonly handle: DatabaseHandle) {}
+  private readonly writer: BatchWriter<NewInferenceRequestRow>;
+
+  constructor(
+    private readonly handle: DatabaseHandle,
+    opts: { logger?: Logger; batch?: BatchSettings } = {},
+  ) {
+    this.writer = new BatchWriter({
+      name: "inference_requests",
+      logger: opts.logger ?? pino({ level: "silent" }),
+      ...opts.batch,
+      write: async (rows) => {
+        // request_id is unique: a batch retried after an ambiguous failure must not fail on rows that landed.
+        await this.handle.db.insert(inferenceRequests).values(rows).onConflictDoNothing();
+      },
+    });
+  }
+
+  /** Rows dropped because the database could not keep up (bounded buffer) or kept failing. */
+  get dropped(): number {
+    return this.writer.dropped;
+  }
 
   async record(t: RequestTelemetry) {
-    await this.handle.db.insert(inferenceRequests).values({
+    this.writer.add({
       requestId: t.requestId,
       requestedModel: t.requestedModel,
       resolvedModel: t.resolvedModel,
@@ -124,7 +152,9 @@ export class PostgresTelemetrySink implements TelemetrySink {
     });
   }
 
-  async flush() {}
+  async flush() {
+    await this.writer.flush();
+  }
 
   async healthy() {
     return this.handle.ping();
@@ -137,11 +167,20 @@ export class PostgresTelemetrySink implements TelemetrySink {
  */
 export class TelemetryService {
   private readonly pending = new Set<Promise<void>>();
+  private droppedCount = 0;
+  private lastDropLog = 0;
 
   constructor(
     private readonly sink: TelemetrySink,
     private readonly logger: Logger,
+    /** Sink writes in flight at most; beyond it records are dropped (counted, logged) instead of piling up in memory. */
+    private readonly maxPending = 5_000,
   ) {}
+
+  /** Records dropped because the sink could not keep up. */
+  get dropped(): number {
+    return this.droppedCount;
+  }
 
   get sinkName() {
     return this.sink.name;
@@ -170,6 +209,16 @@ export class TelemetryService {
       },
       "inference completed",
     );
+    if (this.pending.size >= this.maxPending) {
+      this.droppedCount++;
+      const now = Date.now();
+      // At most one warning per 10 s: a dropping sink must not also flood the log.
+      if (now - this.lastDropLog >= 10_000) {
+        this.lastDropLog = now;
+        this.logger.warn({ sink: this.sink.name, pending: this.pending.size, droppedTotal: this.droppedCount }, "telemetry sink is not keeping up: record dropped");
+      }
+      return;
+    }
     const p = this.sink
       .record(t)
       .catch((err: unknown) => {
@@ -184,7 +233,14 @@ export class TelemetryService {
     await this.sink.flush();
   }
 
-  healthy(): Promise<boolean | null> {
-    return this.sink.healthy();
+  /** The sink's health, answered within `timeoutMs` (a stuck database counts as unhealthy). */
+  async healthy(timeoutMs = 1_000): Promise<boolean | null> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), timeoutMs)));
+    try {
+      return await Promise.race([this.sink.healthy().catch(() => false), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }

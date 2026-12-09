@@ -1,14 +1,21 @@
 # Typecheck, full test suite (including the Postgres persistence tests) and build,
-# on every push and on pull requests to dev and main. Needs no secrets: tests use a mock upstream.
+# on pushes to dev and main and on pull requests to them. Needs no secrets: tests use a mock upstream.
+#
+# A feature branch is checked by its pull request only: with an unfiltered `push` trigger every
+# PR push ran CI twice (push + pull_request). Before a PR exists, `pnpm verify` (also the
+# pre-push hook) runs the same checks locally.
 name: CI
 
 on:
   push:
+    branches: [dev, main]
   pull_request:
     branches: [dev, main]
 
+# One run per PR (or branch): a newer push cancels the older run. A PR's runs group on its
+# head branch, the same key a push to that branch would use.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 permissions:

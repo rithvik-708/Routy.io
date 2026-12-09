@@ -100,12 +100,24 @@ const sessionConfigSchema = z
     /** Bound on a session lookup that misses the in-process cache (DB read). */
     lookupTimeoutMs: z.number().int().positive().default(50),
     cacheMaxEntries: z.number().int().positive().default(10_000),
-    /** Beyond this many cached active sessions, new sessions are routed per request. */
+    /**
+     * Sessions held in memory at most. A new session first evicts idle cached ones (they are
+     * persisted); only when this many have a request in flight or a write pending is it
+     * routed per request (capacity).
+     */
     maxActiveSessions: z.number().int().positive().default(10_000),
     sweepIntervalMs: z.number().int().nonnegative().default(60_000),
+    /** Sessions that ended more than this many days ago are deleted (by the sweeper, about once per cleanupIntervalMs). */
     retentionDays: z.number().int().positive().default(30),
+    cleanupIntervalMs: z.number().int().positive().default(24 * 3_600_000),
     /** Turns kept in the per-session ring buffer (structured telemetry only). */
     recentWindow: z.number().int().min(2).max(50).default(8),
+    /**
+     * Once the session has this many recent turns with provider-reported output tokens,
+     * their average is the expected output length for its next request (before model x
+     * category history and the category default). 0 disables.
+     */
+    outputPriorMinTurns: z.number().int().nonnegative().default(3),
     /** After this many consecutive store failures, skip store reads for breakerCooldownMs. */
     breakerFailures: z.number().int().positive().default(3),
     breakerCooldownMs: z.number().int().nonnegative().default(30_000),
@@ -149,6 +161,17 @@ const sessionConfigSchema = z
         latencyBreachTurns: z.number().int().positive().default(2),
         /** Session-level per-turn latency limit; the request's max_latency_ms takes precedence. */
         maxTurnLatencyMs: z.number().int().positive().optional(),
+        /**
+         * Without an absolute limit (request max_latency_ms or maxTurnLatencyMs), a turn
+         * breaches when it takes more than this many times the current model's expected
+         * latency from its own history (not from the config fallback). 0 disables.
+         */
+        relativeTurnLatencyFactor: z.number().nonnegative().default(2),
+        /**
+         * The relative limit is never below this: turns that are a few seconds long vary by
+         * more than 2x on their own, and that noise must not switch models.
+         */
+        relativeTurnLatencyFloorMs: z.number().int().nonnegative().default(10_000),
         /** A complexity change of at least this many levels counts as a task change. */
         complexityJumpLevels: z.number().int().positive().default(2),
         /** Margin multiplier when the task phase or complexity changes meaningfully. */
@@ -320,18 +343,40 @@ export const routingConfigSchema = z
 
     stats: z
       .object({
+        /** Long window: output-length priors and cut-off rates. */
         windowHours: z.number().positive().default(24 * 7),
+        /**
+         * Recent window: success rate and latency. Short, so a failure in the last hour
+         * moves routing within minutes and an old outage stops counting after a few hours.
+         */
+        recentWindowHours: z.number().positive().default(6),
+        /** How often the recent part is recomputed (Postgres). */
         refreshMs: z.number().int().positive().default(60_000),
+        /** How often the long-window part is recomputed (Postgres). */
+        longRefreshMs: z.number().int().positive().default(900_000),
         minSamples: z.number().int().positive().default(5),
         inMemoryWindowSize: z.number().int().positive().default(500),
+        /** TELEMETRY_SINK=log: rebuild the in-memory stats snapshot at most this often (0 = after every change). */
+        inMemoryRebuildMs: z.number().int().nonnegative().default(1_000),
       })
       .strict()
       .prefault({}),
 
     health: z
       .object({
-        /** A down model is excluded for this long after its last failure, then half-open. */
+        /**
+         * A down model is excluded for this long after its last failure, then half-open: one
+         * probe request at a time. Each failed probe doubles the cooldown, up to maxCooldownMs.
+         */
         cooldownMs: z.number().int().nonnegative().default(30_000),
+        maxCooldownMs: z.number().int().nonnegative().default(300_000),
+        /** A probe claim that has not been resolved by an outcome within this long lapses. */
+        probeTimeoutMs: z.number().int().positive().default(180_000),
+        /**
+         * A model whose recent success rate (stats.minSamples or more calls) is below this
+         * is excluded while a model above it is eligible. 0 disables the floor.
+         */
+        minSuccessRate: z.number().min(0).max(1).default(0.5),
         degradedLatencyFactor: z.number().min(1).default(1.25),
         downLatencyFactor: z.number().min(1).default(2.0),
       })

@@ -160,6 +160,36 @@ describe.skipIf(!url)("routing telemetry persistence and analytics (PostgreSQL)"
     await stats.stop();
   });
 
+  it("uses the recent window for reliability and refreshes the long window only when due (D-25)", async () => {
+    await db.sql`truncate table inference_requests, routing_decisions`;
+    const row = (id: string, status: string, errorCode: string | null, hoursAgo: number) => db.sql`
+      insert into inference_requests (request_id, requested_model, resolved_model, provider_id, streaming, status, http_status, error_code,
+                                      usage_source, latency_ms, cost_status, started_at, created_at, request_had_tools)
+      values (${id}, 'm', 'w-model', 'p', false, ${status}, ${status === "success" ? 200 : 503}, ${errorCode}, 'unavailable', 1000,
+              'usage_unavailable', now(), now() - make_interval(hours => ${hoursAgo}), true)`;
+    for (let i = 0; i < 5; i++) await row(`old-fail-${i}`, "error", "provider_unavailable", 10);
+    for (let i = 0; i < 5; i++) await row(`ok-${i}`, "success", null, 0);
+
+    const recent = new PostgresRoutingStats(db, pino({ level: "silent" }), { windowHours: 168, recentWindowHours: 6, refreshMs: 60_000 });
+    await recent.refresh();
+    expect(recent.snapshot().models.get("w-model")).toMatchObject({ sampleCount: 5, successRate: 1 });
+    expect(recent.snapshot()).toMatchObject({ windowHours: 168, recentWindowHours: 6 });
+    // The 10-hour-old successes still count for the long-window cut-off rate.
+    expect(recent.snapshot().models.get("w-model")!.truncation).toMatchObject({ sampleCount: 5 });
+
+    const wide = new PostgresRoutingStats(db, pino({ level: "silent" }), { windowHours: 168, recentWindowHours: 24, refreshMs: 60_000 });
+    await wide.refresh();
+    expect(wide.snapshot().models.get("w-model")).toMatchObject({ sampleCount: 10, successRate: 0.5 });
+
+    // The timer recomputes the recent part every time, the long part only when it is due.
+    await row("ok-late", "success", null, 0);
+    await (recent as unknown as { tick(): Promise<void> }).tick();
+    expect(recent.snapshot().models.get("w-model")!.sampleCount).toBe(6);
+    expect(recent.snapshot().models.get("w-model")!.truncation).toMatchObject({ sampleCount: 5 });
+    await recent.stop();
+    await wide.stop();
+  });
+
   it("computes cut-off rates from telemetry, including replies discarded by the truncation fallback (issue #2)", async () => {
     await db.sql`truncate table inference_requests, routing_decisions`;
     const tools = [{ type: "function", function: { name: "read_file", parameters: { type: "object", properties: {} } } }];

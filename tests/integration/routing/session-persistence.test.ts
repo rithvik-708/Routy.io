@@ -73,7 +73,8 @@ describe.skipIf(!url)("session persistence and analytics (PostgreSQL)", () => {
     expect(reqs.map((r) => [r["session_id"], r["n"]])).toEqual([["pg-a", 3], ["pg-b", 1], [null, 1]]);
 
     // Decisions are inserted asynchronously, so insertion (id) order is not request order: order by request number.
-    const rds = await db.sql`select session_id, session_action, task_phase, session_context from routing_decisions where session_id = 'pg-a' order by (session_context->>'requestNumber')::int, id`;
+    const rds = await db.sql`select session_id, session_action, task_phase, session_context, session_request_number from routing_decisions where session_id = 'pg-a' order by session_request_number, id`;
+    expect(rds.map((r) => r["session_request_number"])).toEqual([1, 2, 3]);
     expect(rds.map((r) => r["session_action"])).toEqual(["initial", "retain", "retain"]);
     expect(rds[2]!["session_context"]).toMatchObject({ requestNumber: 3 });
     expect(rds[0]!["task_phase"]).toBe("debugging");
@@ -94,6 +95,28 @@ describe.skipIf(!url)("session persistence and analytics (PostgreSQL)", () => {
     const actions = await db.sql`select session_action, count(*)::int as n from routing_decisions where session_id = 'pg-concurrent' group by 1 order by 1`;
     expect(Object.fromEntries(actions.map((r) => [r["session_action"], r["n"]]))).toEqual({ initial: 1, retain: 14 });
     upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ usage: { prompt_tokens: 100, completion_tokens: 20 } })));
+  });
+
+  it("lists a session's decisions in request order under concurrent inserts (R-28)", async () => {
+    const all: any[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = (await (await get(`/v1/analytics/sessions/pg-concurrent/decisions?limit=4${cursor ? `&cursor=${cursor}` : ""}`)).json()) as any;
+      all.push(...page.data);
+      cursor = page.next_cursor;
+    } while (cursor);
+    expect(all.map((d) => d.session_request_number)).toEqual(Array.from({ length: 15 }, (_, i) => i + 1));
+  });
+
+  it("puts decisions without a request number last, by id", async () => {
+    await db.sql`
+      insert into routing_decisions (decision_id, request_id, mode, strategy, inference_status, session_id, session_request_number)
+      values ('rd-nonum', 'r-nonum', 'intelligent', 'balanced', 'success', 'pg-mixed', null),
+             ('rd-two', 'r-two', 'intelligent', 'balanced', 'success', 'pg-mixed', 2),
+             ('rd-one', 'r-one', 'intelligent', 'balanced', 'success', 'pg-mixed', 1)`;
+    const page = (await (await get("/v1/analytics/sessions/pg-mixed/decisions?limit=1")).json()) as any;
+    const rest = (await (await get(`/v1/analytics/sessions/pg-mixed/decisions?limit=10&cursor=${page.next_cursor}`)).json()) as any;
+    expect([...page.data, ...rest.data].map((d: any) => d.decision_id)).toEqual(["rd-one", "rd-two", "rd-nonum"]);
   });
 
   it("persists forced model switches with their explanation", async () => {
@@ -137,6 +160,7 @@ describe.skipIf(!url)("session persistence and analytics (PostgreSQL)", () => {
 
     const d1 = (await (await get("/v1/analytics/sessions/pg-a/decisions?limit=2")).json()) as any;
     expect(d1.data.map((d: any) => d.session_action)).toEqual(["initial", "retain"]);
+    expect(d1.data.map((d: any) => d.session_request_number)).toEqual([1, 2]);
     const d2 = (await (await get(`/v1/analytics/sessions/pg-a/decisions?limit=2&cursor=${d1.next_cursor}`)).json()) as any;
     expect(d2.data.map((d: any) => d.session_action)).toEqual(["retain"]);
     expect(d2.has_more).toBe(false);

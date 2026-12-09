@@ -94,6 +94,10 @@ export class RoutingEngine {
     return this.deps.config;
   }
 
+  releaseProbe(modelId: string): void {
+    this.deps.modelHealth.releaseProbe(modelId);
+  }
+
   hasStrategy(name: string): boolean {
     return this.strategies.has(name);
   }
@@ -128,12 +132,19 @@ export class RoutingEngine {
     return { ...request, analysis: { features, classification, complexity, requirements, phase: { ...phase, qualityMultiplier } } };
   }
 
-  async decide(request: RoutingRequest, opts: { mode: RoutingMode; strategy: string; decisionId: string }): Promise<RoutingDecision> {
+  /**
+   * `claimProbes`: the decision will be executed, so it may claim the single half-open
+   * probe of a recovering model (the caller releases claims it does not use). Off for
+   * evaluations that execute nothing (explain, shadow).
+   */
+  async decide(request: RoutingRequest, opts: { mode: RoutingMode; strategy: string; decisionId: string; claimProbes?: boolean }): Promise<RoutingDecision> {
     const t0 = performance.now();
     const strategy = this.strategies.get(opts.strategy);
     if (!strategy) throw new Error(`unknown routing strategy '${opts.strategy}'`);
     const analyzed = this.analyze(request);
+    const probeTtl = this.deps.config.health.probeTimeoutMs;
     const gen = generateCandidates({
+      ...(opts.claimProbes ? { claimProbe: (id: string) => this.deps.modelHealth.claimProbe(id, probeTtl) } : {}),
       request: analyzed,
       models: this.deps.models.listAll(),
       isProviderAvailable: this.deps.isProviderAvailable,
@@ -143,6 +154,23 @@ export class RoutingEngine {
       quality: this.deps.quality,
       cfg: this.deps.config,
     });
+    try {
+      const decision = await this.rank(request, analyzed, gen, strategy, opts, t0);
+      return gen.probeClaims.length > 0 ? { ...decision, probeClaims: gen.probeClaims } : decision;
+    } catch (err) {
+      for (const id of gen.probeClaims) this.deps.modelHealth.releaseProbe(id);
+      throw err;
+    }
+  }
+
+  private async rank(
+    request: RoutingRequest,
+    analyzed: AnalyzedRoutingRequest,
+    gen: ReturnType<typeof generateCandidates>,
+    strategy: RoutingStrategy,
+    opts: { mode: RoutingMode; decisionId: string },
+    t0: number,
+  ): Promise<RoutingDecision> {
     if (gen.candidates.length === 0) throw new NoEligibleModelError(analyzed, gen.evaluations, elapsed(t0));
 
     let selection;
