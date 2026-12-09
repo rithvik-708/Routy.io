@@ -103,7 +103,9 @@ const sessionConfigSchema = z
     /** Beyond this many cached active sessions, new sessions are routed per request. */
     maxActiveSessions: z.number().int().positive().default(10_000),
     sweepIntervalMs: z.number().int().nonnegative().default(60_000),
+    /** Sessions that ended more than this many days ago are deleted (by the sweeper, about once per cleanupIntervalMs). */
     retentionDays: z.number().int().positive().default(30),
+    cleanupIntervalMs: z.number().int().positive().default(24 * 3_600_000),
     /** Turns kept in the per-session ring buffer (structured telemetry only). */
     recentWindow: z.number().int().min(2).max(50).default(8),
     /** After this many consecutive store failures, skip store reads for breakerCooldownMs. */

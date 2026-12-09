@@ -43,6 +43,8 @@ export const envSchema = z
     DATABASE_ANALYTICS_STATEMENT_TIMEOUT_MS: intWithDefault(30_000, 0, 600_000),
     /** Telemetry writes held in memory at most when the database is slow; beyond it records are dropped (and counted). */
     TELEMETRY_MAX_PENDING: intWithDefault(5_000, 100, 1_000_000),
+    /** Telemetry rows (inference_requests, routing_decisions) older than this are deleted hourly. 0 = keep forever. */
+    TELEMETRY_RETENTION_DAYS: intWithDefault(30, 0, 3_650),
 
     NVIDIA_NIM_API_KEY: optionalString,
     NVIDIA_NIM_BASE_URL: optionalUrl("https://integrate.api.nvidia.com/v1"),
