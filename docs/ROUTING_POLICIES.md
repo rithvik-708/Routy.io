@@ -201,7 +201,9 @@ also be listed in `allowedStrategies`. See [RESEARCH_MODEL_INTEGRATION.md](RESEA
 | `routingTimeoutMs` | 250 | Bounds async routing work |
 | `fallback.enabled` / `maxAttempts` | true / 1 | Pre-response fallback to the next-ranked candidate; `maxAttempts` also caps `routing.fallback_models` |
 | `fallback.onTruncation` | true | Non-streaming agent turns: discard a reply cut off at the token limit and try the next-ranked candidate (within `maxAttempts`). Never changes `max_tokens` |
-| `health.cooldownMs` | 30000 | How long a `down` model is excluded before half-open |
+| `health.cooldownMs` | 30000 | How long a `down` model is excluded before half-open (one probe request at a time) |
+| `health.maxCooldownMs` | 300000 | Each failed probe doubles the cooldown, up to this |
+| `health.probeTimeoutMs` | 180000 | A probe with no recorded outcome after this long stops blocking the next probe |
 | `quality.tierScores` | small .55 / medium .65 / large .75 | **Provisional heuristic priors**, not measured correctness |
 | `quality.minSamples` / `priorStrength` | 3 / 2 | Backoff threshold and smoothing for benchmark scores |
 | `quality.truncationAdjustment.enabled` | true | Scale quality by `1 − cut-off rate` once a model has `stats.minSamples` agent turns (category rate first, then overall). Boolean: no tuned threshold |
