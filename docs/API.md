@@ -203,6 +203,7 @@ All errors use one envelope:
 | 400 | `strategy_unavailable` | The requested routing strategy has nothing to rank by, e.g. `cheapest` when no eligible model has a verified price or a declared `relativeCost` (type `routing_error`, param `routing.strategy`). Nothing is executed |
 | 503 | `no_available_model` | Automatic routing: every candidate was excluded by health or configuration (type `routing_error`) |
 | 503 | `analytics_unavailable` | Analytics need the PostgreSQL telemetry sink |
+| 503 | `server_shutting_down` | Routy is shutting down and ended the request after its drain period. In a stream this arrives as the final in-band error event. Retry it |
 | 400 | `provider_rejected_request` | Provider rejected the request (sanitized reason, e.g. context length) |
 | 401 | `invalid_api_key` | Missing or invalid Routy key |
 | 404 | `model_not_found`, `not_found` | Unknown model or route |
