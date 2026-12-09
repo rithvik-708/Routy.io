@@ -78,6 +78,18 @@ below), `--toolset edit|write-only` and `--on-truncation continue|end` (both bel
 `--artifacts all|failed|none` (default `all`) controls which sessions are saved for
 diagnosis (see below).
 
+`--concurrency N` (default 1) runs N sessions at once. Sessions are almost all model wait
+time: the v2 holdout's 216 sessions took 11.2 h one at a time, with 61 s of tool time. Two
+sessions never run at once on the same fixed model, so each model carries one benchmark
+session as with concurrency 1. Each routed strategy also runs one session at a time, though
+a routed session can land on a model a fixed session is using. The infrastructure-error
+guard is global (one error count, pauses hold every new session). The `--pause-ms` gap
+between strategy blocks applies only at concurrency 1. The value is recorded in
+`results.json` (`meta.concurrency`) and in the report. Compare runs with the same
+concurrency: more load can change provider latency and error rates. In CI, set the
+workflow's `concurrency` input; 3 should fit a holdout in one 6-hour job (about 4 h, an
+estimate, not measured).
+
 ### Infrastructure errors (`--infra-*`, `--resume`)
 
 **Decision (issue #12):** an infrastructure error is not a model outcome, so the harness
