@@ -11,6 +11,7 @@ benchmarks/
   run.ts               pnpm bench
   show-session.ts      pnpm bench:show <session file>
   routing-overhead.ts  pnpm bench:routing-overhead
+  streaming-overhead.ts  pnpm bench:streaming
   results/<timestamp>-<split>/  runs.jsonl, results.json, report.md
     sessions/          one .json.gz per session: transcript + final workspace (gitignored)
 ```
@@ -69,7 +70,17 @@ pnpm bench --split holdout --strategies auto:balanced,auto:cheapest,auto:researc
 
 # Routing overhead (in-process, no network)
 pnpm bench:routing-overhead
+
+# Per-token streaming path (in-process, no network): parser, chunk check, serializer, socket writes
+pnpm bench:streaming [--events 20000] [--per-read 8]
 ```
+
+`bench:streaming` feeds a synthetic upstream stream through the provider adapter,
+the chunk serializer and the SSE writer, one network read per event-loop turn. It reports
+CPU time per token and the number of socket writes. Its result in R-34 (20 000 tokens, about
+6 per read, Node 24): socket writes went from 20 004 to 1 667 (the tokens of one upstream
+read are written together), and CPU per token from 2.36 µs to 2.21 µs. It measures a loop on
+one machine, not a load test.
 
 Options: `--tasks id,id` (subset, flagged in the report), `--runs N`,
 `--pause-ms` (between strategy blocks; defaults to the model-health cooldown),

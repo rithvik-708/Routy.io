@@ -110,6 +110,48 @@ const wireChunk = z.object({
   error: z.unknown().optional(),
 });
 
+type WireChunk = z.infer<typeof wireChunk>;
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const optStr = (v: unknown) => v === undefined || v === null || typeof v === "string";
+const optInt = (v: unknown) => v === undefined || (typeof v === "number" && Number.isInteger(v));
+
+/**
+ * The same acceptance as `wireChunk.safeParse` (unknown fields ignored, wrong types of the
+ * known fields rejected), checked by hand: this runs once per streamed token, and a zod
+ * parse of the whole chunk cost more than everything else Routy does per token. Usage
+ * appears once per stream and is still parsed with zod.
+ */
+export function parseWireChunk(json: unknown): WireChunk | null {
+  if (!isObj(json)) return null;
+  if (json["id"] !== undefined && typeof json["id"] !== "string") return null;
+  const choices = json["choices"];
+  if (choices !== undefined && choices !== null) {
+    if (!Array.isArray(choices)) return null;
+    for (const c of choices) {
+      if (!isObj(c) || !optInt(c["index"]) || !optStr(c["finish_reason"])) return null;
+      const d = c["delta"];
+      if (d === undefined || d === null) continue;
+      if (!isObj(d) || !optStr(d["role"]) || !optStr(d["content"]) || !optStr(d["reasoning_content"])) return null;
+      const tcs = d["tool_calls"];
+      if (tcs === undefined || tcs === null) continue;
+      if (!Array.isArray(tcs)) return null;
+      for (const tc of tcs) {
+        if (!isObj(tc) || !optInt(tc["index"]) || !optStr(tc["id"]) || !optStr(tc["type"])) return null;
+        const fn = tc["function"];
+        if (fn !== undefined && fn !== null && (!isObj(fn) || !optStr(fn["name"]) || !optStr(fn["arguments"]))) return null;
+      }
+    }
+  }
+  let usage: WireChunk["usage"] = undefined;
+  if (json["usage"] !== undefined) {
+    const u = wireUsage.safeParse(json["usage"]);
+    if (!u.success) return null;
+    usage = u.data;
+  }
+  return { ...(json as WireChunk), usage };
+}
+
 // ---- Mapping helpers -------------------------------------------------------------
 
 export function normalizeFinishReason(reason: string | null | undefined): FinishReason {
@@ -449,11 +491,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
         } catch {
           throw new ProviderError({ kind: "bad_response", providerId: this.id, upstreamStatus: status, message: "Upstream sent a malformed stream chunk." });
         }
-        const parsed = wireChunk.safeParse(json);
-        if (!parsed.success) {
+        const chunk = parseWireChunk(json);
+        if (!chunk) {
           throw new ProviderError({ kind: "bad_response", providerId: this.id, upstreamStatus: status, message: "Upstream sent a stream chunk with an unexpected shape." });
         }
-        const chunk = parsed.data;
         if (chunk.error !== undefined && chunk.error !== null) {
           const msg = extractUpstreamMessage(JSON.stringify({ error: chunk.error }));
           throw new ProviderError({

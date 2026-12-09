@@ -18,16 +18,20 @@ export class SseParser {
   push(text: string): SseEvent[] {
     this.buffer += text;
     const events: SseEvent[] = [];
+    // Lines are read from a position; the buffer is trimmed once per push, not once per line.
+    let pos = 0;
     let newline: number;
-    while ((newline = this.findLineEnd()) !== -1) {
-      let line = this.buffer.slice(0, newline);
+    const hasCr = this.buffer.includes("\r");
+    while ((newline = this.findLineEnd(pos, hasCr)) !== -1) {
+      let line = this.buffer.slice(pos, newline);
       // Consume "\r\n" as a single terminator.
       const skip = this.buffer[newline] === "\r" && this.buffer[newline + 1] === "\n" ? 2 : 1;
-      this.buffer = this.buffer.slice(newline + skip);
+      pos = newline + skip;
       if (line.endsWith("\r")) line = line.slice(0, -1);
       const ev = this.processLine(line);
       if (ev) events.push(ev);
     }
+    if (pos > 0) this.buffer = this.buffer.slice(pos);
     return events;
   }
 
@@ -44,9 +48,11 @@ export class SseParser {
     return events;
   }
 
-  private findLineEnd(): number {
-    const n = this.buffer.indexOf("\n");
-    const r = this.buffer.indexOf("\r");
+  private findLineEnd(from: number, hasCr: boolean): number {
+    const n = this.buffer.indexOf("\n", from);
+    // Upstreams send "\n" line endings: only scan for "\r" when this buffer has one.
+    if (!hasCr) return n;
+    const r = this.buffer.indexOf("\r", from);
     if (r === -1) return n;
     // A trailing "\r" might be the first half of "\r\n": wait for more input.
     if (r === this.buffer.length - 1) return n === -1 ? -1 : Math.min(n, r);

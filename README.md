@@ -142,7 +142,7 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `PROVIDER_QUEUE_TIMEOUT_MS` | `20000` | A request over a provider's limits waits this long in Routy's queue, then gets `429 provider_rate_limited` with `Retry-After` |
 | `SHUTDOWN_DRAIN_MS` | `15000` | On SIGTERM/SIGINT, how long in-flight requests may finish before they are ended (streams with an in-band `server_shutting_down` error) |
 | `SHUTDOWN_TIMEOUT_MS` | `25000` | The process exits by then whatever happens (must be more than the drain). Docker's `stop_grace_period` is 30 s |
-| `LOG_LEVEL`, `LOG_PRETTY` | `info`, `false` | Structured logging (pino) |
+| `LOG_LEVEL`, `LOG_PRETTY` | `info`, `false` | Structured logging (pino). JSON logs are written to stdout asynchronously in small batches (flushed on shutdown and exit), so logging never blocks token streaming |
 | `LOG_REQUEST_CONTENT` | `false` | Debug only: log prompts at debug level. Never stored in the database |
 | `ROUTING_CONFIG_PATH` | `config/routing.json` | Routing engine config (strategies, policy, weights, tiers) |
 | `QUALITY_SCORES_PATH` | `config/quality-scores.json` | Benchmark dev-split quality scores (optional) |
@@ -244,6 +244,7 @@ pnpm smoke           # REAL provider calls through a running gateway (pnpm dev f
 pnpm smoke -- --model auto           # automatic routing smoke test
 pnpm bench ...       # REAL benchmark through a running gateway (docs/BENCHMARKING.md)
 pnpm bench:routing-overhead          # in-process routing decision latency
+pnpm bench:streaming                 # in-process per-token streaming cost (CPU per token, socket writes)
 pnpm db:generate     # after editing src/database/schema.ts
 pnpm db:migrate
 ```
