@@ -56,7 +56,7 @@ export interface ClassifierEvalRow {
 
 /** The first request the benchmark sends for a task (same as benchmarks/run.ts firstMessages + tools). */
 export function firstRequest(t: BenchTask, dataset: string): RoutingRequest {
-  const v2 = dataset === "v2";
+  const v2 = dataset !== "v1"; // v2 and later share the agent tools and prompts
   // Same tools and prompt as a default benchmark run (v2: the default tool set).
   const system = t.kind === "agent" ? (t.system ?? (v2 ? v2Toolset(DEFAULT_TOOLSET).system : AGENT_SYSTEM_PROMPT)) : t.system;
   const messages: ChatMessage[] = [...(system ? [{ role: "system" as const, content: system }] : []), { role: "user", content: t.renderedPrompt }];

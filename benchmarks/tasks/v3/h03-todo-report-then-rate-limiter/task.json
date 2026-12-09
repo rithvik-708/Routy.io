@@ -1,0 +1,102 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "timeoutMs": 1200000,
+  "maxTurns": 28,
+  "id": "h03-todo-report-then-rate-limiter",
+  "split": "holdout",
+  "category": "code_generation",
+  "taskType": "two_phase",
+  "complexity": "complex",
+  "description": "Phase 1: collect every owned TODO comment into todos.json (mechanical). Phase 2: implement a token-bucket rate limiter (reasoning).",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "search_files",
+    "run_tests"
+  ],
+  "phases": [
+    {
+      "id": "todos",
+      "demands": "mechanical",
+      "taskType": "repository_exploration",
+      "description": "Write todos.json listing every TODO(owner) comment.",
+      "evaluators": [
+        0
+      ],
+      "doneWhenWritten": [
+        "todos.json"
+      ]
+    },
+    {
+      "id": "limiter",
+      "demands": "reasoning",
+      "taskType": "feature_implementation",
+      "description": "Implement createLimiter() in src/limiter.mjs.",
+      "evaluators": [
+        1
+      ]
+    }
+  ],
+  "prompt": "This task has two parts. Do them in order.\n\n1. Find every comment of the form `// TODO(owner): text` in the .mjs files under src/. Write `todos.json` at the repository root: an object with one key, \"todos\", whose value is an array of { \"file\", \"line\", \"owner\", \"text\" } (file relative to the repository root, line numbers starting at 1, text after \": \"), sorted by file and then by line. Comments without an owner in parentheses do not count.\n\n2. Implement `createLimiter` in src/limiter.mjs exactly as its documentation comment describes. Run the tests when you are done.",
+  "evaluator": {
+    "type": "all",
+    "evaluators": [
+      {
+        "type": "agent_file_json",
+        "file": "todos.json",
+        "expected": {
+          "todos": [
+            {
+              "file": "src/api/orders.mjs",
+              "line": 4,
+              "owner": "carol",
+              "text": "handle partial refunds"
+            },
+            {
+              "file": "src/api/users.mjs",
+              "line": 4,
+              "owner": "alice",
+              "text": "validate email domains"
+            },
+            {
+              "file": "src/api/users.mjs",
+              "line": 9,
+              "owner": "bob",
+              "text": "paginate results"
+            },
+            {
+              "file": "src/db/pool.mjs",
+              "line": 4,
+              "owner": "bob",
+              "text": "close idle connections"
+            },
+            {
+              "file": "src/db/pool.mjs",
+              "line": 9,
+              "owner": "dave",
+              "text": "add query timeout"
+            },
+            {
+              "file": "src/util/cache.mjs",
+              "line": 4,
+              "owner": "alice",
+              "text": "evict by size, not count"
+            }
+          ]
+        },
+        "allowExtraKeys": false
+      },
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/limiter.test.mjs"
+        ],
+        "hiddenTests": [
+          "test/limiter.hidden.test.mjs"
+        ]
+      }
+    ]
+  }
+}

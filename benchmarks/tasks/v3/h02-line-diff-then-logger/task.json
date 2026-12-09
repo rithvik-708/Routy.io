@@ -1,0 +1,139 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "timeoutMs": 1200000,
+  "maxTurns": 28,
+  "id": "h02-line-diff-then-logger",
+  "split": "holdout",
+  "category": "code_generation",
+  "taskType": "two_phase",
+  "complexity": "complex",
+  "description": "Phase 1: implement a minimal line diff with a defined tie-break (reasoning). Phase 2: replace console.log with the logger in seven job modules (mechanical).",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "search_files",
+    "run_tests"
+  ],
+  "phases": [
+    {
+      "id": "diff",
+      "demands": "reasoning",
+      "taskType": "feature_implementation",
+      "description": "Implement diffLines() in src/diff.mjs.",
+      "evaluators": [
+        0
+      ],
+      "doneWhenWritten": [
+        "src/diff.mjs"
+      ]
+    },
+    {
+      "id": "logger",
+      "demands": "mechanical",
+      "taskType": "multi_file_change",
+      "description": "Use log.info instead of console.log in every module in src/jobs/.",
+      "evaluators": [
+        1,
+        2
+      ]
+    }
+  ],
+  "prompt": "This task has two parts. Do them in order.\n\n1. Implement `diffLines` in src/diff.mjs exactly as its documentation comment describes.\n\n2. Every module in src/jobs/ logs with console.log. Change each one to import `log` from \"../log.mjs\" (add `import { log } from \"../log.mjs\";` at the top) and call `log.info(...)` wherever it called console.log, with the same arguments. No job may call console.log afterwards. Keep the tests passing.",
+  "evaluator": {
+    "type": "all",
+    "evaluators": [
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/diff.test.mjs"
+        ],
+        "hiddenTests": [
+          "test/diff.hidden.test.mjs"
+        ]
+      },
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/jobs.test.mjs"
+        ]
+      },
+      {
+        "type": "agent_files_regex",
+        "files": [
+          {
+            "path": "src/jobs/cleanup.mjs",
+            "required": [
+              "^import \\{ log \\} from \"\\.\\./log\\.mjs\";$",
+              "log\\.info\\("
+            ],
+            "forbidden": [
+              "console\\.log"
+            ]
+          },
+          {
+            "path": "src/jobs/digest.mjs",
+            "required": [
+              "^import \\{ log \\} from \"\\.\\./log\\.mjs\";$",
+              "log\\.info\\("
+            ],
+            "forbidden": [
+              "console\\.log"
+            ]
+          },
+          {
+            "path": "src/jobs/export.mjs",
+            "required": [
+              "^import \\{ log \\} from \"\\.\\./log\\.mjs\";$",
+              "log\\.info\\("
+            ],
+            "forbidden": [
+              "console\\.log"
+            ]
+          },
+          {
+            "path": "src/jobs/import.mjs",
+            "required": [
+              "^import \\{ log \\} from \"\\.\\./log\\.mjs\";$",
+              "log\\.info\\("
+            ],
+            "forbidden": [
+              "console\\.log"
+            ]
+          },
+          {
+            "path": "src/jobs/reindex.mjs",
+            "required": [
+              "^import \\{ log \\} from \"\\.\\./log\\.mjs\";$",
+              "log\\.info\\("
+            ],
+            "forbidden": [
+              "console\\.log"
+            ]
+          },
+          {
+            "path": "src/jobs/rotate.mjs",
+            "required": [
+              "^import \\{ log \\} from \"\\.\\./log\\.mjs\";$",
+              "log\\.info\\("
+            ],
+            "forbidden": [
+              "console\\.log"
+            ]
+          },
+          {
+            "path": "src/jobs/sync.mjs",
+            "required": [
+              "^import \\{ log \\} from \"\\.\\./log\\.mjs\";$",
+              "log\\.info\\("
+            ],
+            "forbidden": [
+              "console\\.log"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

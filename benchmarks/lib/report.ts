@@ -1,3 +1,5 @@
+import type { PhaseOutcome, PhaseSwitch } from "./phases.js";
+import { renderInfraSection, type InfraSummary } from "./infra-policy.js";
 import { TOKEN_ESTIMATE_METHOD, type EstimatedTokens } from "./token-estimate.js";
 import type { RunStatus } from "./evaluate.js";
 
@@ -34,6 +36,16 @@ export interface RunRecord {
   costKnown: boolean;
   finishReason: string | null;
   startedAt: string;
+  /** v3 two-phase tasks (issue #13): per-phase turns, models, time and status. */
+  phases?: PhaseOutcome[];
+  /** v3: where the phases ended, and whether the model changed there. */
+  phaseSwitch?: PhaseSwitch;
+  /**
+   * Attempt number of this session (1 = first). Issue #12: an infrastructure-errored session is
+   * re-attempted; every attempt is kept in runs.jsonl and only the latest is scored. Absent in
+   * older records: their order in runs.jsonl is their attempt order.
+   */
+  attempt?: number;
   /** Filled from routing_decisions when DATABASE_URL is available. */
   routing?: {
     selectedModels: string[];
@@ -318,6 +330,8 @@ export interface ReportMeta {
   baseUrl: string;
   node: string;
   notes: string[];
+  /** Issue #12: infrastructure errors per run and strategy, re-attempts, pauses and an early stop. */
+  infra?: InfraSummary;
   /** v2: what the harness did with an agent reply cut off at max_tokens without tool calls (issue #8). */
   onTruncation?: "end" | "continue";
   /** Issue #14: the holdout's registry status when the run started, and the burned-holdout warning. */
@@ -392,6 +406,7 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
     for (const s of summaries) L.push(`- \`${s.strategy}\`: ${s.passRateByRun.map(pct).join(", ")}${s.passRateStdDev !== null ? ` (sd ${pct(s.passRateStdDev)})` : ""}`);
     L.push("");
   }
+  if (meta.infra) L.push(...renderInfraSection(meta.infra));
   L.push("## Cost");
   L.push("");
   L.push("| Strategy | Avg cost | Median cost | Runs with unknown cost | Cost per successful task |");

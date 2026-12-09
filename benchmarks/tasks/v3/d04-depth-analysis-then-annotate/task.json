@@ -1,0 +1,144 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "timeoutMs": 1200000,
+  "maxTurns": 28,
+  "id": "d04-depth-analysis-then-annotate",
+  "split": "dev",
+  "category": "code_generation",
+  "taskType": "two_phase",
+  "complexity": "complex",
+  "description": "Phase 1: compute each module's longest import-chain depth from src/main.mjs (reasoning). Phase 2: annotate all eleven modules with their depth (mechanical).",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "search_files",
+    "run_tests"
+  ],
+  "phases": [
+    {
+      "id": "analysis",
+      "demands": "reasoning",
+      "taskType": "dependency_analysis",
+      "description": "Write depths.json with every module's depth.",
+      "evaluators": [
+        0
+      ],
+      "doneWhenWritten": [
+        "depths.json"
+      ]
+    },
+    {
+      "id": "annotate",
+      "demands": "mechanical",
+      "taskType": "multi_file_change",
+      "description": "Add a depth header comment to every module.",
+      "evaluators": [
+        1,
+        2
+      ]
+    }
+  ],
+  "prompt": "This task has two parts. Do them in order.\n\n1. Analyse the static imports (`import ... from \"...\"`) of the modules in src/. The entry point is src/main.mjs, at depth 0. A module's depth is the length of the LONGEST import chain from src/main.mjs to it (src/main.mjs imports a, a imports b: b has depth 2 unless a longer chain reaches it). A module that no chain from src/main.mjs reaches is \"unreachable\". Write `depths.json` at the repository root: an object with one key per module under src/ (path relative to the repository root, e.g. \"src/app.mjs\") whose value is its depth as a number, or the string \"unreachable\".\n\n2. Make the very first line of every module under src/ a comment of the form `// depth: N` (or `// depth: unreachable`), using the depths from part 1, and change nothing else. Keep the tests passing.",
+  "evaluator": {
+    "type": "all",
+    "evaluators": [
+      {
+        "type": "agent_file_json",
+        "file": "depths.json",
+        "expected": {
+          "src/main.mjs": 0,
+          "src/app.mjs": 1,
+          "src/config.mjs": 2,
+          "src/routes/home.mjs": 2,
+          "src/routes/admin.mjs": 2,
+          "src/views/page.mjs": 3,
+          "src/lib/auth.mjs": 3,
+          "src/lib/html.mjs": 4,
+          "src/lib/env.mjs": 4,
+          "src/tools/migrate.mjs": "unreachable",
+          "src/tools/seed.mjs": "unreachable"
+        },
+        "allowExtraKeys": false
+      },
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/modules.test.mjs"
+        ]
+      },
+      {
+        "type": "agent_files_regex",
+        "files": [
+          {
+            "path": "src/main.mjs",
+            "required": [
+              "(?<![\\s\\S])// depth: 0\\n"
+            ]
+          },
+          {
+            "path": "src/app.mjs",
+            "required": [
+              "(?<![\\s\\S])// depth: 1\\n"
+            ]
+          },
+          {
+            "path": "src/config.mjs",
+            "required": [
+              "(?<![\\s\\S])// depth: 2\\n"
+            ]
+          },
+          {
+            "path": "src/routes/home.mjs",
+            "required": [
+              "(?<![\\s\\S])// depth: 2\\n"
+            ]
+          },
+          {
+            "path": "src/routes/admin.mjs",
+            "required": [
+              "(?<![\\s\\S])// depth: 2\\n"
+            ]
+          },
+          {
+            "path": "src/views/page.mjs",
+            "required": [
+              "(?<![\\s\\S])// depth: 3\\n"
+            ]
+          },
+          {
+            "path": "src/lib/auth.mjs",
+            "required": [
+              "(?<![\\s\\S])// depth: 3\\n"
+            ]
+          },
+          {
+            "path": "src/lib/html.mjs",
+            "required": [
+              "(?<![\\s\\S])// depth: 4\\n"
+            ]
+          },
+          {
+            "path": "src/lib/env.mjs",
+            "required": [
+              "(?<![\\s\\S])// depth: 4\\n"
+            ]
+          },
+          {
+            "path": "src/tools/migrate.mjs",
+            "required": [
+              "(?<![\\s\\S])// depth: unreachable\\n"
+            ]
+          },
+          {
+            "path": "src/tools/seed.mjs",
+            "required": [
+              "(?<![\\s\\S])// depth: unreachable\\n"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

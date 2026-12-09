@@ -1,0 +1,68 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "timeoutMs": 1200000,
+  "maxTurns": 28,
+  "id": "h01-locale-sync-then-plurals",
+  "split": "holdout",
+  "category": "code_generation",
+  "taskType": "two_phase",
+  "complexity": "complex",
+  "description": "Phase 1: bring three locale files in line with English (mechanical). Phase 2: implement plural rules for four locales (reasoning).",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "search_files",
+    "run_tests"
+  ],
+  "phases": [
+    {
+      "id": "sync",
+      "demands": "mechanical",
+      "taskType": "repeated_tool_calls",
+      "description": "Sync locales/fr.json, de.json and es.json with en.json.",
+      "evaluators": [
+        0
+      ],
+      "doneWhenWritten": [
+        "locales/fr.json",
+        "locales/de.json",
+        "locales/es.json"
+      ]
+    },
+    {
+      "id": "plurals",
+      "demands": "reasoning",
+      "taskType": "feature_implementation",
+      "description": "Implement pluralize() in src/plural.mjs.",
+      "evaluators": [
+        1
+      ]
+    }
+  ],
+  "prompt": "This task has two parts. Do them in order.\n\n1. locales/en.json is the reference. Make locales/fr.json, locales/de.json and locales/es.json have exactly the same keys as en.json: add each missing key with the English text as a placeholder value, remove keys that en.json does not have, and keep every existing translation unchanged. Keep the keys in the same order as en.json.\n\n2. Implement `pluralize` in src/plural.mjs exactly as its documentation comment describes. Run the tests when you are done.",
+  "evaluator": {
+    "type": "all",
+    "evaluators": [
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/locales.test.mjs"
+        ],
+        "hiddenTests": [
+          "test/locales.hidden.test.mjs"
+        ]
+      },
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/plural.test.mjs"
+        ],
+        "hiddenTests": [
+          "test/plural.hidden.test.mjs"
+        ]
+      }
+    ]
+  }
+}

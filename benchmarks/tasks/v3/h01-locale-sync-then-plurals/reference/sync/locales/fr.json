@@ -1,0 +1,14 @@
+{
+  "app.title": "Boîte de réception",
+  "app.empty": "Aucun message",
+  "app.search": "Search",
+  "msg.unread": "Non lu",
+  "msg.archive": "Archive",
+  "msg.delete": "Supprimer",
+  "msg.reply": "Reply",
+  "msg.forward": "Forward",
+  "settings.title": "Paramètres",
+  "settings.language": "Language",
+  "settings.theme": "Thème",
+  "settings.signout": "Sign out"
+}

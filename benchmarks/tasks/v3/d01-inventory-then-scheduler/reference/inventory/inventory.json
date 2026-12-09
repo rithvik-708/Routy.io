@@ -1,0 +1,25 @@
+{
+  "src/jobs/registry.mjs": [
+    "listJobs",
+    "registerJob"
+  ],
+  "src/jobs/schedule.mjs": [
+    "schedule"
+  ],
+  "src/reports/daily.mjs": [
+    "dailyReport"
+  ],
+  "src/reports/totals.mjs": [
+    "sumBy",
+    "totalDuration"
+  ],
+  "src/util/dates.mjs": [
+    "addDays",
+    "isoDate",
+    "isWeekend"
+  ],
+  "src/util/format.mjs": [
+    "money",
+    "pad"
+  ]
+}

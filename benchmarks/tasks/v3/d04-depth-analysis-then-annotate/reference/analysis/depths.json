@@ -1,0 +1,13 @@
+{
+  "src/main.mjs": 0,
+  "src/app.mjs": 1,
+  "src/config.mjs": 2,
+  "src/routes/home.mjs": 2,
+  "src/routes/admin.mjs": 2,
+  "src/views/page.mjs": 3,
+  "src/lib/auth.mjs": 3,
+  "src/lib/html.mjs": 4,
+  "src/lib/env.mjs": 4,
+  "src/tools/migrate.mjs": "unreachable",
+  "src/tools/seed.mjs": "unreachable"
+}
