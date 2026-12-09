@@ -48,6 +48,7 @@ Docs:
 - [docs/ROUTING_POLICIES.md](docs/ROUTING_POLICIES.md): strategies, constraints and config
 - [docs/SESSION_ROUTING.md](docs/SESSION_ROUTING.md): sessions, affinity, task phases, session analytics
 - [docs/BENCHMARKING.md](docs/BENCHMARKING.md): the benchmark and its results
+- [docs/EXPERIMENT_V3.md](docs/EXPERIMENT_V3.md): the pre-registered session-affinity experiment (dataset v3)
 - [docs/RESEARCH_MODEL_INTEGRATION.md](docs/RESEARCH_MODEL_INTEGRATION.md): the research model's status
 
 ## Requirements

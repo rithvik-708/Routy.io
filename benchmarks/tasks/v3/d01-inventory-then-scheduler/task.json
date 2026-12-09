@@ -1,0 +1,87 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "timeoutMs": 1200000,
+  "maxTurns": 28,
+  "id": "d01-inventory-then-scheduler",
+  "split": "dev",
+  "category": "code_generation",
+  "taskType": "two_phase",
+  "complexity": "complex",
+  "description": "Phase 1: inventory every exported function (mechanical). Phase 2: implement a dependency scheduler with cycle reporting (reasoning).",
+  "expectedTools": [
+    "list_files",
+    "read_file",
+    "write_file",
+    "search_files",
+    "run_tests"
+  ],
+  "phases": [
+    {
+      "id": "inventory",
+      "demands": "mechanical",
+      "taskType": "repository_exploration",
+      "description": "Write inventory.json listing the functions each file exports.",
+      "evaluators": [
+        0
+      ],
+      "doneWhenWritten": [
+        "inventory.json"
+      ]
+    },
+    {
+      "id": "scheduler",
+      "demands": "reasoning",
+      "taskType": "feature_implementation",
+      "description": "Implement schedule() in src/jobs/schedule.mjs.",
+      "evaluators": [
+        1
+      ]
+    }
+  ],
+  "prompt": "This task has two parts. Do them in order.\n\n1. Write `inventory.json` at the repository root: a JSON object whose keys are the paths (relative to the repository root, e.g. \"src/util/format.mjs\") of every file under src/ that declares at least one function with `export function`, and whose values are the sorted names of those functions. Re-exports (`export { x } from ...`) do not count.\n\n2. Implement `schedule` in src/jobs/schedule.mjs exactly as its documentation comment describes. Run the tests when you are done.",
+  "evaluator": {
+    "type": "all",
+    "evaluators": [
+      {
+        "type": "agent_file_json",
+        "file": "inventory.json",
+        "allowExtraKeys": false,
+        "expected": {
+          "src/jobs/registry.mjs": [
+            "listJobs",
+            "registerJob"
+          ],
+          "src/jobs/schedule.mjs": [
+            "schedule"
+          ],
+          "src/reports/daily.mjs": [
+            "dailyReport"
+          ],
+          "src/reports/totals.mjs": [
+            "sumBy",
+            "totalDuration"
+          ],
+          "src/util/dates.mjs": [
+            "addDays",
+            "isoDate",
+            "isWeekend"
+          ],
+          "src/util/format.mjs": [
+            "money",
+            "pad"
+          ]
+        }
+      },
+      {
+        "type": "agent_tests",
+        "tests": [
+          "test/schedule.test.mjs"
+        ],
+        "hiddenTests": [
+          "test/schedule.hidden.test.mjs"
+        ]
+      }
+    ]
+  }
+}

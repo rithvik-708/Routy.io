@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type { ChatResult, RoutyClient, ToolCall } from "./client.js";
+import { normPath } from "./phases.js";
 import { estimateMissingUsage } from "./token-estimate.js";
 import { resolveInside, runNodeTests } from "./sandbox.js";
 import { agentMaxTurns, type BenchTask } from "./tasks.js";
@@ -179,6 +180,11 @@ export interface AgentTurn {
   estimatedTokens?: { input: number | null; output: number | null };
   /** Time spent executing this turn's tool calls (ms). */
   toolMs?: number;
+  /**
+   * Workspace files this turn wrote successfully (write_file, edit_file), as the model named them.
+   * v3 (issue #13) uses these to find where a phase ended.
+   */
+  writes?: string[];
 }
 
 export interface AgentOutcome {
@@ -491,10 +497,28 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
       toolCallCount++;
       const c0 = now();
       const result = await executeTool(task, workspace, call, offered);
+      const written = writtenPath(call, result);
+      if (written) (turn.writes ??= []).push(written);
       messages.push({ role: "tool", tool_call_id: call.id, content: result });
       transcript.push({ role: "tool", turn: turnNo, tool_call_id: call.id, name: call.function.name, content: result, ms: now() - c0 });
     }
     turn.toolMs = now() - t0;
   }
   return done({ endedBy: "max_turns", finalContent: "" });
+}
+
+/**
+ * The workspace path a write_file / edit_file call changed, when it succeeded ("wrote ...",
+ * "replaced ..."), normalised as the sandbox resolves it (forward slashes, "." and ".." folded).
+ * Null otherwise.
+ */
+export function writtenPath(call: ToolCall, result: string): string | null {
+  if (call.function.name !== "write_file" && call.function.name !== "edit_file") return null;
+  if (!result.startsWith("wrote ") && !result.startsWith("replaced ")) return null;
+  try {
+    const path = (JSON.parse(call.function.arguments) as { path?: unknown }).path;
+    return typeof path === "string" ? normPath(path) : null;
+  } catch {
+    return null;
+  }
 }

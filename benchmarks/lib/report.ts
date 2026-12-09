@@ -1,3 +1,4 @@
+import type { PhaseOutcome, PhaseSwitch } from "./phases.js";
 import { renderInfraSection, type InfraSummary } from "./infra-policy.js";
 import { TOKEN_ESTIMATE_METHOD, type EstimatedTokens } from "./token-estimate.js";
 import type { RunStatus } from "./evaluate.js";
@@ -35,6 +36,10 @@ export interface RunRecord {
   costKnown: boolean;
   finishReason: string | null;
   startedAt: string;
+  /** v3 two-phase tasks (issue #13): per-phase turns, models, time and status. */
+  phases?: PhaseOutcome[];
+  /** v3: where the phases ended, and whether the model changed there. */
+  phaseSwitch?: PhaseSwitch;
   /**
    * Attempt number of this session (1 = first). Issue #12: an infrastructure-errored session is
    * re-attempted; every attempt is kept in runs.jsonl and only the latest is scored. Absent in

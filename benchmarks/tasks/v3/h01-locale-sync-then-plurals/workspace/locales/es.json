@@ -1,0 +1,10 @@
+{
+  "app.title": "Bandeja de entrada",
+  "app.empty": "Sin mensajes",
+  "app.search": "Buscar",
+  "msg.unread": "No leído",
+  "msg.archive": "Archivar",
+  "msg.delete": "Eliminar",
+  "msg.reply": "Responder",
+  "settings.title": "Ajustes"
+}

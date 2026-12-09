@@ -1,0 +1,9 @@
+{
+  "app.title": "Boîte de réception",
+  "app.empty": "Aucun message",
+  "msg.unread": "Non lu",
+  "msg.delete": "Supprimer",
+  "settings.title": "Paramètres",
+  "settings.theme": "Thème",
+  "legacy.banner": "Nouveau !"
+}

@@ -57,10 +57,11 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { AGENT_SYSTEM_PROMPT, AGENT_TOOLS, DEFAULT_TOOLSET, DEFAULT_TRUNCATION_POLICY, runAgent, TOOLSETS, v2Toolset, type Toolset, type TruncationPolicy } from "./lib/agent.js";
 import { RoutyClient } from "./lib/client.js";
-import { evaluateAgentWorkspace, evaluateChat } from "./lib/evaluate.js";
+import { evaluateAgentWorkspace, evaluateChat , type EvalResult } from "./lib/evaluate.js";
 import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord } from "./lib/report.js";
 import { redactLocalPaths } from "./lib/redact.js";
 import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf, qualityToolsetConflict, toolsetConflict, truncationPolicyConflict } from "./lib/report-v2.js";
+import { phaseOutcomes } from "./lib/phases.js";
 import { DEFAULT_INFRA_POLICY, fmtDuration, runPlan, summarizeInfra, type InfraPolicy } from "./lib/infra-policy.js";
 import { createWorkspace } from "./lib/sandbox.js";
 import { estimateMissingUsage, sumEstimates } from "./lib/token-estimate.js";
@@ -608,7 +609,12 @@ async function runOne(
       diff = { error: (err as Error).message };
     }
     let evaluation: SessionArtifact["evaluation"] = null;
-    const done = (rec: RunRecord) => ({ rec, artifact: artifact(out.transcript, diff, evaluation) });
+    // v3 two-phase tasks: per-phase turns, models, time and status (issue #13).
+    let evalForPhases: Pick<EvalResult, "parts"> | null = null;
+    const done = (rec: RunRecord) => {
+      const ph = phaseOutcomes(task, out.turns, evalForPhases);
+      return { rec: ph ? { ...rec, phases: ph.phases, phaseSwitch: ph.phaseSwitch } : rec, artifact: artifact(out.transcript, diff, evaluation) };
+    };
     if (out.endedBy === "error") {
       return done({
         ...shared,
@@ -627,6 +633,7 @@ async function runOne(
       return done({ ...shared, status: "error", failureKind: "eval_error", detail: `evaluator error: ${(err as Error).message}` });
     }
     evaluation = { status: ev.status, detail: ev.detail, ...(ev.testOutput ? { testOutput: ev.testOutput } : {}) };
+    evalForPhases = ev;
     if (ev.status === "passed") return done({ ...shared, status: "passed", detail: `${ev.detail}; ended by ${out.endedBy} after ${out.turns.length} turns` });
     const status = out.endedBy === "final_answer" ? (ev.status === "invalid" ? "invalid" : "failed") : "incomplete";
     const failureKind = !V2

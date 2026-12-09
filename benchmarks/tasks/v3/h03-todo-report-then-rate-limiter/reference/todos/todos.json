@@ -1,0 +1,40 @@
+{
+  "todos": [
+    {
+      "file": "src/api/orders.mjs",
+      "line": 4,
+      "owner": "carol",
+      "text": "handle partial refunds"
+    },
+    {
+      "file": "src/api/users.mjs",
+      "line": 4,
+      "owner": "alice",
+      "text": "validate email domains"
+    },
+    {
+      "file": "src/api/users.mjs",
+      "line": 9,
+      "owner": "bob",
+      "text": "paginate results"
+    },
+    {
+      "file": "src/db/pool.mjs",
+      "line": 4,
+      "owner": "bob",
+      "text": "close idle connections"
+    },
+    {
+      "file": "src/db/pool.mjs",
+      "line": 9,
+      "owner": "dave",
+      "text": "add query timeout"
+    },
+    {
+      "file": "src/util/cache.mjs",
+      "line": 4,
+      "owner": "alice",
+      "text": "evict by size, not count"
+    }
+  ]
+}
