@@ -56,6 +56,15 @@ export const envSchema = z
     RESEARCH_PREDICTOR_TIMEOUT_MS: intWithDefault(200, 10, 10_000),
     RESEARCH_PREDICTOR_SEND_TEXT: booleanFlag(false),
 
+    // Limits toward each provider (one API key carries all of its models' traffic). A request
+    // over the limit waits in a queue for up to PROVIDER_QUEUE_TIMEOUT_MS, then gets a 429 with
+    // Retry-After. 0 = unlimited. NIM defaults follow the hosted free tier (40 requests/min).
+    NVIDIA_NIM_MAX_RPM: intWithDefault(40, 0, 100_000),
+    NVIDIA_NIM_MAX_CONCURRENT: intWithDefault(8, 0, 10_000),
+    OPENAI_MAX_RPM: intWithDefault(0, 0, 100_000),
+    OPENAI_MAX_CONCURRENT: intWithDefault(0, 0, 10_000),
+    PROVIDER_QUEUE_TIMEOUT_MS: intWithDefault(20_000, 0, 600_000),
+
     REQUEST_TIMEOUT_MS: intWithDefault(60_000, 1_000, 900_000),
     MAX_RETRIES: intWithDefault(0, 0, 3),
     RETRY_BASE_DELAY_MS: intWithDefault(250, 0, 10_000),
