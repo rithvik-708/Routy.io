@@ -1,0 +1,27 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "split": "holdout",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "id": "h05-cron-next-run",
+  "category": "code_generation",
+  "taskType": "feature_implementation",
+  "complexity": "complex",
+  "description": "Implement nextRun() for 5-field cron expressions (lists, ranges, steps, day-of-month/day-of-week OR rule).",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "Implement nextRun in src/cron.mjs exactly as its documentation comment describes. A visible test covers the basic case; the full behaviour is checked separately. Run the tests when you are done.",
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/cron.test.mjs"
+    ],
+    "hiddenTests": [
+      "test/cron.hidden.test.mjs"
+    ]
+  }
+}

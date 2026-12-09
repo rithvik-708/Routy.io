@@ -160,7 +160,18 @@ export function agentMaxTurns(t: BenchTask): number {
   return t.maxTurns ?? (t.evaluator.type === "agent_tests" ? t.evaluator.maxTurns : 12);
 }
 
-const manifestSchema = z.object({ version: z.string().min(1), description: z.string(), tasks: z.array(z.string()).min(1) }).strict();
+const manifestSchema = z
+  .object({
+    version: z.string().min(1),
+    description: z.string(),
+    tasks: z.array(z.string()).min(1),
+    /**
+     * A holdout-only dataset (v4) names the dataset whose dev split stands in for its own: the quality
+     * scores derived on that dev split are the ones its holdout runs need.
+     */
+    devCounterpart: z.string().optional(),
+  })
+  .strict();
 export type Manifest = z.infer<typeof manifestSchema>;
 
 export function loadManifest(version = "v1"): Manifest {

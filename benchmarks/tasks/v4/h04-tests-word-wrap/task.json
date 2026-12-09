@@ -1,0 +1,31 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "split": "holdout",
+  "timeoutMs": 600000,
+  "maxTurns": 14,
+  "id": "h04-tests-word-wrap",
+  "category": "code_generation",
+  "taskType": "test_generation",
+  "complexity": "moderate",
+  "description": "Write a test suite for wrap() that passes on the implementation and catches subtle bugs (mutants).",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "src/wrap.mjs has no tests. Write a thorough test suite for wrap in a new file test/wrap.test.mjs using node:test and node:assert/strict. Cover every behaviour described in the function's documentation, so that the suite passes on the current implementation but would fail if any documented behaviour broke. Run your tests before finishing. Do not change src/wrap.mjs.",
+  "evaluator": {
+    "type": "agent_test_generation",
+    "testFiles": [
+      "test/wrap.test.mjs"
+    ],
+    "mutants": [
+      "lt-width",
+      "no-split",
+      "empty-line",
+      "floor-width",
+      "spaces-only"
+    ]
+  }
+}

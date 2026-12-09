@@ -1,0 +1,19 @@
+{
+  "version": "v4",
+  "devCounterpart": "v2",
+  "description": "Fresh holdout for the routing benchmark (issue #14): 12 multi-turn agent tasks mirroring the v2 holdout's task types, written after the R-01..R-07 fixes and sealed before any run. Holdout only; its dev counterpart is v2's dev split. See docs/SPLIT_HYGIENE.md. Do not tune on it; it may be run once.",
+  "tasks": [
+    "h01-service-inventory",
+    "h02-invoice-rounding",
+    "h03-recurrence-bugs",
+    "h04-tests-word-wrap",
+    "h05-cron-next-run",
+    "h06-json-pointer",
+    "h07-extract-money-helper",
+    "h08-debug-retry-queue",
+    "h09-package-graph",
+    "h10-cli-dry-run-docs",
+    "h11-rename-user-field",
+    "h12-license-headers"
+  ]
+}

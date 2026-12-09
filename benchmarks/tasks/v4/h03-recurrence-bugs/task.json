@@ -1,0 +1,27 @@
+{
+  "kind": "agent",
+  "maxTokens": 16384,
+  "split": "holdout",
+  "timeoutMs": 600000,
+  "maxTurns": 16,
+  "id": "h03-recurrence-bugs",
+  "category": "code_debugging",
+  "taskType": "bug_fix",
+  "complexity": "complex",
+  "description": "Fix several bugs in a recurring-date generator so it follows its documentation; hidden tests check every rule.",
+  "expectedTools": [
+    "read_file",
+    "write_file",
+    "run_tests"
+  ],
+  "prompt": "Users say recurring events miss their last date and lose weekend dates. Fix src/recur.mjs so that occurrences() behaves exactly as its documentation comment describes. The visible tests cover only some of the rules.",
+  "evaluator": {
+    "type": "agent_tests",
+    "tests": [
+      "test/recur.test.mjs"
+    ],
+    "hiddenTests": [
+      "test/recur.hidden.test.mjs"
+    ]
+  }
+}

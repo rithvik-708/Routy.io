@@ -1,0 +1,8 @@
+# Fast checks on every commit: typecheck, and the tests related to the staged source files.
+# The full CI suite (with Postgres) runs on pre-push. Skip once with `git commit --no-verify`.
+# `--silent`, not `-s`: pnpm 12 rejects the short flag.
+pnpm --silent typecheck
+# Passed to vitest in batches: a merge commit can stage hundreds of files, more than fit on one
+# command line on Windows. xargs exits non-zero if any batch fails.
+git diff --cached --name-only --diff-filter=ACMR -- '*.ts' '*.mts' '*.mjs' '*.js' '*.json' \
+  | xargs -r -n 40 pnpm --silent exec vitest related --run --passWithNoTests

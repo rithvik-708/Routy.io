@@ -1,0 +1,10 @@
+{
+  "name": "@acme/legacy",
+  "version": "1.0.0",
+  "dependencies": {
+    "@acme/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@acme/web": "workspace:*"
+  }
+}

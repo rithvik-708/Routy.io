@@ -43,6 +43,9 @@
  *                                  (gitignored; default all). failed = every session that did not pass.
  *   --allow-dirty                  allow a holdout run with uncommitted config/source changes
  *   --allow-tier-quality           allow holdout auto runs without benchmark quality scores loaded
+ *   --allow-burned-holdout         run a holdout the registry (benchmarks/tasks/holdouts.json) marks as burned; the
+ *                                  report then says it is not an unbiased estimate. A sealed holdout is burned
+ *                                  by the run that uses it (see docs/SPLIT_HYGIENE.md)
  *   --allow-toolset-mismatch       allow a v2 holdout run whose --toolset differs from the one that produced
  *                                  the quality scores (recorded per dataset in `toolsets`)
  *
@@ -53,7 +56,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { AGENT_SYSTEM_PROMPT, AGENT_TOOLS, DEFAULT_TOOLSET, DEFAULT_TRUNCATION_POLICY, runAgent, TOOLSETS, v2Toolset, type Toolset, type TruncationPolicy } from "./lib/agent.js";
 import { RoutyClient } from "./lib/client.js";
@@ -61,6 +64,7 @@ import { evaluateAgentWorkspace, evaluateChat , type EvalResult } from "./lib/ev
 import { oracleRecords, renderReport, summarize, type ReportMeta, type RunRecord } from "./lib/report.js";
 import { redactLocalPaths } from "./lib/redact.js";
 import { DEFAULT_REQUEST_TIMEOUT_MS, mulberry32, renderSessionReport, sessionIdFor, sessionSummary, SLOW_REQUEST_MS, slowTurnsOf, qualityToolsetConflict, toolsetConflict, truncationPolicyConflict } from "./lib/report-v2.js";
+import { burnHoldout, checkHoldoutRun, loadRegistry, saveRegistry } from "./lib/holdouts.js";
 import { phaseOutcomes } from "./lib/phases.js";
 import { DEFAULT_INFRA_POLICY, fmtDuration, runPlan, summarizeInfra, type InfraPolicy } from "./lib/infra-policy.js";
 import { createWorkspace } from "./lib/sandbox.js";
@@ -93,6 +97,8 @@ const { values: args } = parseArgs({
     resume: { type: "string" },
     "allow-dirty": { type: "boolean", default: false },
     "allow-tier-quality": { type: "boolean", default: false },
+    // Issue #14: run a holdout the registry marks as burned (the report says it is biased).
+    "allow-burned-holdout": { type: "boolean", default: false },
     "allow-toolset-mismatch": { type: "boolean", default: false },
     dataset: { type: "string", default: "v1" },
     order: { type: "string" },
@@ -227,14 +233,16 @@ async function main() {
     : null;
   const loadedDataset = routingModels.data.find((m) => m.quality.benchmark_dataset)?.quality.benchmark_dataset ?? null;
   const loadedVersions = (loadedDataset ?? "").split("+");
-  if (split !== "dev" && strategies.some((s) => !s.startsWith("fixed:")) && !loadedVersions.includes(manifest.version) && !args["allow-tier-quality"]) {
-    throw new Error(`the gateway has not loaded benchmark quality scores for ${manifest.version} (restart Routy after --write-quality-scores, or pass --allow-tier-quality)`);
+  // A holdout-only dataset (v4) is scored by its dev counterpart's quality scores (v2).
+  const scoresFor = manifest.devCounterpart ?? manifest.version;
+  if (split !== "dev" && strategies.some((s) => !s.startsWith("fixed:")) && !loadedVersions.includes(scoresFor) && !args["allow-tier-quality"]) {
+    throw new Error(`the gateway has not loaded benchmark quality scores for ${scoresFor} (restart Routy after --write-quality-scores, or pass --allow-tier-quality)`);
   }
   // v2 quality scores depend on the agent tool set: routing must not be tuned on one and measured on the other.
   // Checked against the scores the gateway loaded, not the file on disk (it may be newer, or another file).
   const loadedToolsets = routingModels.data.find((m) => m.quality.benchmark_dataset)?.quality.benchmark_toolsets ?? undefined;
   const scoredToolset = V2
-    ? qualityToolsetConflict(loadedDataset ? { datasetVersion: loadedDataset, ...(loadedToolsets ? { toolsets: loadedToolsets } : {}) } : null, manifest.version, toolset)
+    ? qualityToolsetConflict(loadedDataset ? { datasetVersion: loadedDataset, ...(loadedToolsets ? { toolsets: loadedToolsets } : {}) } : null, scoresFor, toolset)
     : null;
   if (scoredToolset && split !== "dev" && strategies.some((s) => !s.startsWith("fixed:")) && !args["allow-toolset-mismatch"]) {
     throw new Error(
@@ -244,7 +252,24 @@ async function main() {
 
   // Output directory (resume or new).
   const outDir = args.resume ? resolve(args.resume) : join(BENCH_ROOT, "results", `${new Date().toISOString().replace(/[:.]/g, "-")}-${split}`);
+  // Issue #14: a holdout may only be run while sealed (unchanged since sealing, never run), or explicitly
+  // as a burned holdout; resuming the run that burned it is allowed.
+  const runDirRel = relative(REPO, outDir).replace(/\\/g, "/");
+  // Gated on the tasks actually selected, not on --split: "--split all --tasks <dev ids>" runs no holdout task.
+  const runsHoldout = tasks.some((t) => t.split === "holdout");
+  const holdout = runsHoldout ? checkHoldoutRun(manifest.version, { registry: loadRegistry(), runDir: runDirRel, allowBurned: args["allow-burned-holdout"] }) : null;
+  if (holdout?.warning) console.warn(`\n${holdout.warning}\n`);
   mkdirSync(outDir, { recursive: true });
+  // Results are seen as each session finishes (console, runs.jsonl), so the run is recorded before the
+  // first one: an interrupted run, or a second run started meanwhile, cannot pass as a first run.
+  if (holdout && !holdout.continuing) {
+    saveRegistry(burnHoldout(loadRegistry(), manifest.version, { dir: runDirRel, date: new Date().toISOString().slice(0, 10), gitSha: git("rev-parse", "HEAD") }));
+    console.log(
+      holdout.status === "sealed"
+        ? `The ${manifest.version} holdout is now BURNED (benchmarks/tasks/holdouts.json records this run). Commit the registry with the results; do not tune on them.`
+        : `Recorded this run on the burned ${manifest.version} holdout in benchmarks/tasks/holdouts.json.`,
+    );
+  }
   const jsonl = join(outDir, "runs.jsonl");
   const previous: RunRecord[] = existsSync(jsonl)
     ? readFileSync(jsonl, "utf8")
@@ -405,6 +430,7 @@ async function main() {
     node: process.version,
     notes,
     ...(V2 ? { onTruncation, toolset } : {}),
+    ...(holdout ? { holdout: { version: manifest.version, status: holdout.status, ...(holdout.warning ? { warning: holdout.warning } : {}) } } : {}),
     infra,
     limits: {
       requestTimeoutMs,
