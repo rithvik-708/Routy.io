@@ -63,7 +63,7 @@ Affinity runs **after** hard constraints and the strategy ranking, and only re-o
 | Trigger | Condition (defaults) |
 |---|---|
 | `repeated_failures` | ≥ 2 consecutive failed requests of the current model **in this session**. Client disconnects are not failures. |
-| `latency_exceeded` | ≥ 2 turns above `max_latency_ms` (request) or `session.switching.maxTurnLatencyMs`, **and** an eligible alternative is estimated faster |
+| `latency_exceeded` | ≥ 2 turns above the limit, **and** an eligible alternative is estimated faster. The limit is `max_latency_ms` (request), else `session.switching.maxTurnLatencyMs`, else `relativeTurnLatencyFactor` (2) × the current model's expected latency from its own history, but at least `relativeTurnLatencyFloorMs` (10 s) so short noisy turns never trigger it (none while it only has the config fallback; `0` disables) |
 | `quality_advantage` | The strategy's best alternative beats the current model by more than the margin, after ≥ 2 turns on the current model and ≥ 3 turns since the last switch |
 
   Otherwise the action is `retain`, with reason `strategy_agrees` or `retain_hysteresis`; the advantage and threshold are recorded.
@@ -154,6 +154,7 @@ Routy stores no prompts, completions or tool output.
 - `SessionManager` keeps an LRU cache (read-through, write-behind).
 - A cache miss is one indexed read, bounded by `lookupTimeoutMs` (50 ms). Concurrent misses for one id share that read.
 - Snapshots are saved through a per-session serialized queue with a version guard, so an older snapshot never overwrites a newer one.
+- After a session's first save in the process, a save is an in-place `UPDATE` that rewrites a JSONB column (`model_history`, `recent`, `affinity_state`, `initial_routing`, `task_metadata`) only when it changed. No index covers `last_activity_at` and the table has fillfactor 80, so most saves are HOT updates (migration `0006_write_amplification`).
 
 **Concurrency**
 - The session-aware part of routing (context, decide, commit) runs under a per-session lock, so concurrent requests of one session see each other's commits.
@@ -161,7 +162,7 @@ Routy stores no prompts, completions or tool output.
 - Twenty concurrent first requests of a new session produce one row, one preferred model and `request_count = 20` (tested).
 
 **When the store is unavailable**
-- A lookup error or timeout, an open circuit breaker (3 failures → 30 s), or a full cache (`maxActiveSessions`) all fall back to request-level routing with action `unavailable`.
+- A lookup error or timeout, an open circuit breaker (3 failures → 30 s), or a full cache all fall back to request-level routing with action `unavailable`. The cache only counts as full when `maxActiveSessions` sessions have a request in flight or a write pending: before refusing a new session, idle cached sessions (already persisted) are evicted, least recently used first, and reload from the store on their next request.
 - Write failures are logged and never fail a request.
 - On a cold PostgreSQL pool, the first connection can take longer than the 50 ms lookup budget (about 140 ms measured locally). That first request after startup is routed per request.
 
@@ -174,7 +175,7 @@ Routy stores no prompts, completions or tool output.
 | `GET /v1/analytics/sessions/summary?since&until` | Totals by status, average requests, duration and switches, failure rates, tokens, affinity, model, source and phase distributions. Monetary cost is not aggregated. |
 | `GET /v1/analytics/sessions?status&model&affinity&since&until&limit&cursor` | Keyset-paginated list (limit ≤ 100) |
 | `GET /v1/analytics/sessions/:sessionId` | Session state, model history, provider history, recent requests |
-| `GET /v1/analytics/sessions/:sessionId/decisions?limit&cursor` | The session's routing decisions in chronological order, with session action and reason, phase and context |
+| `GET /v1/analytics/sessions/:sessionId/decisions?limit&cursor` | The session's routing decisions in request order (`session_request_number`, not insertion order: decisions are written asynchronously), with session action and reason, phase and context |
 | `POST /v1/routing/session/explain` | Chat body plus session id. Dry run: shows the session context, the affinity outcome, and what request-level routing would have picked. Changes nothing. |
 
 Without PostgreSQL, the analytics endpoints return `503 analytics_unavailable`.

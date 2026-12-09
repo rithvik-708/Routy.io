@@ -69,6 +69,18 @@ export function sendJson(res: ServerResponse, status: number, body: unknown, hea
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
+ * Hold a response open until the client (the gateway) closes the connection: a stalled
+ * upstream, without a real-time sleep that outlives the test. Resolves at once if it is
+ * already closed.
+ */
+export function holdUntilClosed(res: ServerResponse): Promise<void> {
+  return new Promise((resolve) => {
+    if (res.destroyed || res.writableEnded) return resolve();
+    res.once("close", () => resolve());
+  });
+}
+
+/**
  * Stream SSE events. Each item is a JSON payload or a raw string payload (e.g. "[DONE]").
  * With `fragment`, the bytes are written in tiny pieces to exercise reassembly.
  */

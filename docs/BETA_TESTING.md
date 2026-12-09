@@ -118,7 +118,7 @@ Stuck for more than 10 minutes? Say so where you were invited, and we'll get you
 
 | What | Command (in the `routy` folder) |
 |---|---|
-| Stop Routy (keeps your session data) | `docker compose stop` |
+| Stop Routy (keeps your session data) | `docker compose stop` (requests in progress get 15 s to finish; then they end with a `server_shutting_down` error) |
 | Start it again | `docker compose up -d` |
 | Update to the latest version | `git pull`, then `docker compose up -d --build` |
 | Remove everything, including the database | `docker compose down -v`, then delete the folder |
@@ -138,7 +138,7 @@ In `.env`, set `ROUTY_API_KEY` and `NVIDIA_NIM_API_KEY` as in step 2, point `DAT
 
 ```bash
 pnpm db:setup-test     # creates the "routy" database and applies migrations
-pnpm start             # http://127.0.0.1:4000, leave this terminal open
+pnpm start             # builds, then serves http://127.0.0.1:4000; leave this terminal open
 ```
 
 Continue with step 4.

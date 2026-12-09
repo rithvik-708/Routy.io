@@ -73,6 +73,10 @@ export function registerRoutingInfoRoutes(app: FastifyInstance, deps: RoutingRou
             p50_ms: s?.latencyP50Ms ?? null,
             p95_ms: s?.latencyP95Ms ?? null,
             ttft_p50_ms: s?.ttftP50Ms ?? null,
+            // TTFT ~ intercept + per_input_token x prompt tokens, when fitted (used per request by routing).
+            ttft_by_input: s?.ttftByInput
+              ? { intercept_ms: s.ttftByInput.interceptMs, per_input_token_ms: s.ttftByInput.perInputTokenMs, samples: s.ttftByInput.sampleCount }
+              : null,
             success_rate: s?.successRate ?? null,
           },
           // Agent turns cut off at the token limit in the stats window (scales routing quality).

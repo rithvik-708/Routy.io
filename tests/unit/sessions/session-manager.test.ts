@@ -164,6 +164,30 @@ describe("SessionManager lifecycle", () => {
     expect(store.rows.size).toBe(0);
   });
 
+  it("evicts idle sessions instead of refusing a new one at capacity (R-36)", async () => {
+    const { mgr, store } = manager({ config: { maxActiveSessions: 3, cacheMaxEntries: 3 } });
+    for (const id of ["s1", "s2", "s3"]) {
+      const b = await mgr.begin(ref(id), begin);
+      if (!b.ok) throw new Error("expected ok");
+      mgr.recordTurn(b.lease, turn());
+    }
+    await mgr.flush();
+    const r = await mgr.begin(ref("s4"), begin);
+    expect(r.ok).toBe(true);
+    expect(mgr.cachedSessions).toBe(3);
+    // The evicted session (least recently used) was persisted and reloads on its next request.
+    expect(store.rows.has("s1")).toBe(true);
+    const again = await mgr.begin(ref("s1"), begin);
+    if (!again.ok) throw new Error("expected ok");
+    expect(again.lease.state.requestCount).toBe(2);
+  });
+
+  it("still refuses when every cached session is in use (R-36)", async () => {
+    const { mgr } = manager({ config: { maxActiveSessions: 2, cacheMaxEntries: 2 } });
+    for (const id of ["busy1", "busy2"]) expect((await mgr.begin(ref(id), begin)).ok).toBe(true); // requests in flight
+    expect(await mgr.begin(ref("new"), begin)).toMatchObject({ ok: false, reason: "capacity" });
+  });
+
   it("deletes ended sessions past retention from the sweeper, at most once per cleanup interval (D-18)", async () => {
     const endedSession = async (mgr: SessionManager, clock: { t: number }, id: string) => {
       const a = await mgr.begin(ref(id), begin);

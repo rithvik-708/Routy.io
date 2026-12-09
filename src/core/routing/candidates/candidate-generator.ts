@@ -79,9 +79,12 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
       stats,
       minSamples: cfg.stats.minSamples,
       cfg: cfg.outputLength,
+      ...(request.session
+        ? { session: { avgOutputTokens: request.session.avgOutputTokens, samples: request.session.outputSamples, minTurns: cfg.session.outputPriorMinTurns } }
+        : {}),
     });
     const cost = estimateCandidateCost(inputTokens, output, model.pricing);
-    const latency = estimateLatency({ modelId: model.id, expectedOutputTokens: output.expectedTokens, stats, minSamples: cfg.stats.minSamples, health, cfg });
+    const latency = estimateLatency({ modelId: model.id, expectedOutputTokens: output.expectedTokens, inputTokens, stats, minSamples: cfg.stats.minSamples, health, cfg });
     const quality = applyTruncationAdjustment(input.quality.estimate(model.id, classification.primaryCategory), {
       modelId: model.id,
       category: classification.primaryCategory,
@@ -123,6 +126,7 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
       ...(cost.expectedUsd !== undefined ? { estimatedCostUsd: cost.expectedUsd } : {}),
       estimatedLatencyMs: latency.expectedMs,
       latencySource: latency.source,
+      ...(latency.inputTermMs !== undefined ? { latencyInputTermMs: latency.inputTermMs } : {}),
       estimatedOutputTokens: output.expectedTokens,
       ...(quality ? { qualityScore: quality.score, qualitySource: quality.source } : {}),
       ...(quality?.truncation

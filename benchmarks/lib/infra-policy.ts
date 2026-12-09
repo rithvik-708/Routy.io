@@ -129,6 +129,11 @@ export interface PlanResult {
  *   error is run again as a new attempt.
  * - `run(job, attempt)` runs one attempt and persists it; `nextAttempt(key)` numbers attempts.
  * - `beforeJob` runs before each main-pass attempt (e.g. the pause between strategy blocks).
+ * - `concurrency` (default 1): sessions run at once. With more than one, jobs start in plan
+ *   order as slots free up, but never two at once in the same `lane` (e.g. the same fixed
+ *   model), so no model carries more than one benchmark session at a time. The infrastructure
+ *   guard stays global: errors count across all sessions in completion order, and a pause holds
+ *   every new session until it ends. Concurrency 1 is the sequential behaviour, unchanged.
  */
 export async function runPlan<J extends PlanJob>(
   jobs: J[],
@@ -141,10 +146,14 @@ export async function runPlan<J extends PlanJob>(
     sleep: (ms: number) => Promise<void>;
     log?: (msg: string) => void;
     now?: () => Date;
+    concurrency?: number;
+    lane?: (job: J) => string;
   },
 ): Promise<PlanResult> {
   const log = deps.log ?? (() => {});
   const now = deps.now ?? (() => new Date());
+  const concurrency = Math.max(1, deps.concurrency ?? 1);
+  const laneOf = (job: J) => deps.lane?.(job) ?? job.key;
   const guard = new InfraGuard(deps.policy, deps.sleep, log, now);
   const latest = new Map<string, RunRecord>();
   const ran: RunRecord[] = [];
@@ -159,28 +168,89 @@ export async function runPlan<J extends PlanJob>(
     return r !== undefined && isInfraError(r);
   });
   /**
-   * Stop after main-pass job `i` (or during re-attempts, i = jobs.length). Jobs after it whose
-   * prior record was already scored are still part of the results; only the others were not run.
+   * Stop with `notStarted` jobs left. Those whose prior record was already scored are still
+   * part of the results; only the others were not run.
    */
-  const stop = (i: number) => {
+  const stopWith = (notStarted: J[]) => {
     let notRun = 0;
-    for (const job of jobs.slice(i + 1)) {
+    for (const job of notStarted) {
       const prior = deps.prior.get(job.key);
       if (prior && prior.status !== "error") latest.set(job.key, prior);
       else notRun++;
     }
     return { latest, ran, pauses: guard.pauses, stopped: { at: now().toISOString(), notRun, pendingRetries: pending().length } };
   };
-
-  for (let i = 0; i < jobs.length; i++) {
-    const job = jobs[i]!;
+  const keepPrior = (job: J) => {
     const prior = deps.prior.get(job.key);
     if (prior && prior.status !== "error") {
       latest.set(job.key, prior);
-      continue;
+      return true;
     }
-    await deps.beforeJob?.(job);
-    if ((await attempt(job)) === "stop") return stop(i);
+    return false;
+  };
+
+  /** Run `list` with up to `concurrency` sessions at once (one per lane). Returns the jobs never started when the guard stopped. */
+  const runConcurrent = async (list: J[], mainPass: boolean): Promise<J[] | null> => {
+    const waiting = [...list];
+    const busy = new Set<string>();
+    const inFlight = new Set<Promise<void>>();
+    let stopped = false;
+    // The guard's latest verdict: a pause in progress holds every new session until it ends.
+    let gate: Promise<unknown> = Promise.resolve();
+    const next = (): J | undefined => {
+      for (let k = 0; k < waiting.length; k++) {
+        const job = waiting[k]!;
+        if (mainPass && keepPrior(job)) {
+          waiting.splice(k--, 1);
+          continue;
+        }
+        if (busy.has(laneOf(job))) continue;
+        waiting.splice(k, 1);
+        return job;
+      }
+      return undefined;
+    };
+    for (;;) {
+      while (!stopped && inFlight.size < concurrency) {
+        const job = next();
+        if (!job) break;
+        const lane = laneOf(job);
+        busy.add(lane);
+        const p: Promise<void> = (async () => {
+          await gate;
+          if (stopped) {
+            waiting.push(job);
+            return;
+          }
+          if (mainPass) await deps.beforeJob?.(job);
+          const rec = await deps.run(job, deps.nextAttempt(job.key));
+          latest.set(job.key, rec);
+          ran.push(rec);
+          const verdict = guard.after(rec);
+          gate = verdict;
+          if ((await verdict) === "stop") stopped = true;
+        })().finally(() => {
+          busy.delete(lane);
+          inFlight.delete(p);
+        });
+        inFlight.add(p);
+      }
+      if (inFlight.size === 0) break;
+      await Promise.race(inFlight);
+    }
+    return stopped ? waiting : null;
+  };
+
+  if (concurrency === 1) {
+    for (let i = 0; i < jobs.length; i++) {
+      const job = jobs[i]!;
+      if (keepPrior(job)) continue;
+      await deps.beforeJob?.(job);
+      if ((await attempt(job)) === "stop") return stopWith(jobs.slice(i + 1));
+    }
+  } else {
+    const notStarted = await runConcurrent(jobs, true);
+    if (notStarted) return stopWith(notStarted);
   }
 
   for (let round = 1; round <= deps.policy.retries; round++) {
@@ -193,8 +263,12 @@ export async function runPlan<J extends PlanJob>(
     // The round starts after a cooldown or a pause: errors from before it are not part of a
     // current outage, so one error here does not pause or stop the run.
     guard.consecutive = 0;
-    for (const job of retry) {
-      if ((await attempt(job)) === "stop") return stop(jobs.length);
+    if (concurrency === 1) {
+      for (const job of retry) {
+        if ((await attempt(job)) === "stop") return stopWith([]);
+      }
+    } else if (await runConcurrent(retry, false)) {
+      return stopWith([]);
     }
   }
   return { latest, ran, pauses: guard.pauses, stopped: null };

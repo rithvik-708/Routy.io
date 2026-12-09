@@ -1,9 +1,12 @@
 import type { CandidateEvaluation, RoutingMode } from "../core/routing/routing.types.js";
 import type { RequestFeatures } from "../core/routing/features/feature.types.js";
 import type { FallbackStep } from "../core/routing/reliability/routing-fallback.js";
+import { pino } from "pino";
 import type { DatabaseHandle } from "../database/client.js";
 import { routingDecisions } from "../database/schema.js";
+import { BatchWriter } from "./batch-writer.js";
 import type { Logger } from "./logger.js";
+import type { BatchSettings } from "./telemetry.service.js";
 
 /**
  * One routing decision plus the outcome of the request it was made for.
@@ -69,6 +72,8 @@ export interface RoutingTelemetryRecord {
   taskPhase?: string | null;
   taskPhaseConfidence?: number | null;
   sessionContext?: Record<string, unknown> | null;
+  /** The request's number within its session (1-based): the order the decisions endpoint lists turns in. */
+  sessionRequestNumber?: number | null;
 
   createdAt: Date;
 }
@@ -97,11 +102,31 @@ export class LogRoutingTelemetrySink implements RoutingTelemetrySink {
   async flush() {}
 }
 
+/** routing_decisions rows, written in micro-batches (see BatchWriter). */
 export class PostgresRoutingTelemetrySink implements RoutingTelemetrySink {
   readonly name = "postgres";
-  constructor(private readonly handle: DatabaseHandle) {}
+  private readonly writer: BatchWriter<typeof routingDecisions.$inferInsert>;
+
+  constructor(
+    private readonly handle: DatabaseHandle,
+    opts: { logger?: Logger; batch?: BatchSettings } = {},
+  ) {
+    this.writer = new BatchWriter({
+      name: "routing_decisions",
+      logger: opts.logger ?? pino({ level: "silent" }),
+      ...opts.batch,
+      write: async (rows) => {
+        await this.handle.db.insert(routingDecisions).values(rows).onConflictDoNothing();
+      },
+    });
+  }
+
+  get dropped(): number {
+    return this.writer.dropped;
+  }
+
   async record(r: RoutingTelemetryRecord) {
-    await this.handle.db.insert(routingDecisions).values({
+    this.writer.add({
       decisionId: r.decisionId,
       requestId: r.requestId,
       mode: r.mode,
@@ -151,10 +176,14 @@ export class PostgresRoutingTelemetrySink implements RoutingTelemetrySink {
       taskPhase: r.taskPhase ?? null,
       taskPhaseConfidence: r.taskPhaseConfidence ?? null,
       sessionContext: r.sessionContext ?? null,
+      sessionRequestNumber: r.sessionRequestNumber ?? null,
       createdAt: r.createdAt,
     });
   }
-  async flush() {}
+
+  async flush() {
+    await this.writer.flush();
+  }
 }
 
 /** Non-blocking writer: failures are logged, never thrown to the request path. */

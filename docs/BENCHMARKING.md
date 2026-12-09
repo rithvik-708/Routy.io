@@ -56,7 +56,7 @@ Node's permission model does **not** block network access. The tests need none.
 
 ## Running
 
-Start Routy (`pnpm start`) with real credentials. The runner reads `ROUTY_API_KEY` and
+Start Routy (`pnpm start`, which builds and runs the compiled gateway) with real credentials. The runner reads `ROUTY_API_KEY` and
 `ROUTY_ADMIN_API_KEY` from `.env` and never prints them.
 
 ```bash
@@ -89,6 +89,18 @@ below), `--toolset edit|write-only` and `--on-truncation continue|end` (both bel
 `--artifacts all|failed|none` (default `all`) controls which sessions are saved for
 diagnosis (see below).
 
+`--concurrency N` (default 1) runs N sessions at once. Sessions are almost all model wait
+time: the v2 holdout's 216 sessions took 11.2 h one at a time, with 61 s of tool time. Two
+sessions never run at once on the same fixed model, so each model carries one benchmark
+session as with concurrency 1. Each routed strategy also runs one session at a time, though
+a routed session can land on a model a fixed session is using. The infrastructure-error
+guard is global (one error count, pauses hold every new session). The `--pause-ms` gap
+between strategy blocks applies only at concurrency 1. The value is recorded in
+`results.json` (`meta.concurrency`) and in the report. Compare runs with the same
+concurrency: more load can change provider latency and error rates. In CI, set the
+workflow's `concurrency` input; 3 should fit a holdout in one 6-hour job (about 4 h, an
+estimate, not measured).
+
 ### Infrastructure errors (`--infra-*`, `--resume`)
 
 **Decision (issue #12):** an infrastructure error is not a model outcome, so the harness
@@ -101,6 +113,12 @@ were not comparable.
 - **What counts:** an infrastructure error is a session that got no answer it could be scored on
   (timeout, rate limit, provider or network failure; v2 `error_infra`, v1 `error`). Evaluator
   errors are harness faults: they are never re-attempted.
+- **Same-turn retry first** (`--turn-infra-retries`, default 2): a 503/504, or an in-band
+  `provider_timeout`/`provider_unavailable`, that arrives **before any content** is retried as
+  the same turn after 10 s, then 20 s (or the server's `Retry-After`). Nothing reached the agent,
+  so the session continues where it was instead of being rerun from turn 1. These retries count
+  in `retries` and separately as `infraRetries` per turn and per session. Client timeouts are not
+  retried. Only when these retries are exhausted does the session end as an infrastructure error.
 - **Re-attempt** (`--infra-retries`, default 1; `--infra-retry-cooldown-ms`, default 300000):
   - After the main pass, every session whose latest attempt is an infrastructure error runs
     again, after the cooldown, up to N rounds.

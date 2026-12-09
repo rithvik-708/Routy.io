@@ -27,6 +27,8 @@ export interface RunRecord {
   turns: number;
   toolCalls: number;
   retries: number;
+  /** Turns sent again after a pre-content 503/504/provider timeout (part of `retries`, H-21). */
+  infraRetries?: number;
   ttftMs: number | null;
   latencyMs: number;
   inputTokens: number | null;
@@ -317,6 +319,8 @@ export interface ReportMeta {
   datasetVersion: string;
   split: string;
   runs: number;
+  /** Sessions run at once (--concurrency); absent in runs made before it existed (= 1). */
+  concurrency?: number;
   startedAt: string;
   finishedAt: string;
   gitSha: string;
@@ -339,7 +343,7 @@ export interface ReportMeta {
   /** v2: the agent tool set (issue #10). */
   toolset?: "edit" | "write-only";
   /** Benchmark-client limits (v2): one per-request timeout for every strategy and model. */
-  limits?: { requestTimeoutMs: number; clientRetries: number; timeoutsRetried: boolean; slowRequestThresholdMs: number; sessionBudget: string };
+  limits?: { requestTimeoutMs: number; clientRetries: number; turnInfraRetries?: number; timeoutsRetried: boolean; slowRequestThresholdMs: number; sessionBudget: string };
 }
 
 export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: StrategySummary[], oracle: StrategySummary | null): string {
@@ -358,9 +362,12 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
     L.push(
       `- Cut-off replies: \`--on-truncation ${meta.onTruncation}\` (${meta.onTruncation === "continue" ? "the agent is asked to continue; the turn counts against the turn limit" : "the session ends as incomplete_length"}). Runs with different policies are not comparable.`,
     );
+  L.push(
+    `- Concurrency: ${meta.concurrency ?? 1} session(s) at once${(meta.concurrency ?? 1) > 1 ? " (never two on the same fixed model or of the same routed strategy; the infrastructure-error guard is global)" : ""}`,
+  );
   if (meta.limits)
     L.push(
-      `- Limits: per-request client timeout ${meta.limits.requestTimeoutMs / 1000} s for every strategy and model (${meta.limits.clientRetries} client retries; timeouts ${meta.limits.timeoutsRetried ? "are" : "are not"} retried); requests over ${meta.limits.slowRequestThresholdMs / 1000} s are reported separately; session budget: ${meta.limits.sessionBudget}`,
+      `- Limits: per-request client timeout ${meta.limits.requestTimeoutMs / 1000} s for every strategy and model (${meta.limits.clientRetries} client retries on 429/network${meta.limits.turnInfraRetries !== undefined ? `, ${meta.limits.turnInfraRetries} same-turn retries on a pre-content 503/504/provider timeout` : ""}; client timeouts ${meta.limits.timeoutsRetried ? "are" : "are not"} retried); requests over ${meta.limits.slowRequestThresholdMs / 1000} s are reported separately; session budget: ${meta.limits.sessionBudget}`,
     );
   L.push(`- Git: \`${meta.gitSha}\`${meta.gitDirty ? " (**working tree had uncommitted config/source changes**)" : " (clean)"}`);
   L.push(`- Tasks: ${tasks.length} (${meta.split}); records: ${records.length}`);
@@ -484,7 +491,7 @@ export function renderReport(meta: ReportMeta, records: RunRecord[], summaries: 
   L.push("- **failed**: complete but wrong answer, or tests fail. **invalid**: no evaluable answer (missing `ANSWER:` line, code block or JSON). **incomplete**: truncated (`finish_reason=length`) or the agent hit its turn limit with failing tests. **error**: infrastructure failure after retries (HTTP error, routing refusal, timeout).");
   L.push("- **Completion** = (passed + failed) / runs. **Pass rate** = passed / runs. Failures of every kind stay in the denominators.");
   L.push("- Latency = client-measured wall time for the whole task (summed over agent turns), excluding `error` runs. TTFT = first streamed delta of the first request (reasoning deltas count).");
-  L.push("- Retries = client-side HTTP 429 / network retries. Gateway fallbacks are counted separately when routing telemetry is available.");
+  L.push("- Retries = client-side retries of one turn: HTTP 429 / network errors, and 503/504/provider timeouts that arrived before any content (the same turn is sent again instead of the session being rerun). Gateway fallbacks are counted separately when routing telemetry is available.");
   L.push("");
   return L.join("\n");
 }

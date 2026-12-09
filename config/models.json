@@ -8,7 +8,8 @@
       "providerModelId": "poolside/laguna-xs-2.1",
       "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": false },
       "pricing": null,
-      "enabled": true
+      "enabled": true,
+      "timeouts": { "firstByteMs": 120000, "idleMs": 120000 }
     },
     {
       "id": "nim-nemotron-lightning",
@@ -18,7 +19,8 @@
       "providerModelId": "nvidia/nemotron-3.5-lightning-30b-a3b",
       "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": false },
       "pricing": null,
-      "enabled": true
+      "enabled": true,
+      "timeouts": { "firstByteMs": 150000, "idleMs": 120000 }
     },
     {
       "id": "nim-minimax-m3.1-flash",

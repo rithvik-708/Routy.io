@@ -234,7 +234,7 @@ describe("streaming", () => {
   it("delivers chunks incrementally (no buffering)", async () => {
     upstream.setHandlers(async (_r, res) => {
       await sendSse(res, [chunk({ role: "assistant", content: "" }), chunk({ content: "first" })], { end: false });
-      await sleep(400);
+      await sleep(200);
       await sendSse(res, [chunk({}, "stop"), "[DONE]"]);
     });
     const res = await post(app, { ...hello, stream: true });
@@ -246,7 +246,7 @@ describe("streaming", () => {
       const { value } = await reader.read();
       seen += decoder.decode(value);
     }
-    expect(Date.now() - started).toBeLessThan(300);
+    expect(Date.now() - started).toBeLessThan(150);
     await reader.cancel();
     // Let this request's (disconnect) telemetry land before the next test.
     await settled(app);
