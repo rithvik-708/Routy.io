@@ -95,7 +95,7 @@ export function sampleFraction(id: string): number {
   return (h >>> 0) / 0x1_0000_0000;
 }
 
-const HEALTH_ONLY_REASONS = new Set(["model_down", "provider_not_configured", "model_disabled"]);
+const HEALTH_ONLY_REASONS = new Set(["model_down", "low_success_rate", "provider_not_configured", "model_disabled"]);
 
 /**
  * Routing orchestration for the gateway: resolves the routing mode under the
@@ -340,10 +340,15 @@ export class RoutingService {
     const decisionId = resolved.decisionId!;
     const maxModels = 1 + (this.config.fallback.enabled ? this.config.fallback.maxAttempts : 0);
     const lease = session?.lease ?? null;
-    const ctx = lease ? buildSessionContext(lease, resolved.affinity) : null;
+    const ctx = lease ? buildSessionContext(lease, resolved.affinity, this.config.session.switching.maxTurnLatencyMs) : null;
     if (session) session.context = ctx;
     try {
-      const decision = await this.deps.engine.decide(this.toRoutingRequest(input, resolved, ctx), { mode: "intelligent", strategy: resolved.strategy, decisionId });
+      const decision = await this.deps.engine.decide(this.toRoutingRequest(input, resolved, ctx), {
+        mode: "intelligent",
+        strategy: resolved.strategy,
+        decisionId,
+        claimProbes: true,
+      });
       if (session && decision.taskPhase) session.phase = decision.taskPhase.phase;
       if (session && decision.session) {
         session.action = decision.session.action;
@@ -357,11 +362,17 @@ export class RoutingService {
           });
         }
       }
-      const models = decision.ranking.flatMap((id) => {
-        const m = this.deps.models.find(id);
-        return m ? [m] : [];
-      });
-      return { decision, models: models.slice(0, maxModels), routingError: null };
+      const models = decision.ranking
+        .flatMap((id) => {
+          const m = this.deps.models.find(id);
+          return m ? [m] : [];
+        })
+        .slice(0, maxModels);
+      // A probe claimed for a recovering model this request will not try goes back.
+      for (const id of decision.probeClaims ?? []) {
+        if (!models.some((m) => m.id === id)) this.deps.engine.releaseProbe(id);
+      }
+      return { decision, models, routingError: null };
     } catch (err) {
       if (err instanceof NoEligibleModelError) {
         const routyErr = this.refusalError(err);
@@ -527,6 +538,8 @@ export class RoutingService {
    */
   private observeFallbackFailures(steps: readonly FallbackStep[], category?: TaskCategory): void {
     for (const s of steps) {
+      // A 429 is per API key, not evidence about the model.
+      if (s.errorKind === "rate_limit") continue;
       const cutOff = s.errorCode === LENGTH_TRUNCATION_CODE;
       this.deps.stats.observe({
         modelId: s.fromModel,
@@ -550,9 +563,11 @@ export class RoutingService {
       ...(category ? { category } : {}),
       success: t.status === "success",
       providerFailure: t.errorCode !== null && PROVIDER_FAILURE_CODES.has(t.errorCode),
+      timedOut: t.errorCode === "provider_timeout",
       latencyMs: t.latencyMs,
       ttftMs: t.timeToFirstTokenMs,
       generationMs: t.generationMs,
+      inputTokens: t.usage.inputTokens,
       outputTokens: t.usage.outputTokens,
       timestamp: Date.now(),
       agentTurn: t.requestHadTools,
@@ -699,6 +714,7 @@ export class RoutingService {
       taskPhase: d?.taskPhase?.phase ?? analysis?.phase?.phase ?? null,
       taskPhaseConfidence: d?.taskPhase?.confidence ?? analysis?.phase?.confidence ?? null,
       sessionContext: o.session?.context ? summarizeContext(o.session.context) : null,
+      sessionRequestNumber: o.session?.lease?.requestNumber ?? null,
       createdAt: new Date(),
     };
   }

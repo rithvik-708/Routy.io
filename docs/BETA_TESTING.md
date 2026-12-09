@@ -118,7 +118,7 @@ Stuck for more than 10 minutes? Say so where you were invited, and we'll get you
 
 | What | Command (in the `routy` folder) |
 |---|---|
-| Stop Routy (keeps your session data) | `docker compose stop` |
+| Stop Routy (keeps your session data) | `docker compose stop` (requests in progress get 15 s to finish; then they end with a `server_shutting_down` error) |
 | Start it again | `docker compose up -d` |
 | Update to the latest version | `git pull`, then `docker compose up -d --build` |
 | Remove everything, including the database | `docker compose down -v`, then delete the folder |
@@ -138,7 +138,7 @@ In `.env`, set `ROUTY_API_KEY` and `NVIDIA_NIM_API_KEY` as in step 2, point `DAT
 
 ```bash
 pnpm db:setup-test     # creates the "routy" database and applies migrations
-pnpm start             # http://127.0.0.1:4000, leave this terminal open
+pnpm start             # builds, then serves http://127.0.0.1:4000; leave this terminal open
 ```
 
 Continue with step 4.
@@ -159,7 +159,7 @@ You don't need to watch Routy while you work. Use the agent normally.
 | Which model gets picked | For substantial coding turns, `auto` usually picks `nim-minimax-m3.1-flash`, the top model on our dev benchmark. It is a reasoning model: strong, but often slower. |
 | Speed | Free-tier hosted models queue. Most turns take seconds, but a long reasoning turn can take **several minutes**, and we've seen turns over 5 minutes. Slow is not the same as stuck: Routy's terminal shows each completed request. |
 | Model switches | Usually none in a session. A switch happens after repeated failures, repeatedly slow turns, or a clear quality gap, and its reason is recorded. Tell us if a switch ever broke the agent's flow. |
-| Rate limits | The NIM free tier is rate-limited. You may see retries, or Routy falling back to another model when one is overloaded (recorded as `forced_switch`). |
+| Rate limits | The NIM free tier is rate-limited (40 requests/min per key). Routy paces its calls to NIM to stay under it (`NVIDIA_NIM_MAX_RPM`, `NVIDIA_NIM_MAX_CONCURRENT`): bursts from parallel subagents wait briefly in Routy's queue instead of failing. If the wait passes 20 s you get a 429 with `Retry-After`. |
 | Cost | $0 on the NIM free tier. Routy shows cost as *unknown*, not zero, because NIM publishes no prices. |
 | Agent quality | Overall it is roughly what the underlying open models can do: good on well-scoped tasks, weaker on large and ambiguous ones. |
 | Rare hang | Once in our testing, `opencode run` hung without sending any request to Routy. If OpenCode seems stuck and Routy's terminal shows no new request, the problem is on the OpenCode side: restart it. |

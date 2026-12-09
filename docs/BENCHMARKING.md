@@ -55,7 +55,7 @@ Node's permission model does **not** block network access. The tests need none.
 
 ## Running
 
-Start Routy (`pnpm start`) with real credentials. The runner reads `ROUTY_API_KEY` and
+Start Routy (`pnpm start`, which builds and runs the compiled gateway) with real credentials. The runner reads `ROUTY_API_KEY` and
 `ROUTY_ADMIN_API_KEY` from `.env` and never prints them.
 
 ```bash
@@ -102,6 +102,12 @@ were not comparable.
 - **What counts:** an infrastructure error is a session that got no answer it could be scored on
   (timeout, rate limit, provider or network failure; v2 `error_infra`, v1 `error`). Evaluator
   errors are harness faults: they are never re-attempted.
+- **Same-turn retry first** (`--turn-infra-retries`, default 2): a 503/504, or an in-band
+  `provider_timeout`/`provider_unavailable`, that arrives **before any content** is retried as
+  the same turn after 10 s, then 20 s (or the server's `Retry-After`). Nothing reached the agent,
+  so the session continues where it was instead of being rerun from turn 1. These retries count
+  in `retries` and separately as `infraRetries` per turn and per session. Client timeouts are not
+  retried. Only when these retries are exhausted does the session end as an infrastructure error.
 - **Re-attempt** (`--infra-retries`, default 1; `--infra-retry-cooldown-ms`, default 300000):
   - After the main pass, every session whose latest attempt is an infrastructure error runs
     again, after the cooldown, up to N rounds.

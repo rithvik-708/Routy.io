@@ -67,6 +67,7 @@ export async function startTestApp(opts: {
   sessionAnalytics?: SessionAnalyticsService | null;
   /** Defaults to 2 x timeoutMs, as the server uses 2 x REQUEST_TIMEOUT_MS. */
   firstDataHoldMs?: number;
+  shutdownFlushMs?: number;
 }): Promise<TestApp> {
   const timeoutMs = opts.timeoutMs ?? 2_000;
   const providers = new ProviderRegistry()
@@ -86,7 +87,9 @@ export async function startTestApp(opts: {
     maxRetries: opts.maxRetries ?? 0,
     retryBaseDelayMs: 10,
     firstDataHoldMs: opts.firstDataHoldMs ?? timeoutMs * 2,
-    routing: opts.routing ?? {},
+    ...(opts.shutdownFlushMs !== undefined ? { shutdownFlushMs: opts.shutdownFlushMs } : {}),
+    // Integration tests assert on stats right after a request: no snapshot rebuild delay unless a test sets one.
+    routing: { ...opts.routing, stats: { inMemoryRebuildMs: 0, ...opts.routing?.stats } },
     routingTelemetrySink: opts.routingSink ?? routingMemory!,
     ...(opts.qualityScores !== undefined ? { qualityScores: opts.qualityScores } : {}),
     ...(opts.predictor ? { predictor: opts.predictor } : {}),

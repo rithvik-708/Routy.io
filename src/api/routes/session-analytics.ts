@@ -126,7 +126,7 @@ export function registerSessionExplainRoute(app: FastifyInstance, deps: { routin
       ? { ref, state: snapshot, requestNumber: snapshot.requestCount + 1, revivedFrom: null, finished: true }
       : null;
     const ctx = lease
-      ? buildSessionContext(lease, resolved.affinity)
+      ? buildSessionContext(lease, resolved.affinity, routing.config.session.switching.maxTurnLatencyMs)
       : {
           sessionId: ref.id,
           affinity: resolved.affinity,
@@ -139,6 +139,7 @@ export function registerSessionExplainRoute(app: FastifyInstance, deps: { routin
           recentLatenciesCurrentMs: [],
           recentLatencyP50Ms: null,
           avgOutputTokens: null,
+          outputSamples: 0,
           toolCallRate: 0,
           modelSwitches: 0,
           previousPhase: null,

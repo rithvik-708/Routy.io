@@ -68,13 +68,12 @@ export const inferenceRequests = pgTable(
     startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },
+  // Only the indexes queries use: every aggregate filters on created_at (stats, analytics),
+  // sessions look rows up by session_id. Each extra index is write cost on the hottest table.
   (t) => [
     uniqueIndex("inference_requests_request_id_uq").on(t.requestId),
     index("inference_requests_session_idx").on(t.sessionId, t.id),
     index("inference_requests_created_at_idx").on(t.createdAt),
-    index("inference_requests_model_created_idx").on(t.resolvedModel, t.createdAt),
-    index("inference_requests_provider_created_idx").on(t.providerId, t.createdAt),
-    index("inference_requests_status_created_idx").on(t.status, t.createdAt),
   ],
 );
 
@@ -150,17 +149,21 @@ export const routingDecisions = pgTable(
     taskPhase: text("task_phase"),
     taskPhaseConfidence: doublePrecision("task_phase_confidence"),
     sessionContext: jsonb("session_context"),
+    /**
+     * The request's number within its session (1-based). Decisions are inserted
+     * asynchronously, so id order is not request order; the session decisions endpoint
+     * orders by this. NULL outside sessions and when the session store was unavailable.
+     */
+    sessionRequestNumber: integer("session_request_number"),
 
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("routing_decisions_decision_id_uq").on(t.decisionId),
-    index("routing_decisions_session_idx").on(t.sessionId, t.id),
+    index("routing_decisions_session_request_idx").on(t.sessionId, t.sessionRequestNumber, t.id),
     index("routing_decisions_request_id_idx").on(t.requestId),
     index("routing_decisions_created_at_idx").on(t.createdAt),
     index("routing_decisions_mode_created_idx").on(t.mode, t.createdAt),
-    index("routing_decisions_selected_created_idx").on(t.selectedModel, t.createdAt),
-    index("routing_decisions_category_created_idx").on(t.taskCategory, t.createdAt),
   ],
 );
 
@@ -214,9 +217,14 @@ export const routingSessions = pgTable(
     taskMetadata: jsonb("task_metadata"),
     version: integer("version").notNull().default(0),
   },
+  // No index covers last_activity_at, which every save changes: when none of the indexed
+  // columns change, a save is a HOT update (fillfactor 80 leaves room on the page; set in
+  // the migration). expireIdle scans the active rows through the partial index on
+  // expires_at; deleteEndedBefore uses the partial index on ended_at.
   (t) => [
     uniqueIndex("routing_sessions_session_id_uq").on(t.sessionId),
-    index("routing_sessions_status_activity_idx").on(t.status, t.lastActivityAt),
+    index("routing_sessions_active_expires_idx").on(t.expiresAt).where(sql`status = 'active'`),
+    index("routing_sessions_ended_idx").on(t.endedAt).where(sql`status <> 'active'`),
     index("routing_sessions_created_at_idx").on(t.createdAt),
     index("routing_sessions_current_model_idx").on(t.currentModel),
   ],

@@ -46,6 +46,10 @@ export interface AppOptions {
   bodyLimit?: number;
   /** Streaming: longest wait for the first data event before the response opens anyway (the server uses 2 x REQUEST_TIMEOUT_MS). */
   firstDataHoldMs?: number;
+  /** On close, the longest wait for pending telemetry and session writes. */
+  shutdownFlushMs?: number;
+  /** Telemetry writes in flight at most (TELEMETRY_MAX_PENDING). */
+  telemetryMaxPending?: number;
 
   // ---- Phase 2: routing (all optional; defaults keep Phase 1 behaviour for explicit models) ----
   /** Routing configuration (config/routing.json). Defaults apply when omitted. */
@@ -75,6 +79,8 @@ export interface RoutyApp {
   routingTelemetry: RoutingTelemetryService;
   routingStats: RoutingStatsSource;
   sessions: SessionManager;
+  /** End every in-flight request now (graceful shutdown past its drain deadline): streams end with an in-band error. */
+  abortInFlight(): void;
 }
 
 /** Startup checks that tie routing config to the model registry. Throws on misconfiguration. */
@@ -114,7 +120,8 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   for (const id of opts.providers.ids()) health.register(id);
   const modelHealth = new ProviderHealthTracker();
   const models = new ModelRegistry(opts.models, (providerId) => opts.providers.has(providerId));
-  const telemetry = new TelemetryService(opts.telemetrySink, opts.logger);
+  const telemetry = new TelemetryService(opts.telemetrySink, opts.logger, opts.telemetryMaxPending);
+  const shutdown = new AbortController();
   const inference = new InferenceService({
     models,
     providers: opts.providers,
@@ -130,9 +137,14 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   const routingConfig = parseRoutingConfig(opts.routing ?? {});
   const predictor = opts.predictor ?? new DisabledResearchPredictor();
   validateRouting(routingConfig, models, predictor, opts.logger);
-  const routingStats = opts.routingStats ?? new InMemoryRoutingStats(routingConfig.stats.inMemoryWindowSize, routingConfig.stats.windowHours);
+  const routingStats =
+    opts.routingStats ??
+    new InMemoryRoutingStats(routingConfig.stats.inMemoryWindowSize, routingConfig.stats.windowHours, {
+      recentWindowHours: routingConfig.stats.recentWindowHours,
+      minRebuildMs: routingConfig.stats.inMemoryRebuildMs,
+    });
   const quality = new QualityStore(opts.qualityScores ?? null, routingConfig.quality, routingConfig.models);
-  const routingTelemetry = new RoutingTelemetryService(opts.routingTelemetrySink ?? new LogRoutingTelemetrySink(opts.logger), opts.logger);
+  const routingTelemetry = new RoutingTelemetryService(opts.routingTelemetrySink ?? new LogRoutingTelemetrySink(opts.logger), opts.logger, opts.telemetryMaxPending);
   const engine = new RoutingEngine({
     config: routingConfig,
     models,
@@ -180,6 +192,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
       telemetry,
       logRequestContent: opts.logRequestContent ?? false,
       routing,
+      shutdownSignal: shutdown.signal,
       ...(opts.firstDataHoldMs !== undefined ? { firstDataHoldMs: opts.firstDataHoldMs } : {}),
     });
     registerRoutingInfoRoutes(v1, { routing, models, quality, stats: routingStats, modelHealth });
@@ -195,12 +208,23 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     registerSessionExplainRoute(admin, { routing });
   });
 
+  // Bounded: a stuck database must not hold the process open on shutdown.
   app.addHook("onClose", async () => {
-    await routingStats.stop();
-    await telemetry.flush();
-    await routingTelemetry.flush();
-    await sessions.stop();
+    const flushMs = opts.shutdownFlushMs ?? 5_000;
+    let timer: NodeJS.Timeout | undefined;
+    const flushed = (async () => {
+      await routingStats.stop();
+      await telemetry.flush();
+      await routingTelemetry.flush();
+      await sessions.stop();
+    })();
+    const timedOut = new Promise<"timeout">((resolve) => (timer = setTimeout(() => resolve("timeout"), flushMs)));
+    const r = await Promise.race([flushed.then(() => "done" as const), timedOut]).finally(() => clearTimeout(timer));
+    if (r === "timeout") opts.logger.warn({ flushMs }, "shutdown: pending telemetry/session writes not flushed in time");
   });
 
-  return { app, telemetry, health, models, modelHealth, routing, routingTelemetry, routingStats, sessions };
+  const abortInFlight = () => {
+    if (!shutdown.signal.aborted) shutdown.abort(new Error("server shutting down"));
+  };
+  return { app, telemetry, health, models, modelHealth, routing, routingTelemetry, routingStats, sessions, abortInFlight };
 }

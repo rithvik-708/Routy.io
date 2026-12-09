@@ -95,14 +95,14 @@ describe("per-model timeouts", () => {
     expect(() => new ModelRegistry([{ ...base, timeouts } as ModelConfigInput], () => true)).toThrow();
   });
 
-  it("ships 120 s first-byte limits for nemotron-ultra and minimax, and the default for the rest", () => {
+  it("ships first-byte limits above every enabled NIM model's long turns (H-31)", () => {
     const shipped = loadModelsFile("config/models.json");
     const limits = Object.fromEntries(shipped.map((m) => [m.id, m.timeouts?.firstByteMs ?? null]));
     expect(limits).toMatchObject({
       "nim-nemotron-ultra": 120_000,
       "nim-minimax-m3.1-flash": 120_000,
-      "nim-laguna-xs": null,
-      "nim-nemotron-lightning": null,
+      "nim-laguna-xs": 120_000,
+      "nim-nemotron-lightning": 150_000,
     });
   });
 });
