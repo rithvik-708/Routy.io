@@ -527,6 +527,8 @@ export class RoutingService {
    */
   private observeFallbackFailures(steps: readonly FallbackStep[], category?: TaskCategory): void {
     for (const s of steps) {
+      // A 429 is per API key, not evidence about the model.
+      if (s.errorKind === "rate_limit") continue;
       const cutOff = s.errorCode === LENGTH_TRUNCATION_CODE;
       this.deps.stats.observe({
         modelId: s.fromModel,

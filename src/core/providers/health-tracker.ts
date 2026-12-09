@@ -12,10 +12,12 @@ export interface ProviderHealthSnapshot {
   lastErrorKind: ProviderErrorKind | null;
 }
 
-/** Failures that say something about the provider (not about the client's request). */
+/**
+ * Failures that say something about the provider (not about the client's request).
+ * rate_limit is not one: a 429 is backpressure on the API key, not a broken model.
+ */
 const HEALTH_RELEVANT: ReadonlySet<ProviderErrorKind> = new Set([
   "auth",
-  "rate_limit",
   "timeout",
   "unavailable",
   "bad_response",

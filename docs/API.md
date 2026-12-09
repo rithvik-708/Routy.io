@@ -206,7 +206,7 @@ All errors use one envelope:
 | 401 | `invalid_api_key` | Missing or invalid Routy key |
 | 404 | `model_not_found`, `not_found` | Unknown model or route |
 | 413 | `request_too_large` | Body over 20 MB |
-| 429 | `provider_rate_limited` | Provider is rate limiting |
+| 429 | `provider_rate_limited` | Provider is rate limiting. Carries `Retry-After` (seconds) when the provider sent one |
 | 502 | `provider_authentication_failed` | Routy's provider credentials were rejected (operator problem) |
 | 502 | `provider_model_not_found` | Provider does not know the configured `providerModelId` |
 | 502 | `provider_bad_response`, `provider_network_error` | Malformed upstream response, connection failure, stream ended early |
