@@ -169,8 +169,12 @@ All options are documented in [.env.example](.env.example). The important ones:
   response headers and the first body chunk each get `REQUEST_TIMEOUT_MS`. A timeout returns
   `504 provider_timeout` with a message naming the limit, and automatic routing falls
   back to the next model if nothing was sent yet. The shipped config gives
-  `nim-nemotron-ultra` and `nim-minimax-m3.1-flash` `firstByteMs: 120000`; the rest use
-  the default.
+  `nim-nemotron-ultra` and `nim-minimax-m3.1-flash` `firstByteMs: 120000`,
+  `nim-laguna-xs` `firstByteMs` and `idleMs: 120000`, and `nim-nemotron-lightning`
+  `firstByteMs: 150000` (`idleMs: 120000`), each more than 10% above that model's p99
+  slowest turn in the v2 holdout; the rest use the default.
+  A 504 whose message is the generic "did not respond in time" came from the provider's
+  own gateway, not from these limits: raising them does not prevent it.
 
 The shipped NIM models were checked against the live NIM catalogue for tool calling.
 Two models that were overloaded or timed out are registered with `enabled: false`.
