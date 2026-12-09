@@ -124,7 +124,9 @@ The optional research predictor is the only async step.
   - The chain is recorded, and the request id stays the same.
 - **Per-model timeouts** (`timeouts` in `config/models.json`): a model can override `REQUEST_TIMEOUT_MS` with its own first-byte, idle-gap and non-streaming total limits. A first-byte timeout happens before any response bytes, so it is fallback-eligible like any `provider_timeout`: a shorter limit fails over sooner, a longer one waits longer before failing over.
 - **Per-model health**: a second health tracker keyed by model id.
-  - A model is excluded while it is `down` and inside `health.cooldownMs`, then becomes half-open.
+  - A model is `down` after 3 consecutive failures, or when at least half of its last 10 calls failed (so a model failing every other request is caught too). It is excluded while `down` and inside `health.cooldownMs`, then becomes half-open.
+  - Separately, a model whose success rate in the routing stats is below `health.minSuccessRate` is rejected as `low_success_rate` (all strategies) while a more reliable model is eligible.
+  - Latency stats count successful calls and provider timeouts: a model that times out looks slow, not only unreliable.
   - Provider-level health is only a penalty, so one slow model can't take every NIM model out of `auto`.
   - If excluding would leave nothing, the down models stay in with a penalty.
 - **Routing failure vs inference failure**:

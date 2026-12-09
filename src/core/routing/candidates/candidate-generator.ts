@@ -45,6 +45,7 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
   const evaluations: CandidateEvaluation[] = [];
   const eligible: ModelCandidate[] = [];
   const downButOtherwiseEligible: Array<{ cand: ModelCandidate; ev: CandidateEvaluation }> = [];
+  const unreliableButOtherwiseEligible: Array<{ cand: ModelCandidate; ev: CandidateEvaluation }> = [];
 
   for (const model of input.models) {
     const rejections: RejectionReason[] = staticRejections({
@@ -80,6 +81,7 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
     });
     const ms = stats.models.get(model.id);
     const successRate = ms && ms.sampleCount >= cfg.stats.minSamples ? ms.successRate : undefined;
+    const unreliable = successRate !== undefined && successRate < cfg.health.minSuccessRate;
     const availability: Availability = health === "healthy" ? "available" : health === "degraded" ? "degraded" : "unavailable";
     const relativeCost = cfg.models[model.id]?.relativeCost;
     const costProxy = relativeCost !== undefined ? { relativeCost, units: Math.round(relativeCost * (inputTokens + output.expectedTokens) * 1000) / 1000 } : undefined;
@@ -144,10 +146,25 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
       ev.eligible = false;
       ev.rejectionReasons = ["model_down"];
       downButOtherwiseEligible.push({ cand, ev });
+    } else if (unreliable) {
+      ev.eligible = false;
+      ev.rejectionReasons = ["low_success_rate"];
+      unreliableButOtherwiseEligible.push({ cand, ev });
+      notes.push(`${model.id}: recent success rate ${Math.round(successRate! * 100)}% is below ${Math.round(cfg.health.minSuccessRate * 100)}%: excluded while a reliable model is eligible`);
     } else {
       eligible.push(cand);
     }
     evaluations.push(ev);
+  }
+
+  // A model under the success-rate floor still beats no model at all.
+  if (eligible.length === 0 && unreliableButOtherwiseEligible.length > 0) {
+    for (const { cand, ev } of unreliableButOtherwiseEligible) {
+      ev.eligible = true;
+      ev.rejectionReasons = [];
+      eligible.push(cand);
+    }
+    notes.push("every otherwise-eligible model is below the success-rate floor; kept them, ranked by reliability");
   }
 
   // Never let health exclusions alone empty the candidate set: keep down models with a penalty.
