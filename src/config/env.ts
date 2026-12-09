@@ -34,6 +34,8 @@ export const envSchema = z
 
     TELEMETRY_SINK: z.enum(["postgres", "log"]).default("postgres"),
     DATABASE_URL: optionalString,
+    /** Telemetry rows (inference_requests, routing_decisions) older than this are deleted hourly. 0 = keep forever. */
+    TELEMETRY_RETENTION_DAYS: intWithDefault(30, 0, 3_650),
 
     NVIDIA_NIM_API_KEY: optionalString,
     NVIDIA_NIM_BASE_URL: optionalUrl("https://integrate.api.nvidia.com/v1"),

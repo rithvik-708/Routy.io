@@ -19,6 +19,7 @@ import {
 import { PostgresRoutingStats } from "./observability/routing-stats.postgres.js";
 import { PostgresSessionStore } from "./core/sessions/session-store.postgres.js";
 import type { SessionStore } from "./core/sessions/session-store.js";
+import { TelemetryRetention } from "./observability/telemetry-retention.js";
 
 async function main() {
   let env;
@@ -45,6 +46,7 @@ async function main() {
   }
 
   let db: DatabaseHandle | null = null;
+  let retention: TelemetryRetention | null = null;
   let sink: TelemetrySink;
   let routingSink: RoutingTelemetrySink;
   let routingStats: RoutingStatsSource | undefined;
@@ -64,6 +66,7 @@ async function main() {
     analytics = new RoutingAnalyticsService(db);
     sessionStore = new PostgresSessionStore(db);
     sessionAnalytics = new SessionAnalyticsService(db);
+    retention = new TelemetryRetention(db, logger, { retentionDays: env.TELEMETRY_RETENTION_DAYS });
   } else {
     logger.warn("TELEMETRY_SINK=log: telemetry is written to logs only, not persisted");
     sink = new LogTelemetrySink(logger);
@@ -108,6 +111,7 @@ async function main() {
 
   const shutdown = async (signal: string) => {
     logger.info({ signal }, "shutting down");
+    await retention?.stop();
     await app.close();
     await db?.close();
     process.exit(0);
@@ -116,6 +120,7 @@ async function main() {
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
 
   await app.listen({ host: env.HOST, port: env.PORT });
+  retention?.start();
   logger.info(
     { providers: providers.ids(), telemetry: sink.name, timeoutMs: env.REQUEST_TIMEOUT_MS, maxRetries: env.MAX_RETRIES },
     `Routy listening on http://${env.HOST}:${env.PORT}`,
