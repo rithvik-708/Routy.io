@@ -169,6 +169,8 @@ export interface AgentTurn {
   finishReason: string | null;
   toolCalls: string[];
   retries: number;
+  /** Retries of this turn after a pre-content 503/504/provider timeout (part of `retries`). */
+  infraRetries?: number;
   provider?: string | null;
   routingMode?: string | null;
   sessionAction?: string | null;
@@ -440,6 +442,7 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
       finishReason: r.finishReason,
       toolCalls: r.toolCalls.map((c) => c.function.name),
       retries: r.retries,
+      ...(r.infraRetries ? { infraRetries: r.infraRetries } : {}),
       provider: r.provider,
       routingMode: r.routingMode,
       sessionAction: r.sessionAction,
