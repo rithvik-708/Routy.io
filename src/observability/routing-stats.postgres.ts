@@ -129,6 +129,8 @@ export class PostgresRoutingStats implements RoutingStatsSource {
              (step->>'errorCode') = ${LENGTH_TRUNCATION_CODE} as cut_off, count(*)::int as n
       from routing_decisions rd, jsonb_array_elements(rd.fallback_chain) as step
       where rd.created_at > now() - make_interval(secs => ${secs})
+        -- a 429 is per API key, not evidence about the model
+        and (step->>'errorKind') is distinct from 'rate_limit'
       group by 1, 2, 3`;
     const fallbackFailures = new Map<string, number>();
     const discardedByModel = new Map<string, number>();
