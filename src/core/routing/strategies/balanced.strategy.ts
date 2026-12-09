@@ -5,7 +5,7 @@ import { NoEligibleCandidatesError, safeOrder, tieBreak, type RoutingStrategy } 
 /**
  * Balanced utility over eligible candidates (hard constraints already applied):
  *
- *   utility = wq * complexityMult[level] * quality
+ *   utility = wq * complexityMult[level] * quality * successRate
  *           - wc * normCost
  *           - wl * normLatency
  *           - wr * (1 - successRate)
@@ -20,7 +20,10 @@ import { NoEligibleCandidatesError, safeOrder, tieBreak, type RoutingStrategy } 
  * - unknown quality: imputed as the minimum quality among candidates that have one
  *   (conservative, never a maximum). If no candidate has quality data the safe
  *   order is used instead.
- * - unknown success rate: no reliability term (recorded as null).
+ * - reliability: the quality term is scaled by the recent success rate (a reply that
+ *   fails is worth nothing however good the model is), and a small additive term breaks
+ *   ties between otherwise equal candidates. Unknown success rate: neither applies
+ *   (recorded as null).
  * Every component is returned for telemetry.
  */
 export class BalancedStrategy implements RoutingStrategy {
@@ -71,7 +74,7 @@ export class BalancedStrategy implements RoutingStrategy {
       const components: ScoreComponents = {
         quality: c.quality?.score ?? null,
         qualityImputed: c.quality ? 0 : minQ,
-        qualityTerm: this.cfg.qualityWeight * qMult * quality,
+        qualityTerm: this.cfg.qualityWeight * qMult * quality * (c.successRate ?? 1),
         costNorm: null,
         costTerm: 0,
         unknownCostPenalty: 0,

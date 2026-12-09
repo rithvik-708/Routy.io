@@ -196,9 +196,12 @@ describe("provider failures", () => {
     expect(nim.status).toBe("down");
     expect(health.status).toBe("degraded");
     upstream.setHandlers((_r, res) => sendJson(res, 200, completion({})));
+    const nimStatus = async () => ((await (await fetch(`${app.baseUrl}/health`)).json()) as any).providers.find((p: { id: string }) => p.id === "nvidia-nim").status;
     await (await post(app, hello)).text();
-    const after = await (await fetch(`${app.baseUrl}/health`)).json() as any;
-    expect(after.providers.find((p: { id: string }) => p.id === "nvidia-nim").status).toBe("healthy");
+    // One success ends the outage, but most recent calls still failed: degraded until the window clears.
+    expect(await nimStatus()).toBe("degraded");
+    for (let i = 0; i < 5; i++) await (await post(app, hello)).text();
+    expect(await nimStatus()).toBe("healthy");
   });
 });
 

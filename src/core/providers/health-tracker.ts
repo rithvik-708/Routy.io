@@ -10,6 +10,8 @@ export interface ProviderHealthSnapshot {
   lastSuccessAt: string | null;
   lastFailureAt: string | null;
   lastErrorKind: ProviderErrorKind | null;
+  /** Share of failures among the last few calls; null until there are enough of them. */
+  recentFailureRate: number | null;
 }
 
 /** Failures that say something about the provider (not about the client's request). */
@@ -22,13 +24,25 @@ const HEALTH_RELEVANT: ReadonlySet<ProviderErrorKind> = new Set([
   "network",
 ]);
 
+/** Outcomes kept per target for the windowed failure rate. */
+const RECENT_WINDOW = 10;
+/** Outcomes needed before the windowed failure rate counts. */
+const RECENT_MIN = 6;
+/** Windowed failure rate at which a target is down (after a failure) or degraded (after a success). */
+const RECENT_FAILURE_LIMIT = 0.5;
+
+type State = Omit<ProviderHealthSnapshot, "recentFailureRate"> & { recent: boolean[] };
+
 /**
  * Passive provider health derived from live traffic. No background polling.
- * healthy: last call succeeded (or no failures yet); degraded: 1-2 consecutive
- * failures; down: >= downThreshold consecutive failures. One success resets it.
+ *   down:     >= downThreshold consecutive failures, or at least half of the last
+ *             RECENT_WINDOW calls failed (a model failing every other request is down too);
+ *   degraded: 1-2 consecutive failures, or a success while the recent failure rate is
+ *             still at the limit;
+ *   healthy:  otherwise.
  */
 export class ProviderHealthTracker {
-  private readonly state = new Map<string, ProviderHealthSnapshot>();
+  private readonly state = new Map<string, State>();
 
   constructor(private readonly downThreshold = 3) {}
 
@@ -43,6 +57,7 @@ export class ProviderHealthTracker {
         lastSuccessAt: null,
         lastFailureAt: null,
         lastErrorKind: null,
+        recent: [],
       });
     }
   }
@@ -53,7 +68,9 @@ export class ProviderHealthTracker {
     s.consecutiveFailures = 0;
     s.totalSuccesses += 1;
     s.lastSuccessAt = new Date().toISOString();
-    s.status = "healthy";
+    pushOutcome(s, false);
+    const rate = failureRate(s);
+    s.status = rate !== null && rate >= RECENT_FAILURE_LIMIT ? "degraded" : "healthy";
   }
 
   recordFailure(providerId: string, kind: ProviderErrorKind): void {
@@ -64,15 +81,32 @@ export class ProviderHealthTracker {
     s.totalFailures += 1;
     s.lastFailureAt = new Date().toISOString();
     s.lastErrorKind = kind;
-    s.status = s.consecutiveFailures >= this.downThreshold ? "down" : "degraded";
+    pushOutcome(s, true);
+    const rate = failureRate(s);
+    s.status = s.consecutiveFailures >= this.downThreshold || (rate !== null && rate >= RECENT_FAILURE_LIMIT) ? "down" : "degraded";
   }
 
   get(providerId: string): ProviderHealthSnapshot | undefined {
     const s = this.state.get(providerId);
-    return s ? { ...s } : undefined;
+    return s ? snapshotOf(s) : undefined;
   }
 
   all(): ProviderHealthSnapshot[] {
-    return [...this.state.values()].map((s) => ({ ...s }));
+    return [...this.state.values()].map(snapshotOf);
   }
+}
+
+function snapshotOf(s: State): ProviderHealthSnapshot {
+  const { recent: _recent, ...rest } = s;
+  return { ...rest, recentFailureRate: failureRate(s) };
+}
+
+function pushOutcome(s: State, failed: boolean): void {
+  s.recent.push(failed);
+  if (s.recent.length > RECENT_WINDOW) s.recent.shift();
+}
+
+function failureRate(s: State): number | null {
+  if (s.recent.length < RECENT_MIN) return null;
+  return s.recent.filter(Boolean).length / s.recent.length;
 }

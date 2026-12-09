@@ -55,6 +55,11 @@ export interface StatsObservation {
   success: boolean;
   /** The failure was the provider's fault (counts against success rate). */
   providerFailure: boolean;
+  /**
+   * The call failed on a provider timeout. Its elapsed time is a latency sample (a model
+   * that times out is slow, not just unreliable); other failures' times are not.
+   */
+  timedOut?: boolean;
   latencyMs: number;
   ttftMs: number | null;
   generationMs: number | null;
@@ -157,7 +162,7 @@ export class InMemoryRoutingStats implements RoutingStatsSource {
       const obs = all.filter((o) => o.timestamp >= cutoff);
       if (obs.length === 0) continue;
       const ok = obs.filter((o) => o.success);
-      const lat = ok.map((o) => o.latencyMs).sort((a, b) => a - b);
+      const lat = obs.filter((o) => o.success || o.timedOut).map((o) => o.latencyMs).sort((a, b) => a - b);
       const ttft = ok.flatMap((o) => (o.ttftMs !== null ? [o.ttftMs] : [])).sort((a, b) => a - b);
       const tps = ok
         .flatMap((o) =>

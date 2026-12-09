@@ -95,7 +95,7 @@ export function sampleFraction(id: string): number {
   return (h >>> 0) / 0x1_0000_0000;
 }
 
-const HEALTH_ONLY_REASONS = new Set(["model_down", "provider_not_configured", "model_disabled"]);
+const HEALTH_ONLY_REASONS = new Set(["model_down", "low_success_rate", "provider_not_configured", "model_disabled"]);
 
 /**
  * Routing orchestration for the gateway: resolves the routing mode under the
@@ -550,6 +550,7 @@ export class RoutingService {
       ...(category ? { category } : {}),
       success: t.status === "success",
       providerFailure: t.errorCode !== null && PROVIDER_FAILURE_CODES.has(t.errorCode),
+      timedOut: t.errorCode === "provider_timeout",
       latencyMs: t.latencyMs,
       ttftMs: t.timeToFirstTokenMs,
       generationMs: t.generationMs,
