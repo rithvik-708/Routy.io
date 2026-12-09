@@ -205,6 +205,11 @@ retries, client disconnects, whether the request carried tools, input/output/tot
 latency, time to first token, generation time, estimated cost, pricing version and
 snapshot, and a `metadata` jsonb column for future routing experiments.
 
+Rows are written off the response path in micro-batches (one multi-row `INSERT` per 100
+rows or 200 ms), for `inference_requests` and `routing_decisions` alike. If the database
+cannot keep up, at most 5000 rows wait in memory; beyond that, rows are dropped and the
+drop is logged. Graceful shutdown flushes what is buffered.
+
 - Token counts are only ever provider-reported (`usage_source = 'provider'`). If the
   provider reports nothing they are `NULL` (`usage_source = 'unavailable'`). Counts are
   never estimated from characters.

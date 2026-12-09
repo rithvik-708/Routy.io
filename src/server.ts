@@ -72,8 +72,10 @@ async function main() {
       statementTimeoutMs: env.DATABASE_ANALYTICS_STATEMENT_TIMEOUT_MS,
       applicationName: "routy-analytics",
     });
-    sink = new PostgresTelemetrySink(db);
-    routingSink = new PostgresRoutingTelemetrySink(db);
+    // Batched telemetry writes; at most TELEMETRY_MAX_PENDING rows wait in memory.
+    const batch = { maxBuffered: env.TELEMETRY_MAX_PENDING };
+    sink = new PostgresTelemetrySink(db, { logger, batch });
+    routingSink = new PostgresRoutingTelemetrySink(db, { logger, batch });
     routingStats = new PostgresRoutingStats(analyticsDb, logger, { windowHours: routing.stats.windowHours, refreshMs: routing.stats.refreshMs });
     analytics = new RoutingAnalyticsService(analyticsDb);
     sessionStore = new PostgresSessionStore(db);

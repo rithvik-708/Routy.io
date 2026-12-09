@@ -154,6 +154,7 @@ Routy stores no prompts, completions or tool output.
 - `SessionManager` keeps an LRU cache (read-through, write-behind).
 - A cache miss is one indexed read, bounded by `lookupTimeoutMs` (50 ms). Concurrent misses for one id share that read.
 - Snapshots are saved through a per-session serialized queue with a version guard, so an older snapshot never overwrites a newer one.
+- After a session's first save in the process, a save is an in-place `UPDATE` that rewrites a JSONB column (`model_history`, `recent`, `affinity_state`, `initial_routing`, `task_metadata`) only when it changed. No index covers `last_activity_at` and the table has fillfactor 80, so most saves are HOT updates (migration `0006_write_amplification`).
 
 **Concurrency**
 - The session-aware part of routing (context, decide, commit) runs under a per-session lock, so concurrent requests of one session see each other's commits.
