@@ -73,7 +73,8 @@ From source:
 pnpm install
 cp .env.example .env          # then edit .env (see below)
 pnpm db:setup-test            # creates the databases in DATABASE_URL / TEST_DATABASE_URL and migrates them
-pnpm dev                      # http://127.0.0.1:4000
+pnpm dev                      # http://127.0.0.1:4000 (tsx, reloads on change)
+pnpm start                    # production: builds dist/ and runs it with node
 ```
 
 Minimum `.env`:

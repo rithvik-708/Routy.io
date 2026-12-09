@@ -55,7 +55,7 @@ Node's permission model does **not** block network access. The tests need none.
 
 ## Running
 
-Start Routy (`pnpm start`) with real credentials. The runner reads `ROUTY_API_KEY` and
+Start Routy (`pnpm start`, which builds and runs the compiled gateway) with real credentials. The runner reads `ROUTY_API_KEY` and
 `ROUTY_ADMIN_API_KEY` from `.env` and never prints them.
 
 ```bash

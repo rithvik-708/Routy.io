@@ -138,7 +138,7 @@ In `.env`, set `ROUTY_API_KEY` and `NVIDIA_NIM_API_KEY` as in step 2, point `DAT
 
 ```bash
 pnpm db:setup-test     # creates the "routy" database and applies migrations
-pnpm start             # http://127.0.0.1:4000, leave this terminal open
+pnpm start             # builds, then serves http://127.0.0.1:4000; leave this terminal open
 ```
 
 Continue with step 4.
