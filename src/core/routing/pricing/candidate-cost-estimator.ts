@@ -5,6 +5,8 @@ import { outputKey, type RoutingStatsSnapshot } from "../stats/routing-stats.js"
 
 /**
  * Expected output length. Order of preference:
+ *   session    (this session's own recent turns, when it has enough of them: the
+ *               closest evidence of what this agent's turns produce)
  *   historical (this model + category, >= minSamples successful calls)
  *   heuristic  (category base x complexity multiplier from config)
  * Always capped by the request's max_tokens. Bounds express the uncertainty.
@@ -17,8 +19,21 @@ export function estimateOutputLength(opts: {
   stats: RoutingStatsSnapshot;
   minSamples: number;
   cfg: RoutingConfig["outputLength"];
+  /** The session's average output tokens over its recent turns, and how many turns that is. */
+  session?: { avgOutputTokens: number | null; samples: number; minTurns: number } | undefined;
 }): OutputLengthEstimate {
   const cap = (n: number) => Math.max(1, Math.round(opts.maxTokens !== undefined ? Math.min(n, opts.maxTokens) : n));
+  const sess = opts.session;
+  if (sess && sess.minTurns > 0 && sess.avgOutputTokens !== null && sess.samples >= sess.minTurns) {
+    const avg = sess.avgOutputTokens;
+    return {
+      expectedTokens: cap(avg),
+      lowerBound: cap(avg * opts.cfg.lowerBoundFactor),
+      upperBound: cap(avg * opts.cfg.upperBoundFactor),
+      confidence: Math.min(0.7, 0.4 + sess.samples / 20),
+      source: "session",
+    };
+  }
   const hist = opts.stats.outputTokens.get(outputKey(opts.modelId, opts.category));
   if (hist && hist.sampleCount >= opts.minSamples) {
     return {

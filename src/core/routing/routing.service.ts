@@ -340,7 +340,7 @@ export class RoutingService {
     const decisionId = resolved.decisionId!;
     const maxModels = 1 + (this.config.fallback.enabled ? this.config.fallback.maxAttempts : 0);
     const lease = session?.lease ?? null;
-    const ctx = lease ? buildSessionContext(lease, resolved.affinity) : null;
+    const ctx = lease ? buildSessionContext(lease, resolved.affinity, this.config.session.switching.maxTurnLatencyMs) : null;
     if (session) session.context = ctx;
     try {
       const decision = await this.deps.engine.decide(this.toRoutingRequest(input, resolved, ctx), { mode: "intelligent", strategy: resolved.strategy, decisionId });

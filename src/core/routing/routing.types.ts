@@ -123,7 +123,7 @@ export interface OutputLengthEstimate {
   upperBound: number;
   /** Heuristic confidence, not calibrated. */
   confidence: number;
-  source: "heuristic" | "historical" | "model";
+  source: "heuristic" | "historical" | "session" | "model";
 }
 
 export interface CostEstimate {

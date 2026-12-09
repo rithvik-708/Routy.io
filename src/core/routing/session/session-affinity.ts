@@ -232,7 +232,16 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
     );
   }
 
-  const latencyLimit = input.request.constraints.maxLatencyMs ?? ctx.maxTurnLatencyMs ?? sw.maxTurnLatencyMs;
+  // Absolute limit (request, then session config); otherwise a multiple of the current
+  // model's expected latency from its own history, so a session does not stay on a model
+  // that has become much slower than usual without the client having to set a limit.
+  const absoluteLimit = input.request.constraints.maxLatencyMs ?? ctx.maxTurnLatencyMs ?? sw.maxTurnLatencyMs;
+  const curLatency = cands.get(cur)?.latency;
+  const relativeLimit =
+    absoluteLimit === undefined && sw.relativeTurnLatencyFactor > 0 && curLatency && curLatency.source !== "config_fallback"
+      ? Math.round((curLatency.expectedMs / (curLatency.healthPenaltyFactor || 1)) * sw.relativeTurnLatencyFactor)
+      : undefined;
+  const latencyLimit = absoluteLimit ?? relativeLimit;
   if (latencyLimit !== undefined && ctx.recentLatenciesCurrentMs.length >= sw.latencyBreachTurns) {
     const lastN = ctx.recentLatenciesCurrentMs.slice(-sw.latencyBreachTurns);
     const altEst = cands.get(bestAlt.modelId)?.latency.expectedMs;
@@ -247,7 +256,7 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
           action: "switch",
           selectedModel: fasterAlt.modelId,
           reasonCode: "latency_exceeded",
-          explanation: `${cur} exceeded the ${latencyLimit} ms turn latency limit on its last ${sw.latencyBreachTurns} turns (${lastN.join(", ")} ms); switched to ${fasterAlt.modelId} (estimated ${cands.get(fasterAlt.modelId)?.latency.expectedMs} ms vs ${curEst ?? altEst} ms)`,
+          explanation: `${cur} exceeded the ${latencyLimit} ms turn latency limit${absoluteLimit === undefined ? ` (${sw.relativeTurnLatencyFactor}x its expected latency)` : ""} on its last ${sw.latencyBreachTurns} turns (${lastN.join(", ")} ms); switched to ${fasterAlt.modelId} (estimated ${cands.get(fasterAlt.modelId)?.latency.expectedMs} ms vs ${curEst ?? altEst} ms)`,
           commit: true,
         },
         moveToFront(ranking, fasterAlt.modelId),

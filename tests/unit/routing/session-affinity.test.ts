@@ -20,6 +20,7 @@ function ctx(over: Partial<SessionRoutingContext> = {}): SessionRoutingContext {
     recentLatenciesCurrentMs: [],
     recentLatencyP50Ms: null,
     avgOutputTokens: null,
+    outputSamples: 0,
     toolCallRate: 1,
     modelSwitches: 0,
     previousPhase: "implementation",

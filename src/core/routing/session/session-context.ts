@@ -24,6 +24,8 @@ export interface SessionRoutingContext {
   recentLatenciesCurrentMs: number[];
   recentLatencyP50Ms: number | null;
   avgOutputTokens: number | null;
+  /** Recent turns with provider-reported output tokens (the sample behind avgOutputTokens). */
+  outputSamples: number;
   /** Tool calls per finished request. */
   toolCallRate: number;
   modelSwitches: number;
@@ -95,6 +97,7 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
     recentLatenciesCurrentMs: latencies,
     recentLatencyP50Ms: median(latencies),
     avgOutputTokens: outs.length ? Math.round(outs.reduce((a, b) => a + b, 0) / outs.length) : null,
+    outputSamples: outs.length,
     toolCallRate: s.completedCount ? Math.round((s.toolCallCount / s.completedCount) * 1000) / 1000 : 0,
     modelSwitches: s.modelSwitches,
     previousPhase: s.currentPhase,
