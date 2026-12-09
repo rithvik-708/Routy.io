@@ -363,6 +363,9 @@ describe("v2 report helpers", () => {
       const md = renderReport(meta, [rec("A", "t1", 1, "passed")], [summarize("A", [rec("A", "t1", 1, "passed")], new Set())], null);
       expect(md).toContain("per-request client timeout 600 s for every strategy and model (4 client retries on 429/network; client timeouts are not retried)");
       expect(md).toContain("requests over 300 s are reported separately");
+      expect(md).toContain("- Concurrency: 1 session(s) at once");
+      const concurrent = renderReport({ ...meta, concurrency: 3 }, [rec("A", "t1", 1, "passed")], [summarize("A", [rec("A", "t1", 1, "passed")], new Set())], null);
+      expect(concurrent).toContain("- Concurrency: 3 session(s) at once (never two on the same fixed model");
       const withTurnRetries = renderReport({ ...meta, limits: { ...meta.limits, turnInfraRetries: 2 } }, [rec("A", "t1", 1, "passed")], [summarize("A", [rec("A", "t1", 1, "passed")], new Set())], null);
       expect(withTurnRetries).toContain("4 client retries on 429/network, 2 same-turn retries on a pre-content 503/504/provider timeout; client timeouts are not retried");
       expect(md).not.toContain("Cut-off replies:");
