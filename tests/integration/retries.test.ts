@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { completion, sendJson, sendSse, startMockUpstream, textStream, type MockUpstream } from "../helpers/mock-upstream.js";
+import { holdUntilClosed, completion, sendJson, sendSse, startMockUpstream, textStream, type MockUpstream } from "../helpers/mock-upstream.js";
 import { post, settled, startTestApp, type TestApp } from "../helpers/test-app.js";
 
 let upstream: MockUpstream;
@@ -61,9 +61,7 @@ describe("retries and timeouts", () => {
 
   it("returns 504 when the provider times out (timeouts are not retried)", async () => {
     upstream.requests.length = 0;
-    upstream.setHandlers(async () => {
-      await new Promise((r) => setTimeout(r, 1_000));
-    });
+    upstream.setHandlers((_r, res) => holdUntilClosed(res));
     const res = await post(app, hello);
     expect(res.status).toBe(504);
     expect((await res.json() as any).error.code).toBe("provider_timeout");

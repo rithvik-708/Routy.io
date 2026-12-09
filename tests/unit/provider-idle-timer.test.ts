@@ -25,7 +25,7 @@ function provider(source: Source) {
   }) as typeof fetch;
   return new OpenAICompatibleProvider({ id: "p", baseUrl: "http://x/v1", apiKey: "k", timeoutMs: 5_000, fetchImpl });
 }
-const opts = { signal: new AbortController().signal, requestId: "r", timeouts: { firstByteMs: 1_000, idleMs: 100 } };
+const opts = { signal: new AbortController().signal, requestId: "r", timeouts: { firstByteMs: 1_000, idleMs: 60 } };
 
 describe("idle timer and slow consumers (R-23)", () => {
   it("does not time out while the consumer is slow and the upstream already sent everything", async () => {
@@ -41,7 +41,7 @@ describe("idle timer and slow consumers (R-23)", () => {
     const text: string[] = [];
     for await (const ev of provider(body).stream(req, opts)) {
       if (ev.type === "content_delta") text.push(ev.text);
-      await sleep(250); // each pause is longer than idleMs (100 ms)
+      await sleep(150); // each pause is longer than idleMs (60 ms)
     }
     expect(text.join("")).toBe("abcd");
   });
