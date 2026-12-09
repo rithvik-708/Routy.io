@@ -19,6 +19,12 @@ export interface CandidateGenerationInput {
   quality: QualityStore;
   cfg: RoutingConfig;
   now?: number;
+  /**
+   * Claim the single half-open probe of a recovering model (the request will execute).
+   * Unset for evaluations that execute nothing (explain, shadow): a recovering model is
+   * then eligible unless a probe is already in flight.
+   */
+  claimProbe?: (modelId: string) => boolean;
 }
 
 export interface CandidateGenerationResult {
@@ -27,6 +33,8 @@ export interface CandidateGenerationResult {
   /** One evaluation per configured model, eligible or not, in registry order. */
   evaluations: CandidateEvaluation[];
   notes: string[];
+  /** Recovering models whose half-open probe this request claimed (release the ones it does not use). */
+  probeClaims: string[];
 }
 
 /**
@@ -45,6 +53,7 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
   const evaluations: CandidateEvaluation[] = [];
   const eligible: ModelCandidate[] = [];
   const downButOtherwiseEligible: Array<{ cand: ModelCandidate; ev: CandidateEvaluation }> = [];
+  const probeClaims: string[] = [];
   const unreliableButOtherwiseEligible: Array<{ cand: ModelCandidate; ev: CandidateEvaluation }> = [];
 
   for (const model of input.models) {
@@ -60,7 +69,8 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
       continue;
     }
 
-    const { level: health, excludedAsDown } = healthOf(model, input, now);
+    const { level: health, excludedAsDown: down, halfOpen } = healthOf(model, input, now);
+    let excludedAsDown = down;
     const output = estimateOutputLength({
       modelId: model.id,
       category: classification.primaryCategory,
@@ -139,6 +149,15 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
       estimatedLatencyMs: latency.expectedMs,
       qualityScore: quality?.score,
     });
+    // Half-open: one request at a time may probe a recovering model; the others keep excluding it.
+    if (cons.length === 0 && halfOpen && !excludedAsDown && input.claimProbe) {
+      if (input.claimProbe(model.id)) {
+        probeClaims.push(model.id);
+        notes.push(`${model.id}: recovering after being marked down; this request is its single half-open probe`);
+      } else {
+        excludedAsDown = true;
+      }
+    }
     if (cons.length > 0) {
       ev.eligible = false;
       ev.rejectionReasons = cons;
@@ -177,20 +196,26 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
     }
     notes.push("all otherwise-eligible models are marked down; kept them with a health penalty instead of failing");
   }
-  return { candidates: eligible, evaluations, notes };
+  return { candidates: eligible, evaluations, notes, probeClaims };
 }
 
-function healthOf(model: ModelConfig, input: CandidateGenerationInput, now: number): { level: HealthLevel; excludedAsDown: boolean } {
+/** Cooldown after the model's latest trip: doubles with each failed probe, up to maxCooldownMs. */
+export function cooldownFor(trips: number, cfg: RoutingConfig["health"]): number {
+  const n = Math.max(0, trips - 1);
+  return Math.min(cfg.maxCooldownMs, cfg.cooldownMs * 2 ** Math.min(n, 20));
+}
+
+function healthOf(model: ModelConfig, input: CandidateGenerationInput, now: number): { level: HealthLevel; excludedAsDown: boolean; halfOpen: boolean } {
   const m = input.modelHealth(model.id);
   if (m?.status === "down") {
     const last = m.lastFailureAt ? Date.parse(m.lastFailureAt) : now;
-    const coolingDown = now - last < input.cfg.health.cooldownMs;
-    // After the cooldown the model is half-open: eligible again, with a penalty.
-    return { level: coolingDown ? "down" : "degraded", excludedAsDown: coolingDown };
+    if (now - last < cooldownFor(m.trips, input.cfg.health)) return { level: "down", excludedAsDown: true, halfOpen: false };
+    // After the cooldown the model is half-open: one probe request at a time, with a penalty.
+    return { level: "degraded", excludedAsDown: m.probeInFlight, halfOpen: true };
   }
-  if (m?.status === "degraded") return { level: "degraded", excludedAsDown: false };
+  if (m?.status === "degraded") return { level: "degraded", excludedAsDown: false, halfOpen: false };
   const p = input.providerHealth(model.providerId);
   // Provider-wide health is only a penalty: one model's failures must not exclude its siblings.
-  if (p?.status === "down" || p?.status === "degraded") return { level: "degraded", excludedAsDown: false };
-  return { level: "healthy", excludedAsDown: false };
+  if (p?.status === "down" || p?.status === "degraded") return { level: "degraded", excludedAsDown: false, halfOpen: false };
+  return { level: "healthy", excludedAsDown: false, halfOpen: false };
 }
