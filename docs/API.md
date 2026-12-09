@@ -177,7 +177,8 @@ Public, cheap, never calls providers and never returns credentials.
 Provider status is passive, based on live traffic: `unknown` before any call,
 `healthy` after a success, `degraded` after 1–2 consecutive provider failures, `down`
 after 3. `status` becomes `degraded` if the database is unreachable, no model is
-servable, or a provider is degraded or down.
+servable, or a provider is degraded or down. The database check is bounded at about
+1 s: a stuck database reports `telemetry.healthy: false` instead of hanging the probe.
 
 `GET /health/providers` (authenticated) actively probes each provider's `/models`
 endpoint.
