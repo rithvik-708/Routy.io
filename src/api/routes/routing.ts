@@ -75,7 +75,7 @@ export function registerRoutingInfoRoutes(app: FastifyInstance, deps: RoutingRou
             ttft_p50_ms: s?.ttftP50Ms ?? null,
             // TTFT ~ intercept + per_input_token x prompt tokens, when fitted (used per request by routing).
             ttft_by_input: s?.ttftByInput
-              ? { intercept_ms: s.ttftByInput.interceptMs, per_input_token_ms: s.ttftByInput.perInputTokenMs, samples: s.ttftByInput.sampleCount }
+              ? { intercept_ms: s.ttftByInput.interceptMs, per_input_token_ms: s.ttftByInput.perInputTokenMs, samples: s.ttftByInput.sampleCount, min_input_tokens: s.ttftByInput.minInputTokens, max_input_tokens: s.ttftByInput.maxInputTokens }
               : null,
             success_rate: s?.successRate ?? null,
           },

@@ -53,6 +53,18 @@ describe.skipIf(!url)("session store writes and index set (D-35, PostgreSQL)", (
     expect((await store.load("w-1"))!.currentModel).toBe("b");
   });
 
+  it("does not remember a snapshot the version guard refused", async () => {
+    const a = new PostgresSessionStore(db);
+    const b = new PostgresSessionStore(db); // another instance
+    const s = newState("w-3");
+    await a.save(structuredClone(s));
+    await b.save({ ...structuredClone(s), version: 3, taskMetadata: { owner: "b" } });
+    await a.save({ ...structuredClone(s), version: 2 }); // stale: refused
+    await a.save({ ...structuredClone(s), version: 4, taskMetadata: null });
+    const [row] = await db.sql`select version, task_metadata from routing_sessions where session_id = 'w-3'`;
+    expect(row).toMatchObject({ version: 4, task_metadata: null });
+  });
+
   it("falls back to a full upsert when the row is gone", async () => {
     const store = new PostgresSessionStore(db);
     const s = newState("w-2");

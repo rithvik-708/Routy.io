@@ -155,34 +155,85 @@ export class SessionAnalyticsService {
   }
 
   /**
-   * The session's decisions in request order (session_request_number; decisions are written
-   * asynchronously, so id order is not request order). Rows without a request number (the
-   * session store was unavailable for that request) come last, by id. The cursor stays the
-   * last row's id; the page continues after that row's (request number, id).
+   * The session's decisions in request order: by session incarnation (session_started_at;
+   * an id reused after its session row was deleted numbers its requests from 1 again), then
+   * session_request_number (decisions are written asynchronously, so id order is not request
+   * order), then id. Rows without a request number (the session store was unavailable for
+   * that request) come last within their incarnation; rows from before session_started_at
+   * existed come first. The order matches routing_decisions_session_order_idx, so a page is
+   * an index walk. The cursor carries the last row's sort key itself, so a page still
+   * continues correctly after that row has been deleted (retention).
    */
-  async decisions(sessionId: string, opts: { limit: number; cursor?: number | undefined }) {
+  async decisions(sessionId: string, opts: { limit: number; cursor?: string | undefined }) {
     const sql = this.handle.sql;
-    const cursor = opts.cursor ?? null;
+    const key = opts.cursor === undefined ? null : await this.decisionCursorKey(opts.cursor);
+    const after = key === null ? sql`` : sql`and ${this.afterDecision(key)}`;
     const rows = await sql`
-      select id, decision_id, request_id, session_request_number, mode, strategy, requested_model, selected_model, selected_provider, executed_model,
+      select id, decision_id, request_id, session_request_number, session_started_at, mode, strategy, requested_model, selected_model, selected_provider, executed_model,
              task_category, complexity, task_phase, task_phase_confidence, session_action, session_reason, session_context,
              confidence, est_latency_ms, quality_score, quality_source, cost_known, decision_latency_ms, fallback_occurred,
              fallback_chain, routing_error, inference_status, error_code, input_tokens, output_tokens, actual_cost_usd,
              cost_status, latency_ms, reasons, created_at
       from routing_decisions
-      where session_id = ${sessionId}
-        and (${cursor}::bigint is null or (coalesce(session_request_number, ${NO_NUMBER}), id) > (
-          select coalesce(c.session_request_number, ${NO_NUMBER}), c.id from routing_decisions c where c.id = ${cursor}::bigint))
-      order by coalesce(session_request_number, ${NO_NUMBER}), id
+      where session_id = ${sessionId} ${after}
+      order by session_started_at asc nulls first, session_request_number asc nulls last, id asc
       limit ${opts.limit + 1}`;
     const hasMore = rows.length > opts.limit;
     const page = rows.slice(0, opts.limit).map((r) => ({ ...r, id: Number(r["id"]), actual_cost_usd: num(r["actual_cost_usd"]) }));
-    return { object: "list", session_id: sessionId, data: page, has_more: hasMore, next_cursor: hasMore ? String(page[page.length - 1]!.id) : null };
+    const last = rows[page.length - 1];
+    return {
+      object: "list",
+      session_id: sessionId,
+      data: page,
+      has_more: hasMore,
+      next_cursor: hasMore && last ? encodeDecisionCursor({ startedAt: toDate(last["session_started_at"]), number: (last["session_request_number"] as number | null) ?? null, id: Number(last["id"]) }) : null,
+    };
+  }
+
+  /** The cursor's sort key; a plain id (cursors issued before the key was carried) is looked up. */
+  private async decisionCursorKey(cursor: string): Promise<DecisionCursor | { legacyId: number }> {
+    const key = decodeDecisionCursor(cursor);
+    if (key) return key;
+    const id = Number(cursor);
+    const [row] = await this.handle.sql`select session_started_at, session_request_number from routing_decisions where id = ${id}`;
+    // Deleted meanwhile: fall back to id order rather than ending the listing early.
+    if (!row) return { legacyId: id };
+    return { startedAt: toDate(row["session_started_at"]), number: (row["session_request_number"] as number | null) ?? null, id };
+  }
+
+  /** The predicate for rows after the cursor's position in the decisions order. */
+  private afterDecision(key: DecisionCursor | { legacyId: number }) {
+    const sql = this.handle.sql;
+    if ("legacyId" in key) return sql`id > ${key.legacyId}`;
+    const afterNumber =
+      key.number === null
+        ? sql`(session_request_number is null and id > ${key.id})`
+        : sql`(session_request_number > ${key.number} or session_request_number is null or (session_request_number = ${key.number} and id > ${key.id}))`;
+    if (key.startedAt === null) return sql`(session_started_at is not null or (session_started_at is null and ${afterNumber}))`;
+    const t = key.startedAt.toISOString();
+    return sql`(session_started_at > ${t}::timestamptz or (session_started_at = ${t}::timestamptz and ${afterNumber}))`;
   }
 }
 
-/** Sort key for decisions without a request number: after every numbered one. */
-const NO_NUMBER = 2_147_483_647;
+interface DecisionCursor {
+  startedAt: Date | null;
+  number: number | null;
+  id: number;
+}
+
+const toDate = (v: unknown): Date | null => (v === null || v === undefined ? null : v instanceof Date ? v : new Date(String(v)));
+
+/** `<started-at ms or ->.<request number or ->.<id>`: opaque to clients. */
+export function encodeDecisionCursor(c: DecisionCursor): string {
+  return `${c.startedAt ? c.startedAt.getTime() : "-"}.${c.number ?? "-"}.${c.id}`;
+}
+
+export function decodeDecisionCursor(s: string): DecisionCursor | null {
+  const m = /^(-|\d{1,15})\.(-|\d{1,10})\.(\d{1,18})$/.exec(s);
+  if (!m) return null;
+  return { startedAt: m[1] === "-" ? null : new Date(Number(m[1])), number: m[2] === "-" ? null : Number(m[2]), id: Number(m[3]) };
+}
+
 
 const round = (n: number | null) => (n === null ? null : Math.round(n * 1000) / 1000);
 const bigints = (r: Record<string, unknown>) => ({

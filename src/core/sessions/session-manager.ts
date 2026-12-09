@@ -11,6 +11,9 @@ import {
   type SessionTurn,
 } from "./session.types.js";
 
+/** Cache entries a capacity eviction looks at, at most, before refusing the new session. */
+const CAPACITY_EVICT_MAX_VISIT = 256;
+
 export type SessionUnavailableReason = "disabled" | "store_error" | "store_timeout" | "breaker_open" | "capacity";
 
 /** A request's hold on a session: the live state and the request's number within it. */
@@ -188,9 +191,10 @@ export class SessionManager {
    * yet, or a request is using it). An evicted session is reloaded from the store on its
    * next request.
    */
-  private evictIdle(target: number, keep?: string): void {
+  private evictIdle(target: number, keep?: string, maxVisit = Infinity): void {
+    let visited = 0;
     for (const [key] of this.cache) {
-      if (this.cache.size <= target) break;
+      if (this.cache.size <= target || visited++ >= maxVisit) break;
       if (key === keep || (this.activeRequests.get(key) ?? 0) > 0 || this.writing.has(key) || this.dirty.has(key)) continue;
       this.cache.delete(key);
     }
@@ -274,8 +278,13 @@ export class SessionManager {
         return { ok: false, reason: timeout ? "store_timeout" : "store_error" };
       }
       if (!state) {
-        // Idle cached sessions are already persisted: evict them before refusing a new one.
-        if (this.cache.size >= this.opts.config.maxActiveSessions) this.evictIdle(this.opts.config.maxActiveSessions - 1);
+        // Idle cached sessions are already persisted: evict them before refusing a new one. This
+        // runs only right after a successful store lookup, so an evicted session can be reloaded.
+        // At most CAPACITY_EVICT_MAX_VISIT entries are visited, so a cache full of busy sessions
+        // does not cost a full scan per new session.
+        if (this.cache.size >= this.opts.config.maxActiveSessions) {
+          this.evictIdle(this.opts.config.maxActiveSessions - 1, undefined, CAPACITY_EVICT_MAX_VISIT);
+        }
         if (this.cache.size >= this.opts.config.maxActiveSessions) return { ok: false, reason: "capacity" };
         state = this.newState(ref, this.now());
       }

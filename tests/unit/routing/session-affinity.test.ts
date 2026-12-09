@@ -187,7 +187,19 @@ describe("session affinity: adaptive switching and hysteresis", () => {
       const { outcome } = applySessionAffinity(i);
       expect(outcome).toMatchObject({ action: "switch", selectedModel: "b", reasonCode: "latency_exceeded" });
       expect(outcome.explanation).toContain("20000 ms");
-      expect(outcome.explanation).toContain("2x its expected latency");
+      expect(outcome.explanation).toContain("2x its typical turn latency");
+    });
+
+    it("judges turns against the model's typical turn, not this request's estimate", () => {
+      // A small max_tokens makes this request's estimate 1 s; the model's turns typically take 15 s.
+      const typical = (id: string, expectedMs: number, typicalTurnMs: number) =>
+        ({ ...cand(id, expectedMs), latency: { expectedMs, source: "historical", healthPenaltyFactor: 1, typicalTurnMs } }) as unknown as ModelCandidate;
+      const usual = input(R(["a", 2], ["b", 1]), { ctx: ctx({ recentLatenciesCurrentMs: [15_000, 16_000] }) });
+      usual.candidates = [typical("a", 1_000, 15_000), typical("b", 500, 20_000)];
+      expect(applySessionAffinity(usual).outcome.action).toBe("retain");
+      const slow = input(R(["a", 2], ["b", 1]), { ctx: ctx({ recentLatenciesCurrentMs: [31_000, 33_000] }) });
+      slow.candidates = [typical("a", 1_000, 15_000), typical("b", 500, 20_000)];
+      expect(applySessionAffinity(slow).outcome).toMatchObject({ reasonCode: "latency_exceeded" });
     });
 
     it("does not switch within 2x, nor when the expectation is only the config fallback", () => {
@@ -214,7 +226,9 @@ describe("session affinity: adaptive switching and hysteresis", () => {
       expect(applySessionAffinity(i).outcome.action).toBe("retain");
       const above = input(R(["a", 2], ["b", 1]), { ctx: ctx({ recentLatenciesCurrentMs: [11_000, 12_000] }) });
       above.candidates = [hist("a", 1_000), hist("b", 300)];
-      expect(applySessionAffinity(above).outcome).toMatchObject({ reasonCode: "latency_exceeded" });
+      const { outcome } = applySessionAffinity(above);
+      expect(outcome).toMatchObject({ reasonCode: "latency_exceeded" });
+      expect(outcome.explanation).toContain("the relative limit's floor");
     });
 
     it("can be turned off", () => {

@@ -142,6 +142,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     new InMemoryRoutingStats(routingConfig.stats.inMemoryWindowSize, routingConfig.stats.windowHours, {
       recentWindowHours: routingConfig.stats.recentWindowHours,
       minRebuildMs: routingConfig.stats.inMemoryRebuildMs,
+      minSamples: routingConfig.stats.minSamples,
     });
   const quality = new QualityStore(opts.qualityScores ?? null, routingConfig.quality, routingConfig.models);
   const routingTelemetry = new RoutingTelemetryService(opts.routingTelemetrySink ?? new LogRoutingTelemetrySink(opts.logger), opts.logger, opts.telemetryMaxPending);

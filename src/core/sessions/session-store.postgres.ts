@@ -80,7 +80,10 @@ const MAX_REMEMBERED = 10_000;
  * PostgreSQL session store. Lookups use the unique index on session_id. Writes for one
  * session are serialized by the manager, so the latest snapshot always lands last.
  *
- * Write cost: the first save of a session (in this process) is a full upsert. Later saves
+ * Write cost: the first save of a session (in this process) is a full upsert. Only a
+ * snapshot this process actually wrote is remembered: not one read by load() (jsonb comes
+ * back with its keys reordered, so it would never compare equal), and not one the version
+ * guard refused (the database does not hold it). Later saves
  * are an UPDATE that rewrites a JSONB column only when it changed since the last save
  * (model_history changes on a model switch, not every turn; affinity_state and
  * initial_routing rarely): an unchanged column keeps its stored value as is, so large
@@ -95,9 +98,7 @@ export class PostgresSessionStore implements SessionStore {
   async load(sessionId: string): Promise<SessionState | null> {
     const rows = await this.handle.sql`select * from routing_sessions where session_id = ${sessionId} limit 1`;
     if (!rows.length) return null;
-    const state = rowToState(rows[0] as Row);
-    this.remember(state.sessionId, sessionJson(state));
-    return state;
+    return rowToState(rows[0] as Row);
   }
 
   async save(s: SessionState): Promise<void> {
@@ -107,8 +108,9 @@ export class PostgresSessionStore implements SessionStore {
       this.remember(s.sessionId, json);
       return;
     }
-    await this.upsert(s, json);
-    this.remember(s.sessionId, json);
+    if (await this.upsert(s, json)) this.remember(s.sessionId, json);
+    // Refused: a newer version is stored. What it holds is unknown, so the next save is a full upsert.
+    else this.saved.delete(s.sessionId);
   }
 
   private remember(id: string, json: SessionJson): void {
@@ -143,9 +145,10 @@ export class PostgresSessionStore implements SessionStore {
     return r.count > 0;
   }
 
-  private async upsert(s: SessionState, json: SessionJson): Promise<void> {
+  /** False when the version guard refused it (a newer snapshot is stored). */
+  private async upsert(s: SessionState, json: SessionJson): Promise<boolean> {
     const sql = this.handle.sql;
-    await sql`
+    const r = await sql`
       insert into routing_sessions (
         session_id, source, status, generation, created_at, last_activity_at, expires_at, ended_at, end_reason,
         initial_routing, current_strategy, affinity_mode, current_model, current_provider, current_model_since,
@@ -181,6 +184,7 @@ export class PostgresSessionStore implements SessionStore {
         version = excluded.version
       -- Never let an older snapshot overwrite a newer one.
       where routing_sessions.version <= excluded.version`;
+    return r.count > 0;
   }
 
   async expireIdle(idleBefore: Date, now: Date): Promise<number> {

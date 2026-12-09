@@ -74,6 +74,8 @@ export interface RoutingTelemetryRecord {
   sessionContext?: Record<string, unknown> | null;
   /** The request's number within its session (1-based): the order the decisions endpoint lists turns in. */
   sessionRequestNumber?: number | null;
+  /** When the session was created: request numbers are only unique within one incarnation of an id. */
+  sessionStartedAt?: Date | null;
 
   createdAt: Date;
 }
@@ -177,6 +179,7 @@ export class PostgresRoutingTelemetrySink implements RoutingTelemetrySink {
       taskPhaseConfidence: r.taskPhaseConfidence ?? null,
       sessionContext: r.sessionContext ?? null,
       sessionRequestNumber: r.sessionRequestNumber ?? null,
+      sessionStartedAt: r.sessionStartedAt ?? null,
       createdAt: r.createdAt,
     });
   }

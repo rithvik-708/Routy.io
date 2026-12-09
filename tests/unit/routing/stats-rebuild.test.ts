@@ -35,4 +35,23 @@ describe("in-memory stats snapshot rebuilds are rate-limited (R-36)", () => {
     eager.observe(obs(100));
     expect(eager.snapshot().models.get("m")?.sampleCount).toBe(2);
   });
+
+  it("rebuilds when the clock went backwards instead of freezing the snapshot", () => {
+    let now = 100_000;
+    const s = new InMemoryRoutingStats(500, 24, { minRebuildMs: 1_000, now: () => now });
+    s.observe(obs(100));
+    const first = s.snapshot();
+    now -= 600_000; // NTP step back 10 minutes
+    s.observe(obs(200));
+    expect(s.snapshot()).not.toBe(first);
+  });
+
+  it("rebuilds an unchanged snapshot after a minute, so old observations leave the window", () => {
+    let now = Date.now();
+    const s = new InMemoryRoutingStats(500, 1, { minRebuildMs: 1_000, now: () => now });
+    s.observe(obs(100));
+    expect(s.snapshot().models.get("m")?.sampleCount).toBe(1);
+    now += 2 * 3_600_000; // no traffic for longer than the 1 h window
+    expect(s.snapshot().models.get("m")).toBeUndefined();
+  });
 });

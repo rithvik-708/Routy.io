@@ -29,6 +29,14 @@ const listSchema = windowSchema
   })
   .strict();
 
+/** The decisions cursor carries its sort key (`<ms>.<number>.<id>`, `-` for null); a plain id is still accepted. */
+const decisionsPageSchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    cursor: z.string().regex(/^(\d{1,18}|(-|\d{1,15})\.(-|\d{1,10})\.\d{1,18})$/).optional(),
+  })
+  .strict();
+
 const pageSchema = z
   .object({
     limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -82,8 +90,8 @@ export function registerSessionAnalyticsRoutes(app: FastifyInstance, deps: { ana
 
   app.get("/v1/analytics/sessions/:sessionId/decisions", async (request) => {
     const id = sessionParam(request.params);
-    const q = parse(pageSchema, request.query);
-    return svc().decisions(id, { limit: q.limit, cursor: q.cursor ? Number(q.cursor) : undefined });
+    const q = parse(decisionsPageSchema, request.query);
+    return svc().decisions(id, { limit: q.limit, cursor: q.cursor });
   });
 }
 

@@ -15,6 +15,9 @@ describe("analytics window (D-29)", () => {
   it("accepts up to 90 days and rejects longer or inverted windows with a 400", () => {
     const until = new Date(now);
     expect(() => analyticsWindow({ since: new Date(now - 90 * DAY), until }, now)).not.toThrow();
+    // "The last 90 days" without an `until`: the default minute of slack past now does not count.
+    expect(() => analyticsWindow({ since: new Date(now - 90 * DAY) }, now)).not.toThrow();
+    expect(() => analyticsWindow({ since: new Date(now - 90 * DAY - 1) }, now)).toThrow(/90 days/);
     const long = (() => {
       try {
         analyticsWindow({ since: new Date(now - 91 * DAY), until }, now);

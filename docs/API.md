@@ -156,7 +156,7 @@ its aliases (`routy/auto`), the union of servable capabilities, and `candidates`
 | `GET /v1/analytics/sessions/summary` | admin key | Session totals and distributions |
 | `GET /v1/analytics/sessions` | admin key | Sessions, newest first. Filters: `status`, `model`, `affinity`, `since`, `until`. Paging: `limit` 1–100, `cursor`. |
 | `GET /v1/analytics/sessions/:sessionId` | admin key | One session: state, model and provider history, recent requests |
-| `GET /v1/analytics/sessions/:sessionId/decisions` | admin key | The session's routing decisions in request order (`session_request_number`; rows without one last), with `limit` and `cursor` |
+| `GET /v1/analytics/sessions/:sessionId/decisions` | admin key | The session's routing decisions in request order: by session incarnation (`session_started_at`, since a reused id numbers from 1 again), then `session_request_number` (rows without one last), with `limit` and `cursor` (opaque; it carries the last row's sort key, so paging survives that row being deleted) |
 
 Analytics accept `since` and `until` (ISO 8601 with offset) and `mode` (`intelligent` or `shadow`).
 The window defaults to the last 30 days and may span at most 90 days. A longer window, or

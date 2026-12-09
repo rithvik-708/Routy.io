@@ -715,6 +715,7 @@ export class RoutingService {
       taskPhaseConfidence: d?.taskPhase?.confidence ?? analysis?.phase?.confidence ?? null,
       sessionContext: o.session?.context ? summarizeContext(o.session.context) : null,
       sessionRequestNumber: o.session?.lease?.requestNumber ?? null,
+      sessionStartedAt: o.session?.lease?.state.createdAt ?? null,
       createdAt: new Date(),
     };
   }
