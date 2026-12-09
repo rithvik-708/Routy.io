@@ -48,3 +48,32 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+
+  # The one-command beta setup (docker-compose.yml): the image builds, migrations run, and the
+  # gateway answers /health with Postgres telemetry. Dummy keys: no provider is called.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start Routy and Postgres
+        run: |
+          printf 'ROUTY_API_KEY=routy-ci-key-0123456789abcdef\nNVIDIA_NIM_API_KEY=nvapi-ci-dummy\n' > .env
+          docker compose up -d --build --wait
+      - name: Check the gateway
+        run: |
+          health=$(curl -fsS http://127.0.0.1:4000/health)
+          echo "$health"
+          echo "$health" | jq -e '.status == "ok" and .telemetry.sink == "postgres" and .telemetry.healthy and .models.servable > 0'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4000/v1/models)" = 401
+          curl -fsS http://127.0.0.1:4000/v1/models -H 'Authorization: Bearer routy-ci-key-0123456789abcdef' | jq -e '.data | length > 0'
+      - name: Restart (migrations are idempotent)
+        run: |
+          docker compose restart routy
+          docker compose up -d --wait
+          curl -fsS http://127.0.0.1:4000/health | jq -e '.telemetry.healthy'
+      - name: Logs
+        if: always()
+        run: docker compose logs --no-color
+      - run: docker compose down -v
+        if: always()

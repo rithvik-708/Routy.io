@@ -1,0 +1,50 @@
+# Routy + PostgreSQL in one command:
+#
+#   cp .env.example .env      # set ROUTY_API_KEY and NVIDIA_NIM_API_KEY
+#   docker compose up -d
+#
+# Routy is published on 127.0.0.1:4000 only (not on your network). Telemetry lives in the
+# routy-pg volume; `docker compose down -v` deletes it. See docs/BETA_TESTING.md.
+name: routy
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: routy
+      POSTGRES_PASSWORD: routy
+      POSTGRES_DB: routy
+    volumes:
+      - routy-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U routy -d routy"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  routy:
+    build: .
+    image: routy:local
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Every other setting (timeouts, log level, providers, ...) is read from .env.
+    env_file:
+      - path: .env
+        required: false
+    # These win over .env: inside the container Routy must listen on all interfaces and use the
+    # bundled database, whatever .env says for a non-Docker setup.
+    environment:
+      HOST: 0.0.0.0
+      PORT: "4000"
+      TELEMETRY_SINK: postgres
+      DATABASE_URL: postgresql://routy:routy@postgres:5432/routy
+      ROUTY_API_KEY: ${ROUTY_API_KEY:?Set ROUTY_API_KEY in .env (see docs/BETA_TESTING.md)}
+      NVIDIA_NIM_API_KEY: ${NVIDIA_NIM_API_KEY:?Set NVIDIA_NIM_API_KEY in .env (free at build.nvidia.com)}
+    ports:
+      - "127.0.0.1:${ROUTY_PORT:-4000}:4000"
+    restart: unless-stopped
+
+volumes:
+  routy-pg:
