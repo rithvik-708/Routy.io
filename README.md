@@ -229,6 +229,12 @@ The automated suite uses a mock upstream HTTP server and never calls paid APIs. 
 Postgres persistence tests run when `TEST_DATABASE_URL` is set (they truncate that
 database) and are skipped otherwise.
 
+Test files run in parallel, except those on the shared test database: name such a file
+`*.pg.test.ts` (or `*persistence*.test.ts`) and it runs in the serial `postgres` project
+(`vitest.config.ts`); `tests/unit/test-layout.test.ts` fails otherwise. To simulate a stalled
+provider, hold the mock upstream's response with `holdUntilClosed(res)` and use short limits
+instead of sleeping: no test sleeps longer than 200 ms. The full suite takes about 10 s.
+
 **Git hooks** (husky, installed by `pnpm install`):
 
 - **pre-commit:** runs `pnpm typecheck` and the tests related to the staged files.
