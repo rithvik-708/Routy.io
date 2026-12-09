@@ -59,6 +59,8 @@ ROUTY_API_KEY=<the key you just generated>
 NVIDIA_NIM_API_KEY=nvapi-...
 ```
 
+`ROUTY_API_KEY` is **your own** key. It's a password between OpenCode and the Routy running on your machine, and it never leaves your machine. Nobody gives it to you, and you never need to send it to anyone, including us.
+
 Leave everything else as it is. The database settings in `.env` are for running without Docker; the Docker setup uses its own bundled database and ignores them.
 
 ### 3. Start Routy
@@ -79,11 +81,21 @@ Expect `"status":"ok"`, `"telemetry":{"sink":"postgres","healthy":true}` and `"m
 
 ### 5. Point OpenCode at Routy
 
-Set your gateway key in the terminal you'll run OpenCode from:
+OpenCode sends your gateway key with every request, and reads it from the `ROUTY_API_KEY` environment variable. Set it once, permanently, with the same key as in `.env`:
+
+| Your system | Command (run once) |
+|---|---|
+| macOS (zsh, the default) | `echo 'export ROUTY_API_KEY=<your key>' >> ~/.zshrc` |
+| Linux, or macOS with bash | `echo 'export ROUTY_API_KEY=<your key>' >> ~/.bashrc` |
+| Windows (PowerShell or cmd) | `setx ROUTY_API_KEY "<your key>"` |
+
+Then **open a new terminal** (the setting only applies to terminals opened afterwards) and check it:
 
 ```bash
-export ROUTY_API_KEY=<your key>          # PowerShell: $env:ROUTY_API_KEY = "<your key>"
+echo $ROUTY_API_KEY          # Windows PowerShell: echo $env:ROUTY_API_KEY
 ```
+
+It should print your key. A plain `export` or `$env:...` in one terminal works too, but only in that window: a new terminal, or tomorrow's, won't have it.
 
 Copy [`opencode.example.json`](../opencode.example.json) to `opencode.json` in **your project's** root (or to `~/.config/opencode/opencode.json`). Change its last line to:
 
@@ -154,7 +166,7 @@ You don't need to watch Routy while you work. Use the agent normally.
 
 ## Collecting your session data (optional, very helpful)
 
-Routy records what it did in each session, without your prompts or code. After your session, in a terminal with `ROUTY_API_KEY` set:
+Routy records what it did in each session, without your prompts or code. After your session, in any terminal (your key is set from step 5; in PowerShell, write `$env:ROUTY_API_KEY` where the commands say `$ROUTY_API_KEY`, and use `curl.exe`):
 
 ```bash
 # Your recent sessions (id, model, number of requests, switches, errors)
@@ -204,7 +216,7 @@ Overall
 | `ROUTY_API_KEY must be at least 16 characters` (in `docker compose logs routy`) | Use a key generated as in step 2. |
 | `/health` doesn't answer | Run `docker compose ps`: both services should say `healthy`. If not, `docker compose logs routy` shows why. |
 | Every request fails, and `docker compose logs routy` shows authentication errors from NVIDIA | Your `NVIDIA_NIM_API_KEY` is wrong or expired. Fix it in `.env`, then `docker compose up -d`. |
-| `401 invalid_api_key` in OpenCode | `ROUTY_API_KEY` isn't set in the terminal where you started OpenCode, or it doesn't match `.env`. |
+| `401 invalid_api_key` in OpenCode | OpenCode can't see your key, or it differs from `.env`. Run `echo $ROUTY_API_KEY` (PowerShell: `echo $env:ROUTY_API_KEY`) in the terminal where you start OpenCode. Empty: set it as in step 5 and open a new terminal. Different from `.env`: fix whichever is wrong; if you changed `.env`, run `docker compose up -d`. |
 | `opencode models` shows no `routy/*` | `opencode.json` isn't in the project root or `~/.config/opencode/`, or OpenCode runs as a background service: restart it or use `--standalone`. |
 | Many `429` / `model_unavailable` errors | You're hitting the free-tier rate limit. Wait a few minutes. |
 | Without Docker: `cannot connect to PostgreSQL at DATABASE_URL` | Postgres isn't running, or the password in `DATABASE_URL` is wrong. Then run `pnpm db:setup-test` again. |
