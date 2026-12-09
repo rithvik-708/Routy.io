@@ -34,6 +34,15 @@ export const envSchema = z
 
     TELEMETRY_SINK: z.enum(["postgres", "log"]).default("postgres"),
     DATABASE_URL: optionalString,
+    /** Request-path pool (session lookups and saves, telemetry writes). */
+    DATABASE_POOL_MAX: intWithDefault(10, 1, 200),
+    /** Server-side statement_timeout on the request-path pool (0 = none). */
+    DATABASE_STATEMENT_TIMEOUT_MS: intWithDefault(15_000, 0, 600_000),
+    /** Separate small pool for the routing stats refresh and the analytics endpoints, so they cannot starve request-path lookups. */
+    DATABASE_ANALYTICS_POOL_MAX: intWithDefault(2, 1, 50),
+    DATABASE_ANALYTICS_STATEMENT_TIMEOUT_MS: intWithDefault(30_000, 0, 600_000),
+    /** Telemetry writes held in memory at most when the database is slow; beyond it records are dropped (and counted). */
+    TELEMETRY_MAX_PENDING: intWithDefault(5_000, 100, 1_000_000),
 
     NVIDIA_NIM_API_KEY: optionalString,
     NVIDIA_NIM_BASE_URL: optionalUrl("https://integrate.api.nvidia.com/v1"),
