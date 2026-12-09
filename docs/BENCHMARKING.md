@@ -90,6 +90,12 @@ were not comparable.
 - **What counts:** an infrastructure error is a session that got no answer it could be scored on
   (timeout, rate limit, provider or network failure; v2 `error_infra`, v1 `error`). Evaluator
   errors are harness faults: they are never re-attempted.
+- **Same-turn retry first** (`--turn-infra-retries`, default 2): a 503/504, or an in-band
+  `provider_timeout`/`provider_unavailable`, that arrives **before any content** is retried as
+  the same turn after 10 s, then 20 s (or the server's `Retry-After`). Nothing reached the agent,
+  so the session continues where it was instead of being rerun from turn 1. These retries count
+  in `retries` and separately as `infraRetries` per turn and per session. Client timeouts are not
+  retried. Only when these retries are exhausted does the session end as an infrastructure error.
 - **Re-attempt** (`--infra-retries`, default 1; `--infra-retry-cooldown-ms`, default 300000):
   - After the main pass, every session whose latest attempt is an infrastructure error runs
     again, after the cooldown, up to N rounds.
