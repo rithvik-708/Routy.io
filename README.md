@@ -176,7 +176,8 @@ All options are documented in [.env.example](.env.example). The important ones:
   returns `400 capability_not_supported`.
 - `timeouts` (optional) overrides `REQUEST_TIMEOUT_MS` for one model, in milliseconds
   (1,000–900,000): `firstByteMs` (streaming: request sent to first body byte),
-  `idleMs` (streaming: longest gap between chunks after that) and `totalMs`
+  `idleMs` (streaming: longest gap between chunks after that, counted only while Routy
+  waits on the provider, never while it waits for a slow client to read) and `totalMs`
   (non-streaming: whole response; defaults to the larger of `REQUEST_TIMEOUT_MS` and
   `firstByteMs`). Omitted fields use `REQUEST_TIMEOUT_MS`; without `firstByteMs`, the
   response headers and the first body chunk each get `REQUEST_TIMEOUT_MS`. A timeout returns
