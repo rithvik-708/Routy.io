@@ -258,6 +258,16 @@ describe("streaming", () => {
     expect(app.memory!.records[0]!.usage.source).toBe("provider");
   });
 
+  it("passes the upstream's Retry-After on to the client on a 429 (R-16)", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 429, { error: { message: "slow down" } }, { "retry-after": "7" }));
+    const res = await post(app, hello);
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("7");
+    await settled(app);
+    // A 429 is backpressure on the key, not a broken model.
+    expect(app.modelHealth.get("nim-test")?.status ?? "unknown").not.toMatch(/down|degraded/);
+  });
+
   it("returns a normal HTTP error when the upstream fails before streaming starts", async () => {
     upstream.setHandlers((_r, res) => sendJson(res, 429, {}));
     const res = await post(app, { ...hello, stream: true });
