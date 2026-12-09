@@ -150,12 +150,18 @@ export const routingDecisions = pgTable(
     taskPhase: text("task_phase"),
     taskPhaseConfidence: doublePrecision("task_phase_confidence"),
     sessionContext: jsonb("session_context"),
+    /**
+     * The request's number within its session (1-based). Decisions are inserted
+     * asynchronously, so id order is not request order; the session decisions endpoint
+     * orders by this. NULL outside sessions and when the session store was unavailable.
+     */
+    sessionRequestNumber: integer("session_request_number"),
 
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("routing_decisions_decision_id_uq").on(t.decisionId),
-    index("routing_decisions_session_idx").on(t.sessionId, t.id),
+    index("routing_decisions_session_request_idx").on(t.sessionId, t.sessionRequestNumber, t.id),
     index("routing_decisions_request_id_idx").on(t.requestId),
     index("routing_decisions_created_at_idx").on(t.createdAt),
     index("routing_decisions_mode_created_idx").on(t.mode, t.createdAt),

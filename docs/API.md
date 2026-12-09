@@ -156,7 +156,7 @@ its aliases (`routy/auto`), the union of servable capabilities, and `candidates`
 | `GET /v1/analytics/sessions/summary` | admin key | Session totals and distributions |
 | `GET /v1/analytics/sessions` | admin key | Sessions, newest first. Filters: `status`, `model`, `affinity`, `since`, `until`. Paging: `limit` 1–100, `cursor`. |
 | `GET /v1/analytics/sessions/:sessionId` | admin key | One session: state, model and provider history, recent requests |
-| `GET /v1/analytics/sessions/:sessionId/decisions` | admin key | The session's routing decisions in chronological order (`limit`, `cursor`) |
+| `GET /v1/analytics/sessions/:sessionId/decisions` | admin key | The session's routing decisions in request order (`session_request_number`; rows without one last), with `limit` and `cursor` |
 
 Analytics accept `since` and `until` (ISO 8601 with offset) and `mode` (`intelligent` or `shadow`).
 The admin key is `ROUTY_ADMIN_API_KEY`, or `ROUTY_API_KEY` when that is unset.
