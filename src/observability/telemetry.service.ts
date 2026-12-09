@@ -167,11 +167,20 @@ export class PostgresTelemetrySink implements TelemetrySink {
  */
 export class TelemetryService {
   private readonly pending = new Set<Promise<void>>();
+  private droppedCount = 0;
+  private lastDropLog = 0;
 
   constructor(
     private readonly sink: TelemetrySink,
     private readonly logger: Logger,
+    /** Sink writes in flight at most; beyond it records are dropped (counted, logged) instead of piling up in memory. */
+    private readonly maxPending = 5_000,
   ) {}
+
+  /** Records dropped because the sink could not keep up. */
+  get dropped(): number {
+    return this.droppedCount;
+  }
 
   get sinkName() {
     return this.sink.name;
@@ -200,6 +209,16 @@ export class TelemetryService {
       },
       "inference completed",
     );
+    if (this.pending.size >= this.maxPending) {
+      this.droppedCount++;
+      const now = Date.now();
+      // At most one warning per 10 s: a dropping sink must not also flood the log.
+      if (now - this.lastDropLog >= 10_000) {
+        this.lastDropLog = now;
+        this.logger.warn({ sink: this.sink.name, pending: this.pending.size, droppedTotal: this.droppedCount }, "telemetry sink is not keeping up: record dropped");
+      }
+      return;
+    }
     const p = this.sink
       .record(t)
       .catch((err: unknown) => {
@@ -214,7 +233,14 @@ export class TelemetryService {
     await this.sink.flush();
   }
 
-  healthy(): Promise<boolean | null> {
-    return this.sink.healthy();
+  /** The sink's health, answered within `timeoutMs` (a stuck database counts as unhealthy). */
+  async healthy(timeoutMs = 1_000): Promise<boolean | null> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), timeoutMs)));
+    try {
+      return await Promise.race([this.sink.healthy().catch(() => false), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
