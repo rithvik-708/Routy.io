@@ -363,6 +363,9 @@ describe("v2 report helpers", () => {
       const md = renderReport(meta, [rec("A", "t1", 1, "passed")], [summarize("A", [rec("A", "t1", 1, "passed")], new Set())], null);
       expect(md).toContain("per-request client timeout 600 s for every strategy and model (4 client retries; timeouts are not retried)");
       expect(md).toContain("requests over 300 s are reported separately");
+      expect(md).toContain("- Concurrency: 1 session(s) at once");
+      const concurrent = renderReport({ ...meta, concurrency: 3 }, [rec("A", "t1", 1, "passed")], [summarize("A", [rec("A", "t1", 1, "passed")], new Set())], null);
+      expect(concurrent).toContain("- Concurrency: 3 session(s) at once (never two on the same fixed model");
       expect(md).not.toContain("Cut-off replies:");
       for (const policy of ["continue", "end"] as const) {
         const withPolicy = renderReport({ ...meta, onTruncation: policy }, [rec("A", "t1", 1, "passed")], [summarize("A", [rec("A", "t1", 1, "passed")], new Set())], null);
