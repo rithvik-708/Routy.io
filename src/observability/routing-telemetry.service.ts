@@ -69,6 +69,8 @@ export interface RoutingTelemetryRecord {
   taskPhase?: string | null;
   taskPhaseConfidence?: number | null;
   sessionContext?: Record<string, unknown> | null;
+  /** The request's number within its session (1-based): the order the decisions endpoint lists turns in. */
+  sessionRequestNumber?: number | null;
 
   createdAt: Date;
 }
@@ -151,6 +153,7 @@ export class PostgresRoutingTelemetrySink implements RoutingTelemetrySink {
       taskPhase: r.taskPhase ?? null,
       taskPhaseConfidence: r.taskPhaseConfidence ?? null,
       sessionContext: r.sessionContext ?? null,
+      sessionRequestNumber: r.sessionRequestNumber ?? null,
       createdAt: r.createdAt,
     });
   }

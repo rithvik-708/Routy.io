@@ -133,23 +133,35 @@ export class SessionAnalyticsService {
     };
   }
 
+  /**
+   * The session's decisions in request order (session_request_number; decisions are written
+   * asynchronously, so id order is not request order). Rows without a request number (the
+   * session store was unavailable for that request) come last, by id. The cursor stays the
+   * last row's id; the page continues after that row's (request number, id).
+   */
   async decisions(sessionId: string, opts: { limit: number; cursor?: number | undefined }) {
     const sql = this.handle.sql;
+    const cursor = opts.cursor ?? null;
     const rows = await sql`
-      select id, decision_id, request_id, mode, strategy, requested_model, selected_model, selected_provider, executed_model,
+      select id, decision_id, request_id, session_request_number, mode, strategy, requested_model, selected_model, selected_provider, executed_model,
              task_category, complexity, task_phase, task_phase_confidence, session_action, session_reason, session_context,
              confidence, est_latency_ms, quality_score, quality_source, cost_known, decision_latency_ms, fallback_occurred,
              fallback_chain, routing_error, inference_status, error_code, input_tokens, output_tokens, actual_cost_usd,
              cost_status, latency_ms, reasons, created_at
       from routing_decisions
-      where session_id = ${sessionId} and (${opts.cursor ?? null}::bigint is null or id > ${opts.cursor ?? null})
-      order by id asc
+      where session_id = ${sessionId}
+        and (${cursor}::bigint is null or (coalesce(session_request_number, ${NO_NUMBER}), id) > (
+          select coalesce(c.session_request_number, ${NO_NUMBER}), c.id from routing_decisions c where c.id = ${cursor}::bigint))
+      order by coalesce(session_request_number, ${NO_NUMBER}), id
       limit ${opts.limit + 1}`;
     const hasMore = rows.length > opts.limit;
     const page = rows.slice(0, opts.limit).map((r) => ({ ...r, id: Number(r["id"]), actual_cost_usd: num(r["actual_cost_usd"]) }));
     return { object: "list", session_id: sessionId, data: page, has_more: hasMore, next_cursor: hasMore ? String(page[page.length - 1]!.id) : null };
   }
 }
+
+/** Sort key for decisions without a request number: after every numbered one. */
+const NO_NUMBER = 2_147_483_647;
 
 const round = (n: number | null) => (n === null ? null : Math.round(n * 1000) / 1000);
 const bigints = (r: Record<string, unknown>) => ({
