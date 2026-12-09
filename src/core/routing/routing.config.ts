@@ -320,8 +320,17 @@ export const routingConfigSchema = z
 
     stats: z
       .object({
+        /** Long window: output-length priors and cut-off rates. */
         windowHours: z.number().positive().default(24 * 7),
+        /**
+         * Recent window: success rate and latency. Short, so a failure in the last hour
+         * moves routing within minutes and an old outage stops counting after a few hours.
+         */
+        recentWindowHours: z.number().positive().default(6),
+        /** How often the recent part is recomputed (Postgres). */
         refreshMs: z.number().int().positive().default(60_000),
+        /** How often the long-window part is recomputed (Postgres). */
+        longRefreshMs: z.number().int().positive().default(900_000),
         minSamples: z.number().int().positive().default(5),
         inMemoryWindowSize: z.number().int().positive().default(500),
       })

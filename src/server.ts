@@ -60,7 +60,7 @@ async function main() {
     }
     sink = new PostgresTelemetrySink(db);
     routingSink = new PostgresRoutingTelemetrySink(db);
-    routingStats = new PostgresRoutingStats(db, logger, { windowHours: routing.stats.windowHours, refreshMs: routing.stats.refreshMs });
+    routingStats = new PostgresRoutingStats(db, logger, routing.stats);
     analytics = new RoutingAnalyticsService(db);
     sessionStore = new PostgresSessionStore(db);
     sessionAnalytics = new SessionAnalyticsService(db);
