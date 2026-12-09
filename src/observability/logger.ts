@@ -36,11 +36,13 @@ export function createLoggerOptions(cfg: LoggerConfig): LoggerOptions {
 /**
  * The process logger. JSON logs go to an asynchronous stdout destination: a synchronous
  * write per log line (several per request: Fastify's request lines and the telemetry line)
- * blocks the event loop that also streams tokens. Buffered lines are flushed on shutdown
- * (logger.flush()) and synchronously on process exit. LOG_PRETTY uses its own transport.
+ * blocks the event loop that also streams tokens. Lines are not held back to fill a batch
+ * (no minLength): each is written as soon as the previous write finishes, so a quiet instance
+ * still shows its logs at once. Shutdown waits for logger.flush(); pino flushes synchronously
+ * on process exit. LOG_PRETTY uses its own transport.
  */
 export function createLogger(cfg: LoggerConfig): Logger {
   const opts = createLoggerOptions(cfg);
   if (cfg.pretty) return pino(opts);
-  return pino(opts, pino.destination({ dest: 1, sync: false, minLength: 4096 }));
+  return pino(opts, pino.destination({ dest: 1, sync: false }));
 }

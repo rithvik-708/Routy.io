@@ -1,6 +1,6 @@
 import { buildApp } from "./app.js";
 import { ConfigError, loadEnv } from "./config/env.js";
-import { loadModelsFile } from "./config/models.js";
+import { firstDataHoldMsFor, loadModelsFile } from "./config/models.js";
 import { createProviderRegistryFromEnv } from "./core/providers/provider-registry.js";
 import { createDatabase, type DatabaseHandle } from "./database/client.js";
 import { createLogger } from "./observability/logger.js";
@@ -102,6 +102,11 @@ async function main() {
     "routing configuration",
   );
 
+  const firstDataHoldMs = firstDataHoldMsFor(models, env.REQUEST_TIMEOUT_MS);
+  /** Set when shutdown starts: the telemetry flush gets whatever is left of the deadline. */
+  let shutdownStartedAt = 0;
+  const POOL_CLOSE_MARGIN_MS = 2_000;
+
   const { app, abortInFlight } = await buildApp({
     logger,
     routyApiKey: env.ROUTY_API_KEY,
@@ -111,10 +116,11 @@ async function main() {
     maxRetries: env.MAX_RETRIES,
     retryBaseDelayMs: env.RETRY_BASE_DELAY_MS,
     logRequestContent: env.LOG_REQUEST_CONTENT,
-    firstDataHoldMs: env.REQUEST_TIMEOUT_MS * 2,
+    firstDataHoldMs,
+    clientStallMs: env.REQUEST_TIMEOUT_MS,
     telemetryMaxPending: env.TELEMETRY_MAX_PENDING,
-    // Whatever is left of the shutdown deadline after the drain, minus a margin for closing the pools.
-    shutdownFlushMs: Math.max(1_000, env.SHUTDOWN_TIMEOUT_MS - env.SHUTDOWN_DRAIN_MS - 2_000),
+    // Whatever is left of the shutdown deadline when the flush starts, minus a margin for closing the pools.
+    shutdownFlushMs: () => env.SHUTDOWN_TIMEOUT_MS - (Date.now() - shutdownStartedAt) - POOL_CLOSE_MARGIN_MS,
     routing,
     qualityScores,
     predictor,
@@ -132,10 +138,15 @@ async function main() {
    * telemetry and session writes (bounded), close the pools. A hard timer exits by
    * SHUTDOWN_TIMEOUT_MS whatever happens, before Docker's SIGKILL.
    */
+  const flushLogs = () => new Promise<void>((resolve) => logger.flush(() => resolve()));
   let shuttingDown = false;
   const shutdown = async (signal: string) => {
-    if (shuttingDown) return;
+    if (shuttingDown) {
+      logger.warn({ signal }, "already shutting down");
+      return;
+    }
     shuttingDown = true;
+    shutdownStartedAt = Date.now();
     logger.info({ signal, drainMs: env.SHUTDOWN_DRAIN_MS, timeoutMs: env.SHUTDOWN_TIMEOUT_MS }, "shutting down");
     const hard = setTimeout(() => {
       logger.error({ timeoutMs: env.SHUTDOWN_TIMEOUT_MS }, "shutdown deadline exceeded: exiting");
@@ -143,26 +154,31 @@ async function main() {
       process.exit(1);
     }, env.SHUTDOWN_TIMEOUT_MS);
     hard.unref();
+    let code = 0;
+    // app.close() first: the server stops accepting requests (new ones get 503) before the
+    // drain timer can end anything, whatever the retention job is doing.
+    const closing = app.close();
     const drain = setTimeout(() => {
       logger.warn("shutdown: ending in-flight requests");
       abortInFlight();
     }, env.SHUTDOWN_DRAIN_MS);
     drain.unref();
-    let code = 0;
-    try {
-      await retention?.stop();
-      await app.close();
-    } catch (err) {
-      logger.error({ err }, "error while closing the server");
-      code = 1;
+    const results = await Promise.allSettled([retention?.stop(), closing]);
+    for (const r of results) {
+      if (r.status === "rejected") {
+        logger.error({ err: r.reason }, "error while closing the server");
+        code = 1;
+      }
     }
     clearTimeout(drain);
     await Promise.allSettled([db?.close(), analyticsDb?.close()]);
-    logger.flush();
+    await flushLogs();
     process.exit(code);
   };
-  process.once("SIGINT", () => void shutdown("SIGINT"));
-  process.once("SIGTERM", () => void shutdown("SIGTERM"));
+  // `on`, not `once`: a second Ctrl-C must not fall through to Node's default handler and
+  // kill the process mid-drain.
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
 
   await app.listen({ host: env.HOST, port: env.PORT });
   retention?.start();

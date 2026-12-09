@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+/** SHUTDOWN_TIMEOUT_MS must leave at least this much after the drain for flushing and closing. */
+const MIN_SHUTDOWN_FLUSH_MS = 3_000;
+
 const emptyToUndefined = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefined : v);
 
 const optionalString = z.preprocess(emptyToUndefined, z.string().optional());
@@ -89,8 +92,8 @@ export const envSchema = z
     LOG_REQUEST_CONTENT: booleanFlag(false),
   })
   .superRefine((env, ctx) => {
-    if (env.SHUTDOWN_DRAIN_MS >= env.SHUTDOWN_TIMEOUT_MS) {
-      ctx.addIssue({ code: "custom", path: ["SHUTDOWN_DRAIN_MS"], message: "SHUTDOWN_DRAIN_MS must be less than SHUTDOWN_TIMEOUT_MS (in-flight requests are ended before the process exits)" });
+    if (env.SHUTDOWN_DRAIN_MS + MIN_SHUTDOWN_FLUSH_MS > env.SHUTDOWN_TIMEOUT_MS) {
+      ctx.addIssue({ code: "custom", path: ["SHUTDOWN_DRAIN_MS"], message: `SHUTDOWN_TIMEOUT_MS must be at least SHUTDOWN_DRAIN_MS + ${MIN_SHUTDOWN_FLUSH_MS} ms (time to end in-flight requests, flush telemetry and close the pools before the process exits)` });
     }
     if (env.TELEMETRY_SINK === "postgres" && !env.DATABASE_URL) {
       ctx.addIssue({

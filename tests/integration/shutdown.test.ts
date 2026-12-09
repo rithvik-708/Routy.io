@@ -60,4 +60,8 @@ describe("shutdown settings (R-22)", () => {
   it("rejects a drain that does not end before the deadline", () => {
     expect(() => loadEnv({ ...base, SHUTDOWN_DRAIN_MS: "30000", SHUTDOWN_TIMEOUT_MS: "25000" })).toThrow(/SHUTDOWN_DRAIN_MS/);
   });
+  it("rejects a deadline that leaves less than 3 s after the drain for the flush", () => {
+    expect(() => loadEnv({ ...base, SHUTDOWN_DRAIN_MS: "24000", SHUTDOWN_TIMEOUT_MS: "25000" })).toThrow(/SHUTDOWN_DRAIN_MS \+ 3000/);
+    expect(loadEnv({ ...base, SHUTDOWN_DRAIN_MS: "22000", SHUTDOWN_TIMEOUT_MS: "25000" })).toMatchObject({ SHUTDOWN_DRAIN_MS: 22_000 });
+  });
 });

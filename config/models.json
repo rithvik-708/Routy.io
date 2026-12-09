@@ -20,7 +20,7 @@
       "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": false },
       "pricing": null,
       "enabled": true,
-      "timeouts": { "firstByteMs": 150000, "idleMs": 120000 }
+      "timeouts": { "firstByteMs": 150000, "idleMs": 145000 }
     },
     {
       "id": "nim-minimax-m3.1-flash",

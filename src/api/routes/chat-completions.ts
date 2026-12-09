@@ -34,12 +34,17 @@ export interface ChatCompletionsRouteDeps {
    * Streaming: the longest time the response is held back waiting for the upstream's first
    * data event (keep-alives do not count). After it, the response opens anyway and the
    * stream goes on without fallback. Set it above the provider's own limits (the server
-   * uses twice REQUEST_TIMEOUT_MS), so a real stall still times out and falls back first.
+   * uses firstDataHoldMsFor: twice REQUEST_TIMEOUT_MS, and past every per-model firstByteMs), so a real stall still times out and falls back first.
    * Defaults to 120 s.
    */
   firstDataHoldMs?: number;
   /** Aborted when the server ends in-flight requests during shutdown. */
   shutdownSignal?: AbortSignal;
+  /**
+   * Streaming: longest wait for a client that has stopped reading (socket backpressured)
+   * before the connection is dropped and the upstream released. Defaults to 60 s.
+   */
+  clientStallMs?: number;
 }
 
 const DEFAULT_FIRST_DATA_HOLD_MS = 120_000;
@@ -316,7 +321,10 @@ export function registerChatCompletionsRoute(app: FastifyInstance, deps: ChatCom
 
     // From here on bytes go to the client: no fallback, no retry, no provider switch.
     reply.hijack();
-    const sse = new SseWriter(reply.raw);
+    const sse = new SseWriter(reply.raw, {
+      ...(deps.clientStallMs !== undefined ? { stallMs: deps.clientStallMs } : {}),
+      ...(deps.shutdownSignal ? { signal: deps.shutdownSignal } : {}),
+    });
     const serializer = new ChunkSerializer({
       id,
       created,

@@ -44,10 +44,12 @@ export interface AppOptions {
   logRequestContent?: boolean;
   /** Max request body in bytes; coding agents send large contexts. */
   bodyLimit?: number;
-  /** Streaming: longest wait for the first data event before the response opens anyway (the server uses 2 x REQUEST_TIMEOUT_MS). */
+  /** Streaming: longest wait for the first data event before the response opens anyway (the server uses firstDataHoldMsFor: past every per-model first-byte limit). */
   firstDataHoldMs?: number;
   /** On close, the longest wait for pending telemetry and session writes. */
-  shutdownFlushMs?: number;
+  shutdownFlushMs?: number | (() => number);
+  /** Streaming: longest wait for a client that stopped reading before its connection is dropped. */
+  clientStallMs?: number;
   /** Telemetry writes in flight at most (TELEMETRY_MAX_PENDING). */
   telemetryMaxPending?: number;
 
@@ -194,6 +196,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
       routing,
       shutdownSignal: shutdown.signal,
       ...(opts.firstDataHoldMs !== undefined ? { firstDataHoldMs: opts.firstDataHoldMs } : {}),
+      ...(opts.clientStallMs !== undefined ? { clientStallMs: opts.clientStallMs } : {}),
     });
     registerRoutingInfoRoutes(v1, { routing, models, quality, stats: routingStats, modelHealth });
     registerSessionLifecycleRoutes(v1, { sessions: routingConfig.session.enabled ? sessions : null });
@@ -210,7 +213,8 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
 
   // Bounded: a stuck database must not hold the process open on shutdown.
   app.addHook("onClose", async () => {
-    const flushMs = opts.shutdownFlushMs ?? 5_000;
+    const budget = opts.shutdownFlushMs ?? 5_000;
+    const flushMs = Math.max(0, typeof budget === "function" ? budget() : budget);
     let timer: NodeJS.Timeout | undefined;
     const flushed = (async () => {
       await routingStats.stop();
@@ -223,8 +227,16 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     if (r === "timeout") opts.logger.warn({ flushMs }, "shutdown: pending telemetry/session writes not flushed in time");
   });
 
+  /** Grace after ending in-flight work before every remaining connection is closed. */
+  const FORCE_CLOSE_AFTER_MS = 1_000;
   const abortInFlight = () => {
-    if (!shutdown.signal.aborted) shutdown.abort(new Error("server shutting down"));
+    if (shutdown.signal.aborted) return;
+    shutdown.abort(new Error("server shutting down"));
+    // Chat requests end on the signal (streams get their in-band error first). Any other
+    // request still open (a slow analytics query, an admin call) would hold app.close() until
+    // the hard deadline, so after a short grace every remaining connection is closed.
+    const force = setTimeout(() => app.server.closeAllConnections(), FORCE_CLOSE_AFTER_MS);
+    force.unref();
   };
   return { app, telemetry, health, models, modelHealth, routing, routingTelemetry, routingStats, sessions, abortInFlight };
 }

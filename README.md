@@ -141,8 +141,8 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `OPENAI_MAX_RPM`, `OPENAI_MAX_CONCURRENT` | `0` | The same limits for the OpenAI-compatible provider. `0` = unlimited |
 | `PROVIDER_QUEUE_TIMEOUT_MS` | `20000` | A request over a provider's limits waits this long in Routy's queue, then gets `429 provider_rate_limited` with `Retry-After` |
 | `SHUTDOWN_DRAIN_MS` | `15000` | On SIGTERM/SIGINT, how long in-flight requests may finish before they are ended (streams with an in-band `server_shutting_down` error) |
-| `SHUTDOWN_TIMEOUT_MS` | `25000` | The process exits by then whatever happens (must be more than the drain). Docker's `stop_grace_period` is 30 s |
-| `LOG_LEVEL`, `LOG_PRETTY` | `info`, `false` | Structured logging (pino). JSON logs are written to stdout asynchronously in small batches (flushed on shutdown and exit), so logging never blocks token streaming |
+| `SHUTDOWN_TIMEOUT_MS` | `25000` | The process exits by then whatever happens (must be at least the drain + 3 s, for the telemetry flush). Keep it below Docker's `stop_grace_period` (30 s in docker-compose.yml) |
+| `LOG_LEVEL`, `LOG_PRETTY` | `info`, `false` | Structured logging (pino). JSON logs are written to stdout asynchronously, each line as soon as the previous write is done (flushed on shutdown and exit), so logging never blocks token streaming |
 | `LOG_REQUEST_CONTENT` | `false` | Debug only: log prompts at debug level. Never stored in the database |
 | `ROUTING_CONFIG_PATH` | `config/routing.json` | Routing engine config (strategies, policy, weights, tiers) |
 | `QUALITY_SCORES_PATH` | `config/quality-scores.json` | Benchmark dev-split quality scores (optional) |
@@ -185,8 +185,10 @@ All options are documented in [.env.example](.env.example). The important ones:
   back to the next model if nothing was sent yet. The shipped config gives
   `nim-nemotron-ultra` and `nim-minimax-m3.1-flash` `firstByteMs: 120000`,
   `nim-laguna-xs` `firstByteMs` and `idleMs: 120000`, and `nim-nemotron-lightning`
-  `firstByteMs: 150000` (`idleMs: 120000`), each more than 10% above that model's p99
-  slowest turn in the v2 holdout; the rest use the default.
+  `firstByteMs: 150000` and `idleMs: 145000`, each more than 10% above that model's p99
+  slowest turn in the v2 holdout; the rest use the default. A streaming response is held back for its first data event for twice
+  `REQUEST_TIMEOUT_MS`, or 10 s longer than the largest `firstByteMs` if that is more, so a
+  slow first byte still times out and falls back before anything is sent.
   A 504 whose message is the generic "did not respond in time" came from the provider's
   own gateway, not from these limits: raising them does not prevent it.
 

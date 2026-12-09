@@ -52,6 +52,10 @@ class FakeResponse extends EventEmitter {
   end() {
     this.writableEnded = true;
   }
+  destroy() {
+    this.destroyed = true;
+    this.emit("close");
+  }
 }
 const turn = () => new Promise((r) => setImmediate(r));
 
@@ -87,6 +91,51 @@ describe("SseWriter coalesces the events of one event-loop turn", () => {
     await sse.send("three");
     await turn();
     expect(res.writes.join("")).not.toContain("three");
+  });
+});
+
+describe("SseWriter drops a client that stops reading", () => {
+  /** Leaves the writer waiting on a backpressured socket; resolves when that send returns. */
+  async function stall(sse: SseWriter, res: FakeResponse) {
+    res.full = true;
+    await sse.send({ t: "a" });
+    await turn(); // the flush finds the socket full
+    let returned = false;
+    const waiting = sse.send({ t: "b" }).then(() => (returned = true));
+    return { waiting, returned: () => returned };
+  }
+
+  it("destroys the response after the stall limit, ending the wait", async () => {
+    const res = new FakeResponse();
+    const sse = new SseWriter(res as never, { stallMs: 20 });
+    const s = await stall(sse, res);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(s.returned()).toBe(false);
+    await s.waiting;
+    expect(res.destroyed).toBe(true);
+    expect(sse.isClosed).toBe(true);
+  });
+
+  it("destroys the response at once when the shutdown signal aborts", async () => {
+    const res = new FakeResponse();
+    const ac = new AbortController();
+    const sse = new SseWriter(res as never, { stallMs: 0, signal: ac.signal });
+    const s = await stall(sse, res);
+    await turn();
+    expect(s.returned()).toBe(false);
+    ac.abort();
+    await s.waiting;
+    expect(res.destroyed).toBe(true);
+  });
+
+  it("keeps waiting for 'drain' while the client is only slow", async () => {
+    const res = new FakeResponse();
+    const sse = new SseWriter(res as never, { stallMs: 1_000 });
+    const s = await stall(sse, res);
+    res.full = false;
+    res.emit("drain");
+    await s.waiting;
+    expect(res.destroyed).toBe(false);
   });
 });
 
