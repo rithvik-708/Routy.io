@@ -129,6 +129,8 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `MODELS_CONFIG_PATH` | `config/models.json` | Model registry file |
 | `REQUEST_TIMEOUT_MS` | `60000` | Default upstream timeout. Non-streaming: total time. Streaming: time to the first body byte (headers included), then the max gap between chunks. Models can override it (see Models) |
 | `MAX_RETRIES` | `0` | Retries (0–3) for non-streaming requests on 429/5xx/network errors |
+| `SHUTDOWN_DRAIN_MS` | `15000` | On SIGTERM/SIGINT, how long in-flight requests may finish before they are ended (streams with an in-band `server_shutting_down` error) |
+| `SHUTDOWN_TIMEOUT_MS` | `25000` | The process exits by then whatever happens (must be more than the drain). Docker's `stop_grace_period` is 30 s |
 | `LOG_LEVEL`, `LOG_PRETTY` | `info`, `false` | Structured logging (pino) |
 | `LOG_REQUEST_CONTENT` | `false` | Debug only: log prompts at debug level. Never stored in the database |
 | `ROUTING_CONFIG_PATH` | `config/routing.json` | Routing engine config (strategies, policy, weights, tiers) |
