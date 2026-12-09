@@ -239,7 +239,7 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
   const curLatency = cands.get(cur)?.latency;
   const relativeLimit =
     absoluteLimit === undefined && sw.relativeTurnLatencyFactor > 0 && curLatency && curLatency.source !== "config_fallback"
-      ? Math.round((curLatency.expectedMs / (curLatency.healthPenaltyFactor || 1)) * sw.relativeTurnLatencyFactor)
+      ? Math.max(sw.relativeTurnLatencyFloorMs, Math.round((curLatency.expectedMs / (curLatency.healthPenaltyFactor || 1)) * sw.relativeTurnLatencyFactor))
       : undefined;
   const latencyLimit = absoluteLimit ?? relativeLimit;
   if (latencyLimit !== undefined && ctx.recentLatenciesCurrentMs.length >= sw.latencyBreachTurns) {

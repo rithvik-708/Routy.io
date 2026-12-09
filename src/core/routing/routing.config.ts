@@ -161,6 +161,11 @@ const sessionConfigSchema = z
          * latency from its own history (not from the config fallback). 0 disables.
          */
         relativeTurnLatencyFactor: z.number().nonnegative().default(2),
+        /**
+         * The relative limit is never below this: turns that are a few seconds long vary by
+         * more than 2x on their own, and that noise must not switch models.
+         */
+        relativeTurnLatencyFloorMs: z.number().int().nonnegative().default(10_000),
         /** A complexity change of at least this many levels counts as a task change. */
         complexityJumpLevels: z.number().int().positive().default(2),
         /** Margin multiplier when the task phase or complexity changes meaningfully. */

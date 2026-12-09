@@ -207,6 +207,16 @@ describe("session affinity: adaptive switching and hysteresis", () => {
       expect(applySessionAffinity(i).outcome).toMatchObject({ reasonCode: "latency_exceeded" });
     });
 
+    it("never sets the relative limit below the floor (short turns are noisy)", () => {
+      // 2 x 1 s = 2 s, but the floor is 10 s: 5 s turns do not breach.
+      const i = input(R(["a", 2], ["b", 1]), { ctx: ctx({ recentLatenciesCurrentMs: [5_000, 6_000] }) });
+      i.candidates = [hist("a", 1_000), hist("b", 300)];
+      expect(applySessionAffinity(i).outcome.action).toBe("retain");
+      const above = input(R(["a", 2], ["b", 1]), { ctx: ctx({ recentLatenciesCurrentMs: [11_000, 12_000] }) });
+      above.candidates = [hist("a", 1_000), hist("b", 300)];
+      expect(applySessionAffinity(above).outcome).toMatchObject({ reasonCode: "latency_exceeded" });
+    });
+
     it("can be turned off", () => {
       const off = parseRoutingConfig({ session: { switching: { relativeTurnLatencyFactor: 0 } } }).session;
       const i = input(R(["a", 2], ["b", 1]), { ctx: ctx({ recentLatenciesCurrentMs: [90_000, 90_000] }), cfg: off });
