@@ -567,6 +567,7 @@ export class RoutingService {
       latencyMs: t.latencyMs,
       ttftMs: t.timeToFirstTokenMs,
       generationMs: t.generationMs,
+      inputTokens: t.usage.inputTokens,
       outputTokens: t.usage.outputTokens,
       timestamp: Date.now(),
       agentTurn: t.requestHadTools,

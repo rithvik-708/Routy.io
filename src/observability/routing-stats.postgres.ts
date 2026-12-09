@@ -9,13 +9,14 @@ import {
   type RoutingStatsSnapshot,
   type RoutingStatsSource,
   type TruncationStats,
+  regressionOrNull,
 } from "../core/routing/stats/routing-stats.js";
 import type { DatabaseHandle } from "../database/client.js";
 import type { Logger } from "./logger.js";
 
 const failureCodes = [...PROVIDER_FAILURE_CODES];
 
-type ModelRecentRow = { model: string; n: number; ok: number; avg_lat: number | null; p50: number | null; p95: number | null; ttft: number | null; tps: number | null };
+type ModelRecentRow = { model: string; n: number; ok: number; avg_lat: number | null; p50: number | null; p95: number | null; ttft: number | null; tps: number | null; ttft_a: number | null; ttft_b: number | null; ttft_n: number };
 
 /** Long-window part: per-model cut-off counts, output-token priors, per-category cut-off rates. */
 interface LongStats {
@@ -197,7 +198,11 @@ export class PostgresRoutingStats implements RoutingStatsSource {
              (percentile_cont(0.5) within group (order by ttft_ms) filter (where status = 'success' and ttft_ms is not null))::float8 as ttft,
              -- decode throughput: tokens after the first one arrived (streamed calls only), so TTFT is not counted twice
              (percentile_cont(0.5) within group (order by output_tokens * 1000.0 / (latency_ms - ttft_ms))
-                filter (where status = 'success' and output_tokens > 0 and ttft_ms is not null and latency_ms > ttft_ms))::float8 as tps
+                filter (where status = 'success' and output_tokens > 0 and ttft_ms is not null and latency_ms > ttft_ms))::float8 as tps,
+             -- TTFT ~ a + b x prompt tokens (prefill grows with the prompt)
+             regr_intercept(ttft_ms, input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)::float8 as ttft_a,
+             regr_slope(ttft_ms, input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)::float8 as ttft_b,
+             regr_count(ttft_ms, input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)::int as ttft_n
       from inference_requests
       where created_at > now() - make_interval(secs => ${secs})
         and resolved_model is not null
@@ -230,7 +235,9 @@ export class PostgresRoutingStats implements RoutingStatsSource {
       const n = r.n + (fallbackFailures.get(r.model) ?? 0);
       fallbackFailures.delete(r.model);
       const truncation = cutOffOf(r.model);
+      const fit = r.ttft_n >= 3 ? regressionOrNull(r.ttft_a, r.ttft_b, r.ttft_n) : null;
       models.set(r.model, {
+        ...(fit ? { ttftByInput: fit } : {}),
         modelId: r.model,
         sampleCount: n,
         successRate: n > 0 ? r.ok / n : undefined,

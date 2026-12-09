@@ -142,6 +142,24 @@ describe.skipIf(!url)("routing telemetry persistence and analytics (PostgreSQL)"
     await stats.stop();
   });
 
+  it("fits TTFT on prompt size in the stats refresh (R-26)", async () => {
+    await db.sql`truncate table inference_requests, routing_decisions`;
+    for (const [i, input] of [200, 1_000, 5_000, 20_000, 50_000, 100_000].entries()) {
+      const ttft = Math.round(500 + 0.02 * input);
+      await db.sql`
+        insert into inference_requests (request_id, requested_model, resolved_model, provider_id, streaming, status, http_status,
+                                        usage_source, input_tokens, output_tokens, latency_ms, ttft_ms, cost_status, started_at)
+        values (${`ttft-${i}`}, 'm', 'ttft-model', 'p', true, 'success', 200, 'provider', ${input}, 300, ${ttft + 2_000}, ${ttft}, 'usage_unavailable', now())`;
+    }
+    const stats = new PostgresRoutingStats(db, pino({ level: "silent" }), { windowHours: 1, refreshMs: 60_000 });
+    await stats.refresh();
+    const fit = stats.snapshot().models.get("ttft-model")!.ttftByInput!;
+    expect(fit.sampleCount).toBe(6);
+    expect(fit.interceptMs).toBeCloseTo(500, -1);
+    expect(fit.perInputTokenMs).toBeCloseTo(0.02, 3);
+    await stats.stop();
+  });
+
   it("uses the recent window for reliability and refreshes the long window only when due (D-25)", async () => {
     await db.sql`truncate table inference_requests, routing_decisions`;
     const row = (id: string, status: string, errorCode: string | null, hoursAgo: number) => db.sql`
