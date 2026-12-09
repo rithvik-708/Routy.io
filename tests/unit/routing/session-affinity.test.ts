@@ -177,6 +177,44 @@ describe("session affinity: adaptive switching and hysteresis", () => {
     expect(applySessionAffinity(i).outcome.action).toBe("retain");
   });
 
+  describe("without a configured limit (R-27)", () => {
+    const hist = (id: string, expectedMs: number, source = "historical", healthPenaltyFactor = 1) =>
+      ({ ...cand(id, expectedMs), latency: { expectedMs, source, healthPenaltyFactor } }) as unknown as ModelCandidate;
+
+    it("switches when the last turns took more than 2x the model's expected latency", () => {
+      const i = input(R(["a", 2], ["b", 1]), { ctx: ctx({ recentLatenciesCurrentMs: [21_000, 25_000] }) });
+      i.candidates = [hist("a", 10_000), hist("b", 3_000)];
+      const { outcome } = applySessionAffinity(i);
+      expect(outcome).toMatchObject({ action: "switch", selectedModel: "b", reasonCode: "latency_exceeded" });
+      expect(outcome.explanation).toContain("20000 ms");
+      expect(outcome.explanation).toContain("2x its expected latency");
+    });
+
+    it("does not switch within 2x, nor when the expectation is only the config fallback", () => {
+      const within = input(R(["a", 2], ["b", 1]), { ctx: ctx({ recentLatenciesCurrentMs: [15_000, 19_000] }) });
+      within.candidates = [hist("a", 10_000), hist("b", 3_000)];
+      expect(applySessionAffinity(within).outcome.action).toBe("retain");
+
+      const noHistory = input(R(["a", 2], ["b", 1]), { ctx: ctx({ recentLatenciesCurrentMs: [90_000, 90_000] }) });
+      noHistory.candidates = [hist("a", 10_000, "config_fallback"), hist("b", 3_000)];
+      expect(applySessionAffinity(noHistory).outcome.action).toBe("retain");
+    });
+
+    it("takes the health penalty out of the expectation", () => {
+      // degraded: 12.5 s estimate = 10 s x 1.25; the limit is 2 x 10 s, not 2 x 12.5 s.
+      const i = input(R(["a", 2], ["b", 1]), { ctx: ctx({ recentLatenciesCurrentMs: [22_000, 23_000] }) });
+      i.candidates = [hist("a", 12_500, "historical", 1.25), hist("b", 3_000)];
+      expect(applySessionAffinity(i).outcome).toMatchObject({ reasonCode: "latency_exceeded" });
+    });
+
+    it("can be turned off", () => {
+      const off = parseRoutingConfig({ session: { switching: { relativeTurnLatencyFactor: 0 } } }).session;
+      const i = input(R(["a", 2], ["b", 1]), { ctx: ctx({ recentLatenciesCurrentMs: [90_000, 90_000] }), cfg: off });
+      i.candidates = [hist("a", 10_000), hist("b", 3_000)];
+      expect(applySessionAffinity(i).outcome.action).toBe("retain");
+    });
+  });
+
   it("does not switch on non-comparable advantages (safe-order rankings without utilities)", () => {
     const { outcome } = applySessionAffinity(input([{ modelId: "b" }, { modelId: "a" }]));
     expect(outcome).toMatchObject({ action: "retain", advantage: null });
