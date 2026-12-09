@@ -14,6 +14,7 @@ import { UNAVAILABLE_USAGE } from "../inference/inference.types.js";
 import { ProviderError, sanitizeUpstreamText, type ProviderErrorKind } from "../../utils/errors.js";
 import { SseParser } from "../streaming/stream-parser.js";
 import type { LLMProvider, ProviderCallOptions, ProviderHealth } from "./provider.interface.js";
+import { LimiterRejected, ProviderLimiter, type ProviderLimits } from "./provider-limiter.js";
 
 export interface OpenAICompatibleConfig {
   id: string;
@@ -34,6 +35,8 @@ export interface OpenAICompatibleConfig {
   headers?: Record<string, string>;
   /** Injectable fetch, for tests. */
   fetchImpl?: typeof fetch;
+  /** Rate and concurrency limits toward this provider (one API key). Unset = unlimited. */
+  limits?: ProviderLimits;
 }
 
 // ---- Upstream wire schemas (permissive: unknown fields are ignored) ------------
@@ -246,10 +249,12 @@ export function resolveTimeouts(defaultMs: number, overrides: ProviderCallOption
 export class OpenAICompatibleProvider implements LLMProvider {
   readonly id: string;
   readonly kind: string = "openai-compatible";
-  protected readonly cfg: Required<Omit<OpenAICompatibleConfig, "headers" | "fetchImpl">> & {
+  protected readonly cfg: Required<Omit<OpenAICompatibleConfig, "headers" | "fetchImpl" | "limits">> & {
     headers: Record<string, string>;
   };
   private readonly fetchImpl: typeof fetch;
+  /** Null when no limits are configured. */
+  readonly limiter: ProviderLimiter | null;
 
   constructor(cfg: OpenAICompatibleConfig) {
     this.id = cfg.id;
@@ -263,6 +268,30 @@ export class OpenAICompatibleProvider implements LLMProvider {
       headers: cfg.headers ?? {},
     };
     this.fetchImpl = cfg.fetchImpl ?? fetch;
+    const limiter = cfg.limits ? new ProviderLimiter(cfg.limits) : null;
+    this.limiter = limiter?.enabled ? limiter : null;
+  }
+
+  /**
+   * Wait for the provider limiter (if any). Runs before any upstream timer is armed, so
+   * queueing never counts against the provider's own time limits. A refused wait is a 429
+   * with Retry-After, the same contract as an upstream rate limit.
+   */
+  private async admit(signal: AbortSignal): Promise<() => void> {
+    if (!this.limiter) return () => {};
+    try {
+      return await this.limiter.acquire(signal);
+    } catch (err) {
+      if (err instanceof LimiterRejected) {
+        throw new ProviderError({
+          kind: "rate_limit",
+          providerId: this.id,
+          retryAfterSeconds: err.retryAfterSeconds,
+          message: `Routy is holding requests to provider '${this.id}' to stay within its rate limit, and this one waited too long. Retry later.`,
+        });
+      }
+      throw new ProviderError({ kind: "cancelled", providerId: this.id, cause: err });
+    }
   }
 
   /** Build the upstream request body. Exposed for contract tests. */
@@ -309,6 +338,15 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 
   async generate(req: NormalizedRequest, opts: ProviderCallOptions): Promise<NormalizedResponse> {
+    const release = await this.admit(opts.signal);
+    try {
+      return await this.generateAdmitted(req, opts);
+    } finally {
+      release();
+    }
+  }
+
+  private async generateAdmitted(req: NormalizedRequest, opts: ProviderCallOptions): Promise<NormalizedResponse> {
     const { totalMs } = resolveTimeouts(this.cfg.timeoutMs, opts.timeouts);
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(new UpstreamTimeout("total", totalMs)), totalMs);
@@ -362,6 +400,16 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 
   async *stream(req: NormalizedRequest, opts: ProviderCallOptions): AsyncGenerator<NormalizedStreamEvent> {
+    // The slot is held until the stream ends (or the consumer stops reading).
+    const release = await this.admit(opts.signal);
+    try {
+      yield* this.streamAdmitted(req, opts);
+    } finally {
+      release();
+    }
+  }
+
+  private async *streamAdmitted(req: NormalizedRequest, opts: ProviderCallOptions): AsyncGenerator<NormalizedStreamEvent> {
     const limits = resolveTimeouts(this.cfg.timeoutMs, opts.timeouts);
     const idle = new AbortController();
     let timer: NodeJS.Timeout | undefined;
@@ -515,6 +563,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
     const upstreamMsg = extractUpstreamMessage(body);
     const kind = this.classifyStatus(res.status);
     const base = { providerId: this.id, upstreamStatus: res.status, retryAfterSeconds: retryAfterSeconds(res.headers) };
+    if (kind === "rate_limit") this.limiter?.noteRateLimited(base.retryAfterSeconds);
     switch (kind) {
       case "invalid_request":
         // Upstream validation messages describe the client's request (e.g. context

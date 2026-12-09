@@ -103,7 +103,9 @@ const sessionConfigSchema = z
     /** Beyond this many cached active sessions, new sessions are routed per request. */
     maxActiveSessions: z.number().int().positive().default(10_000),
     sweepIntervalMs: z.number().int().nonnegative().default(60_000),
+    /** Sessions that ended more than this many days ago are deleted (by the sweeper, about once per cleanupIntervalMs). */
     retentionDays: z.number().int().positive().default(30),
+    cleanupIntervalMs: z.number().int().positive().default(24 * 3_600_000),
     /** Turns kept in the per-session ring buffer (structured telemetry only). */
     recentWindow: z.number().int().min(2).max(50).default(8),
     /** After this many consecutive store failures, skip store reads for breakerCooldownMs. */
@@ -330,8 +332,19 @@ export const routingConfigSchema = z
 
     health: z
       .object({
-        /** A down model is excluded for this long after its last failure, then half-open. */
+        /**
+         * A down model is excluded for this long after its last failure, then half-open: one
+         * probe request at a time. Each failed probe doubles the cooldown, up to maxCooldownMs.
+         */
         cooldownMs: z.number().int().nonnegative().default(30_000),
+        maxCooldownMs: z.number().int().nonnegative().default(300_000),
+        /** A probe claim that has not been resolved by an outcome within this long lapses. */
+        probeTimeoutMs: z.number().int().positive().default(180_000),
+        /**
+         * A model whose recent success rate (stats.minSamples or more calls) is below this
+         * is excluded while a model above it is eligible. 0 disables the floor.
+         */
+        minSuccessRate: z.number().min(0).max(1).default(0.5),
         degradedLatencyFactor: z.number().min(1).default(1.25),
         downLatencyFactor: z.number().min(1).default(2.0),
       })

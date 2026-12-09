@@ -1,4 +1,5 @@
 import { OpenAICompatibleProvider, type OpenAICompatibleConfig } from "./openai-compatible.provider.js";
+import type { ProviderLimits } from "./provider-limiter.js";
 
 export const NVIDIA_NIM_PROVIDER_ID = "nvidia-nim";
 
@@ -8,6 +9,7 @@ export interface NvidiaNimConfig {
   baseUrl: string;
   timeoutMs: number;
   fetchImpl?: typeof fetch;
+  limits?: ProviderLimits;
 }
 
 /**
@@ -31,6 +33,7 @@ export class NvidiaNimProvider extends OpenAICompatibleProvider {
       supportsStreamUsage: true,
       maxTokensField: "max_tokens",
       ...(cfg.fetchImpl ? { fetchImpl: cfg.fetchImpl } : {}),
+      ...(cfg.limits ? { limits: cfg.limits } : {}),
     };
     super(base);
   }
