@@ -442,13 +442,25 @@ export class OpenAICompatibleProvider implements LLMProvider {
         // "start" is held back until the first body chunk arrives: the caller commits the
         // response to the client on the first event, so a first-byte timeout (late headers
         // or headers but no body) must happen before it, while fallback is still possible.
+        //
+        // Timers run only while waiting on the upstream (reader.read()), never while this
+        // generator is suspended in a yield: the consumer may be waiting on a slow client
+        // (socket backpressure), and that time must not count as an upstream stall.
         let firstRead: Awaited<ReturnType<typeof reader.read>> | undefined = await reader.read();
+        clearTimeout(timer);
         yield { type: "start", upstreamStatus: res.status };
         while (!sawDone) {
-          const { value, done } = firstRead ?? (await reader.read());
-          firstRead = undefined;
+          let chunk: Awaited<ReturnType<typeof reader.read>>;
+          if (firstRead) {
+            chunk = firstRead;
+            firstRead = undefined;
+          } else {
+            arm("idle", limits.idleMs);
+            chunk = await reader.read();
+            clearTimeout(timer);
+          }
+          const { value, done } = chunk;
           if (done) break;
-          arm("idle", limits.idleMs);
           for (const ev of parser.push(decoder.decode(value, { stream: true }))) {
             yield* handle(ev.data);
             if (sawDone) break;
