@@ -60,11 +60,18 @@ export const envSchema = z
     MAX_RETRIES: intWithDefault(0, 0, 3),
     RETRY_BASE_DELAY_MS: intWithDefault(250, 0, 10_000),
 
+    /** On SIGTERM/SIGINT: in-flight requests get SHUTDOWN_DRAIN_MS to finish, then are ended with an error; the process exits by SHUTDOWN_TIMEOUT_MS. */
+    SHUTDOWN_DRAIN_MS: intWithDefault(15_000, 0, 600_000),
+    SHUTDOWN_TIMEOUT_MS: intWithDefault(25_000, 1_000, 600_000),
+
     LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
     LOG_PRETTY: booleanFlag(false),
     LOG_REQUEST_CONTENT: booleanFlag(false),
   })
   .superRefine((env, ctx) => {
+    if (env.SHUTDOWN_DRAIN_MS >= env.SHUTDOWN_TIMEOUT_MS) {
+      ctx.addIssue({ code: "custom", path: ["SHUTDOWN_DRAIN_MS"], message: "SHUTDOWN_DRAIN_MS must be less than SHUTDOWN_TIMEOUT_MS (in-flight requests are ended before the process exits)" });
+    }
     if (env.TELEMETRY_SINK === "postgres" && !env.DATABASE_URL) {
       ctx.addIssue({
         code: "custom",

@@ -85,7 +85,7 @@ async function main() {
     "routing configuration",
   );
 
-  const { app } = await buildApp({
+  const { app, abortInFlight } = await buildApp({
     logger,
     routyApiKey: env.ROUTY_API_KEY,
     providers,
@@ -95,6 +95,8 @@ async function main() {
     retryBaseDelayMs: env.RETRY_BASE_DELAY_MS,
     logRequestContent: env.LOG_REQUEST_CONTENT,
     firstDataHoldMs: env.REQUEST_TIMEOUT_MS * 2,
+    // Whatever is left of the shutdown deadline after the drain, minus a margin for closing the pool.
+    shutdownFlushMs: Math.max(1_000, env.SHUTDOWN_TIMEOUT_MS - env.SHUTDOWN_DRAIN_MS - 2_000),
     routing,
     qualityScores,
     predictor,
@@ -106,11 +108,39 @@ async function main() {
     sessionAnalytics,
   });
 
+  /**
+   * Graceful shutdown with a deadline: stop accepting requests, give in-flight ones
+   * SHUTDOWN_DRAIN_MS to finish, then end them (streams get an in-band error event), flush
+   * telemetry and session writes (bounded), close the pool. A hard timer exits by
+   * SHUTDOWN_TIMEOUT_MS whatever happens, before Docker's SIGKILL.
+   */
+  let shuttingDown = false;
   const shutdown = async (signal: string) => {
-    logger.info({ signal }, "shutting down");
-    await app.close();
-    await db?.close();
-    process.exit(0);
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info({ signal, drainMs: env.SHUTDOWN_DRAIN_MS, timeoutMs: env.SHUTDOWN_TIMEOUT_MS }, "shutting down");
+    const hard = setTimeout(() => {
+      logger.error({ timeoutMs: env.SHUTDOWN_TIMEOUT_MS }, "shutdown deadline exceeded: exiting");
+      logger.flush();
+      process.exit(1);
+    }, env.SHUTDOWN_TIMEOUT_MS);
+    hard.unref();
+    const drain = setTimeout(() => {
+      logger.warn("shutdown: ending in-flight requests");
+      abortInFlight();
+    }, env.SHUTDOWN_DRAIN_MS);
+    drain.unref();
+    let code = 0;
+    try {
+      await app.close();
+    } catch (err) {
+      logger.error({ err }, "error while closing the server");
+      code = 1;
+    }
+    clearTimeout(drain);
+    await db?.close().catch(() => {});
+    logger.flush();
+    process.exit(code);
   };
   process.once("SIGINT", () => void shutdown("SIGINT"));
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
