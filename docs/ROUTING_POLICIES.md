@@ -205,7 +205,9 @@ also be listed in `allowedStrategies`. See [RESEARCH_MODEL_INTEGRATION.md](RESEA
 | `quality.tierScores` | small .55 / medium .65 / large .75 | **Provisional heuristic priors**, not measured correctness |
 | `quality.minSamples` / `priorStrength` | 3 / 2 | Backoff threshold and smoothing for benchmark scores |
 | `quality.truncationAdjustment.enabled` | true | Scale quality by `1 − cut-off rate` once a model has `stats.minSamples` agent turns (category rate first, then overall). Boolean: no tuned threshold |
-| `stats.windowHours` / `refreshMs` / `minSamples` | 168 / 60000 / 5 | Historical aggregates used for latency, output length and cut-off rates |
+| `stats.recentWindowHours` / `refreshMs` | 6 / 60000 | Recent window for success rate and latency, recomputed every minute: a new failure moves routing within a minute, and an outage stops counting after a few hours |
+| `stats.windowHours` / `longRefreshMs` | 168 / 900000 | Long window for output-length priors and cut-off rates, recomputed every 15 min |
+| `stats.minSamples` | 5 | Samples needed before historical numbers replace the configured defaults |
 | `models.<id>.tier` / `fallbackLatencyMs` | per model | Tier prior and the latency used before history exists |
 | `models.<id>.relativeCost` | none | Operator-declared relative cost per token for unpriced models (a proxy, never money); used by `cheapest` when no eligible model has a verified price |
 | `complexity.weights` / `thresholds` | see schema | Transparent complexity score |
