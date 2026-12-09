@@ -79,6 +79,8 @@ export interface RoutyApp {
   routingTelemetry: RoutingTelemetryService;
   routingStats: RoutingStatsSource;
   sessions: SessionManager;
+  /** End every in-flight request now (graceful shutdown past its drain deadline): streams end with an in-band error. */
+  abortInFlight(): void;
 }
 
 /** Startup checks that tie routing config to the model registry. Throws on misconfiguration. */
@@ -119,6 +121,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   const modelHealth = new ProviderHealthTracker();
   const models = new ModelRegistry(opts.models, (providerId) => opts.providers.has(providerId));
   const telemetry = new TelemetryService(opts.telemetrySink, opts.logger, opts.telemetryMaxPending);
+  const shutdown = new AbortController();
   const inference = new InferenceService({
     models,
     providers: opts.providers,
@@ -184,6 +187,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
       telemetry,
       logRequestContent: opts.logRequestContent ?? false,
       routing,
+      shutdownSignal: shutdown.signal,
       ...(opts.firstDataHoldMs !== undefined ? { firstDataHoldMs: opts.firstDataHoldMs } : {}),
     });
     registerRoutingInfoRoutes(v1, { routing, models, quality, stats: routingStats, modelHealth });
@@ -214,5 +218,8 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     if (r === "timeout") opts.logger.warn({ flushMs }, "shutdown: pending telemetry/session writes not flushed in time");
   });
 
-  return { app, telemetry, health, models, modelHealth, routing, routingTelemetry, routingStats, sessions };
+  const abortInFlight = () => {
+    if (!shutdown.signal.aborted) shutdown.abort(new Error("server shutting down"));
+  };
+  return { app, telemetry, health, models, modelHealth, routing, routingTelemetry, routingStats, sessions, abortInFlight };
 }

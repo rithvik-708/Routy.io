@@ -1,5 +1,5 @@
 {
-  "id": "a7d76102-4192-4369-bda8-b15124eb77ad",
+  "id": "3353f208-9704-4e6d-8179-bd3de0a4ba62",
   "prevId": "7057a831-6ee3-4461-b457-1182c16b9416",
   "version": "7",
   "dialect": "postgresql",
@@ -258,6 +258,69 @@
         "inference_requests_created_at_idx": {
           "name": "inference_requests_created_at_idx",
           "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "inference_requests_model_created_idx": {
+          "name": "inference_requests_model_created_idx",
+          "columns": [
+            {
+              "expression": "resolved_model",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "inference_requests_provider_created_idx": {
+          "name": "inference_requests_provider_created_idx",
+          "columns": [
+            {
+              "expression": "provider_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "inference_requests_status_created_idx": {
+          "name": "inference_requests_status_created_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
             {
               "expression": "created_at",
               "isExpression": false,
@@ -587,6 +650,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "session_request_number": {
+          "name": "session_request_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -611,11 +680,17 @@
           "method": "btree",
           "with": {}
         },
-        "routing_decisions_session_idx": {
-          "name": "routing_decisions_session_idx",
+        "routing_decisions_session_request_idx": {
+          "name": "routing_decisions_session_request_idx",
           "columns": [
             {
               "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "session_request_number",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -667,6 +742,48 @@
           "columns": [
             {
               "expression": "mode",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "routing_decisions_selected_created_idx": {
+          "name": "routing_decisions_selected_created_idx",
+          "columns": [
+            {
+              "expression": "selected_model",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "routing_decisions_category_created_idx": {
+          "name": "routing_decisions_category_created_idx",
+          "columns": [
+            {
+              "expression": "task_category",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -934,34 +1051,23 @@
           "method": "btree",
           "with": {}
         },
-        "routing_sessions_active_expires_idx": {
-          "name": "routing_sessions_active_expires_idx",
+        "routing_sessions_status_activity_idx": {
+          "name": "routing_sessions_status_activity_idx",
           "columns": [
             {
-              "expression": "expires_at",
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "last_activity_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
           "isUnique": false,
-          "where": "status = 'active'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "routing_sessions_ended_idx": {
-          "name": "routing_sessions_ended_idx",
-          "columns": [
-            {
-              "expression": "ended_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "status <> 'active'",
           "concurrently": false,
           "method": "btree",
           "with": {}

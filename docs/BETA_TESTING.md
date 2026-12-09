@@ -118,7 +118,7 @@ Stuck for more than 10 minutes? Say so where you were invited, and we'll get you
 
 | What | Command (in the `routy` folder) |
 |---|---|
-| Stop Routy (keeps your session data) | `docker compose stop` |
+| Stop Routy (keeps your session data) | `docker compose stop` (requests in progress get 15 s to finish; then they end with a `server_shutting_down` error) |
 | Start it again | `docker compose up -d` |
 | Update to the latest version | `git pull`, then `docker compose up -d --build` |
 | Remove everything, including the database | `docker compose down -v`, then delete the folder |

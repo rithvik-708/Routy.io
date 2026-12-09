@@ -154,7 +154,7 @@ Routy stores no prompts, completions or tool output.
 - `SessionManager` keeps an LRU cache (read-through, write-behind).
 - A cache miss is one indexed read, bounded by `lookupTimeoutMs` (50 ms). Concurrent misses for one id share that read.
 - Snapshots are saved through a per-session serialized queue with a version guard, so an older snapshot never overwrites a newer one.
-- After a session's first save in the process, a save is an in-place `UPDATE` that rewrites a JSONB column (`model_history`, `recent`, `affinity_state`, `initial_routing`, `task_metadata`) only when it changed. No index covers `last_activity_at` and the table has fillfactor 80, so most saves are HOT updates (migration `0005_write_amplification`).
+- After a session's first save in the process, a save is an in-place `UPDATE` that rewrites a JSONB column (`model_history`, `recent`, `affinity_state`, `initial_routing`, `task_metadata`) only when it changed. No index covers `last_activity_at` and the table has fillfactor 80, so most saves are HOT updates (migration `0006_write_amplification`).
 
 **Concurrency**
 - The session-aware part of routing (context, decide, commit) runs under a per-session lock, so concurrent requests of one session see each other's commits.
@@ -175,7 +175,7 @@ Routy stores no prompts, completions or tool output.
 | `GET /v1/analytics/sessions/summary?since&until` | Totals by status, average requests, duration and switches, failure rates, tokens, affinity, model, source and phase distributions. Monetary cost is not aggregated. |
 | `GET /v1/analytics/sessions?status&model&affinity&since&until&limit&cursor` | Keyset-paginated list (limit ≤ 100) |
 | `GET /v1/analytics/sessions/:sessionId` | Session state, model history, provider history, recent requests |
-| `GET /v1/analytics/sessions/:sessionId/decisions?limit&cursor` | The session's routing decisions in chronological order, with session action and reason, phase and context |
+| `GET /v1/analytics/sessions/:sessionId/decisions?limit&cursor` | The session's routing decisions in request order (`session_request_number`, not insertion order: decisions are written asynchronously), with session action and reason, phase and context |
 | `POST /v1/routing/session/explain` | Chat body plus session id. Dry run: shows the session context, the affinity outcome, and what request-level routing would have picked. Changes nothing. |
 
 Without PostgreSQL, the analytics endpoints return `503 analytics_unavailable`.

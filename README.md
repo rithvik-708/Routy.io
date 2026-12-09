@@ -139,6 +139,8 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `NVIDIA_NIM_MAX_CONCURRENT` | `8` | NIM calls in flight at once (a stream counts until it ends). `0` = unlimited |
 | `OPENAI_MAX_RPM`, `OPENAI_MAX_CONCURRENT` | `0` | The same limits for the OpenAI-compatible provider. `0` = unlimited |
 | `PROVIDER_QUEUE_TIMEOUT_MS` | `20000` | A request over a provider's limits waits this long in Routy's queue, then gets `429 provider_rate_limited` with `Retry-After` |
+| `SHUTDOWN_DRAIN_MS` | `15000` | On SIGTERM/SIGINT, how long in-flight requests may finish before they are ended (streams with an in-band `server_shutting_down` error) |
+| `SHUTDOWN_TIMEOUT_MS` | `25000` | The process exits by then whatever happens (must be more than the drain). Docker's `stop_grace_period` is 30 s |
 | `LOG_LEVEL`, `LOG_PRETTY` | `info`, `false` | Structured logging (pino) |
 | `LOG_REQUEST_CONTENT` | `false` | Debug only: log prompts at debug level. Never stored in the database |
 | `ROUTING_CONFIG_PATH` | `config/routing.json` | Routing engine config (strategies, policy, weights, tiers) |
