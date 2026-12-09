@@ -1,5 +1,6 @@
 import type { DatabaseHandle } from "../database/client.js";
 import { rowToState } from "../core/sessions/session-store.postgres.js";
+import { ANALYTICS_CACHE_TTL_MS, analyticsWindow, splitDistributions, TtlCache } from "./window.js";
 
 export interface SessionFilter {
   since?: Date | undefined;
@@ -14,6 +15,8 @@ export interface SessionListFilter extends SessionFilter {
   cursor?: number | undefined;
 }
 
+const SESSION_DIST_COLUMNS = ["affinity_mode", "current_model", "source", "current_phase"] as const;
+
 const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
 
 /**
@@ -22,19 +25,27 @@ const num = (v: unknown): number | null => (v === null || v === undefined ? null
  * Read-only, raw SQL, structured telemetry only.
  */
 export class SessionAnalyticsService {
-  constructor(private readonly handle: DatabaseHandle) {}
+  private readonly cache: TtlCache<unknown>;
 
-  private range(f: SessionFilter) {
-    const until = f.until ?? new Date(Date.now() + 60_000);
-    const since = f.since ?? new Date(until.getTime() - 30 * 86_400_000);
-    // postgres-js v4 needs timestamps as strings here.
-    return { since: since.toISOString(), until: until.toISOString() };
+  constructor(
+    private readonly handle: DatabaseHandle,
+    opts: { cacheTtlMs?: number } = {},
+  ) {
+    this.cache = new TtlCache(opts.cacheTtlMs ?? ANALYTICS_CACHE_TTL_MS);
   }
 
-  async summary(f: SessionFilter) {
+  /** Bounded window (see analyticsWindow); the summary is cached like routing analytics. */
+  summary(f: SessionFilter) {
+    const key = JSON.stringify(["sessions.summary", f.since?.toISOString() ?? null, f.until?.toISOString() ?? null]);
+    return this.cache.get(key, () => this.computeSummary(f)) as ReturnType<SessionAnalyticsService["computeSummary"]>;
+  }
+
+  private async computeSummary(f: SessionFilter) {
     const sql = this.handle.sql;
-    const { since, until } = this.range(f);
-    const [a] = await sql`
+    const { since, until } = analyticsWindow(f);
+    const inWindow = sql`created_at >= ${since}::timestamptz and created_at < ${until}::timestamptz`;
+    const [[a], distRows] = await Promise.all([
+      sql`
       select
         count(*)::int as total,
         count(*) filter (where status = 'active')::int as active,
@@ -55,12 +66,22 @@ export class SessionAnalyticsService {
         coalesce(sum(total_output_tokens), 0)::bigint as output_tokens,
         coalesce(sum(total_reasoning_tokens), 0)::bigint as reasoning_tokens
       from routing_sessions
-      where created_at >= ${since}::timestamptz and created_at < ${until}::timestamptz`;
-    const dist = async (col: string) =>
-      (await sql`
-        select coalesce(${sql(col)}, 'none') as key, count(*)::int as count from routing_sessions
-        where created_at >= ${since}::timestamptz and created_at < ${until}::timestamptz
-        group by 1 order by 2 desc, 1 limit 50`).map((r) => ({ key: String(r["key"]), count: Number(r["count"]) }));
+      where ${inWindow}`,
+      // Every distribution in one scan: one grouping set per column.
+      sql`
+      select affinity_mode, current_model, source, current_phase,
+             grouping(affinity_mode)::int as g_affinity_mode, grouping(current_model)::int as g_current_model,
+             grouping(source)::int as g_source, grouping(current_phase)::int as g_current_phase, count(*)::int as count
+      from routing_sessions where ${inWindow}
+      group by grouping sets ((affinity_mode), (current_model), (source), (current_phase))`,
+    ]);
+    const split = splitDistributions(distRows as Array<Record<string, unknown>>, SESSION_DIST_COLUMNS);
+    const dist = (col: (typeof SESSION_DIST_COLUMNS)[number]) => {
+      // NULL is reported as 'none' (and merged with a literal 'none', as before).
+      const merged = new Map<string, number>();
+      for (const d of split[col]) merged.set(d.key ?? "none", (merged.get(d.key ?? "none") ?? 0) + d.count);
+      return [...merged].map(([key, count]) => ({ key, count })).sort((x, y) => y.count - x.count || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
+    };
     const total = Number(a!["total"]);
     const completedReq = Number(a!["completed_requests"]);
     return {
@@ -81,10 +102,10 @@ export class SessionAnalyticsService {
       fallbacks: Number(a!["fallbacks"]),
       tool_calls: Number(a!["tool_calls"]),
       tokens: { input: Number(a!["input_tokens"]), output: Number(a!["output_tokens"]), reasoning: Number(a!["reasoning_tokens"]) },
-      affinity: await dist("affinity_mode"),
-      current_models: await dist("current_model"),
-      sources: await dist("source"),
-      phases: await dist("current_phase"),
+      affinity: dist("affinity_mode"),
+      current_models: dist("current_model"),
+      sources: dist("source"),
+      phases: dist("current_phase"),
       notes: [
         "Duration is last activity minus creation. Active sessions are still running.",
         "Token totals count provider-reported usage only; monetary cost is not aggregated here (pricing may be unknown).",
@@ -94,7 +115,7 @@ export class SessionAnalyticsService {
 
   async list(f: SessionListFilter) {
     const sql = this.handle.sql;
-    const { since, until } = this.range(f);
+    const { since, until } = analyticsWindow(f);
     const rows = await sql`
       select id, session_id, source, status, generation, created_at, last_activity_at, ended_at, end_reason,
              current_strategy, affinity_mode, current_model, current_phase, request_count, completed_count,
@@ -102,10 +123,10 @@ export class SessionAnalyticsService {
              total_input_tokens, total_output_tokens, total_reasoning_tokens, total_latency_ms
       from routing_sessions
       where created_at >= ${since}::timestamptz and created_at < ${until}::timestamptz
-        and (${f.status ?? null}::text is null or status = ${f.status ?? null})
-        and (${f.model ?? null}::text is null or current_model = ${f.model ?? null})
-        and (${f.affinity ?? null}::text is null or affinity_mode = ${f.affinity ?? null})
-        and (${f.cursor ?? null}::bigint is null or id < ${f.cursor ?? null})
+        ${f.status ? sql`and status = ${f.status}` : sql``}
+        ${f.model ? sql`and current_model = ${f.model}` : sql``}
+        ${f.affinity ? sql`and affinity_mode = ${f.affinity}` : sql``}
+        ${f.cursor !== undefined ? sql`and id < ${f.cursor}` : sql``}
       order by id desc
       limit ${f.limit + 1}`;
     const hasMore = rows.length > f.limit;
@@ -133,23 +154,35 @@ export class SessionAnalyticsService {
     };
   }
 
+  /**
+   * The session's decisions in request order (session_request_number; decisions are written
+   * asynchronously, so id order is not request order). Rows without a request number (the
+   * session store was unavailable for that request) come last, by id. The cursor stays the
+   * last row's id; the page continues after that row's (request number, id).
+   */
   async decisions(sessionId: string, opts: { limit: number; cursor?: number | undefined }) {
     const sql = this.handle.sql;
+    const cursor = opts.cursor ?? null;
     const rows = await sql`
-      select id, decision_id, request_id, mode, strategy, requested_model, selected_model, selected_provider, executed_model,
+      select id, decision_id, request_id, session_request_number, mode, strategy, requested_model, selected_model, selected_provider, executed_model,
              task_category, complexity, task_phase, task_phase_confidence, session_action, session_reason, session_context,
              confidence, est_latency_ms, quality_score, quality_source, cost_known, decision_latency_ms, fallback_occurred,
              fallback_chain, routing_error, inference_status, error_code, input_tokens, output_tokens, actual_cost_usd,
              cost_status, latency_ms, reasons, created_at
       from routing_decisions
-      where session_id = ${sessionId} and (${opts.cursor ?? null}::bigint is null or id > ${opts.cursor ?? null})
-      order by id asc
+      where session_id = ${sessionId}
+        and (${cursor}::bigint is null or (coalesce(session_request_number, ${NO_NUMBER}), id) > (
+          select coalesce(c.session_request_number, ${NO_NUMBER}), c.id from routing_decisions c where c.id = ${cursor}::bigint))
+      order by coalesce(session_request_number, ${NO_NUMBER}), id
       limit ${opts.limit + 1}`;
     const hasMore = rows.length > opts.limit;
     const page = rows.slice(0, opts.limit).map((r) => ({ ...r, id: Number(r["id"]), actual_cost_usd: num(r["actual_cost_usd"]) }));
     return { object: "list", session_id: sessionId, data: page, has_more: hasMore, next_cursor: hasMore ? String(page[page.length - 1]!.id) : null };
   }
 }
+
+/** Sort key for decisions without a request number: after every numbered one. */
+const NO_NUMBER = 2_147_483_647;
 
 const round = (n: number | null) => (n === null ? null : Math.round(n * 1000) / 1000);
 const bigints = (r: Record<string, unknown>) => ({

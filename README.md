@@ -73,7 +73,8 @@ From source:
 pnpm install
 cp .env.example .env          # then edit .env (see below)
 pnpm db:setup-test            # creates the databases in DATABASE_URL / TEST_DATABASE_URL and migrates them
-pnpm dev                      # http://127.0.0.1:4000
+pnpm dev                      # http://127.0.0.1:4000 (tsx, reloads on change)
+pnpm start                    # production: builds dist/ and runs it with node
 ```
 
 Minimum `.env`:
@@ -139,6 +140,8 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `NVIDIA_NIM_MAX_CONCURRENT` | `8` | NIM calls in flight at once (a stream counts until it ends). `0` = unlimited |
 | `OPENAI_MAX_RPM`, `OPENAI_MAX_CONCURRENT` | `0` | The same limits for the OpenAI-compatible provider. `0` = unlimited |
 | `PROVIDER_QUEUE_TIMEOUT_MS` | `20000` | A request over a provider's limits waits this long in Routy's queue, then gets `429 provider_rate_limited` with `Retry-After` |
+| `SHUTDOWN_DRAIN_MS` | `15000` | On SIGTERM/SIGINT, how long in-flight requests may finish before they are ended (streams with an in-band `server_shutting_down` error) |
+| `SHUTDOWN_TIMEOUT_MS` | `25000` | The process exits by then whatever happens (must be more than the drain). Docker's `stop_grace_period` is 30 s |
 | `LOG_LEVEL`, `LOG_PRETTY` | `info`, `false` | Structured logging (pino) |
 | `LOG_REQUEST_CONTENT` | `false` | Debug only: log prompts at debug level. Never stored in the database |
 | `ROUTING_CONFIG_PATH` | `config/routing.json` | Routing engine config (strategies, policy, weights, tiers) |
@@ -173,14 +176,19 @@ All options are documented in [.env.example](.env.example). The important ones:
   returns `400 capability_not_supported`.
 - `timeouts` (optional) overrides `REQUEST_TIMEOUT_MS` for one model, in milliseconds
   (1,000–900,000): `firstByteMs` (streaming: request sent to first body byte),
-  `idleMs` (streaming: longest gap between chunks after that) and `totalMs`
+  `idleMs` (streaming: longest gap between chunks after that, counted only while Routy
+  waits on the provider, never while it waits for a slow client to read) and `totalMs`
   (non-streaming: whole response; defaults to the larger of `REQUEST_TIMEOUT_MS` and
   `firstByteMs`). Omitted fields use `REQUEST_TIMEOUT_MS`; without `firstByteMs`, the
   response headers and the first body chunk each get `REQUEST_TIMEOUT_MS`. A timeout returns
   `504 provider_timeout` with a message naming the limit, and automatic routing falls
   back to the next model if nothing was sent yet. The shipped config gives
-  `nim-nemotron-ultra` and `nim-minimax-m3.1-flash` `firstByteMs: 120000`; the rest use
-  the default.
+  `nim-nemotron-ultra` and `nim-minimax-m3.1-flash` `firstByteMs: 120000`,
+  `nim-laguna-xs` `firstByteMs` and `idleMs: 120000`, and `nim-nemotron-lightning`
+  `firstByteMs: 150000` (`idleMs: 120000`), each more than 10% above that model's p99
+  slowest turn in the v2 holdout; the rest use the default.
+  A 504 whose message is the generic "did not respond in time" came from the provider's
+  own gateway, not from these limits: raising them does not prevent it.
 
 The shipped NIM models were checked against the live NIM catalogue for tool calling.
 Two models that were overloaded or timed out are registered with `enabled: false`.
@@ -202,6 +210,11 @@ flag, status, HTTP and upstream status, error code, finish reason, tool-call cou
 retries, client disconnects, whether the request carried tools, input/output/total/reasoning/cached tokens, usage source,
 latency, time to first token, generation time, estimated cost, pricing version and
 snapshot, and a `metadata` jsonb column for future routing experiments.
+
+Rows are written off the response path in micro-batches (one multi-row `INSERT` per 100
+rows or 200 ms), for `inference_requests` and `routing_decisions` alike. If the database
+cannot keep up, at most 5000 rows wait in memory; beyond that, rows are dropped and the
+drop is logged. Graceful shutdown flushes what is buffered.
 
 - Token counts are only ever provider-reported (`usage_source = 'provider'`). If the
   provider reports nothing they are `NULL` (`usage_source = 'unavailable'`). Counts are
@@ -253,6 +266,10 @@ instead of sleeping: no test sleeps longer than 200 ms. The full suite takes abo
   a throwaway `postgres:16-alpine` container, so Docker must be running.
   - Set `ROUTY_VERIFY_SKIP_PG=1` to run without the Postgres tests.
   - Use `--no-verify` to skip a hook once.
+
+**CI** (`.github/workflows/ci.yml`) runs on pull requests to `dev` and `main` and on pushes to
+those two branches, once per push: a feature branch is checked through its pull request, and a
+newer push cancels the older run.
 
 ### Layout
 

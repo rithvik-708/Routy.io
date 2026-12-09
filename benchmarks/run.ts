@@ -24,6 +24,12 @@
  *   --timeout-ms N                 per-request client timeout, same for every strategy and model (default 600000;
  *                                  the v2 dev run of 2026-12-07 used 300000). Timeouts are not retried.
  *   --write-quality-scores         dev split only: write config/quality-scores.json from fixed runs
+ *   --concurrency N                sessions run at once (default 1, comparable with earlier runs). Never two at
+ *                                  once on the same fixed model, nor two of the same routed strategy; the
+ *                                  infrastructure-error guard stays global. Recorded in results.json and the report.
+ *   --turn-infra-retries N         send the same turn again (backoff 10 s, 20 s, ...) after a 503/504 or provider
+ *                                  timeout that arrived before any content, up to N times (default 2) before the
+ *                                  session ends in an infrastructure error
  *   --infra-retries N              re-attempt a session that ended in an infrastructure error N more times at the
  *                                  end of the run (default 1); only its latest attempt is scored
  *   --infra-retry-cooldown-ms MS   wait before each re-attempt round (default 300000)
@@ -86,6 +92,10 @@ const { values: args } = parseArgs({
     tasks: { type: "string" },
     runs: { type: "string", default: "1" },
     "pause-ms": { type: "string", default: "30000" },
+    // H-21: turn-level retry of pre-content transient failures (lib/client.ts).
+    "turn-infra-retries": { type: "string", default: "2" },
+    // H-20: sessions run at once.
+    concurrency: { type: "string", default: "1" },
     // Issue #12: infrastructure-error policy (see lib/infra-policy.ts).
     "infra-retries": { type: "string", default: String(DEFAULT_INFRA_POLICY.retries) },
     "infra-retry-cooldown-ms": { type: "string", default: String(DEFAULT_INFRA_POLICY.retryCooldownMs) },
@@ -127,6 +137,7 @@ const intFlag = (name: string, min: number, max: number): number => {
   if (!Number.isInteger(v) || v < min || v > max) throw new Error(`--${name} must be an integer between ${min} and ${max}`);
   return v;
 };
+const concurrency = intFlag("concurrency", 1, 16);
 const infraPolicy: InfraPolicy = {
   retries: intFlag("infra-retries", 0, 5),
   retryCooldownMs: intFlag("infra-retry-cooldown-ms", 0, 3_600_000),
@@ -156,7 +167,8 @@ if (!["all", "failed", "none"].includes(artifactsMode)) throw new Error("--artif
 const requestTimeoutMs = Number(args["timeout-ms"]);
 if (!Number.isFinite(requestTimeoutMs) || requestTimeoutMs <= 0) throw new Error("--timeout-ms must be a positive number of milliseconds");
 const CLIENT_RETRIES = 4;
-const client = new RoutyClient({ baseUrl, apiKey, timeoutMs: requestTimeoutMs, maxRetries: CLIENT_RETRIES });
+const TURN_INFRA_RETRIES = intFlag("turn-infra-retries", 0, 5);
+const client = new RoutyClient({ baseUrl, apiKey, timeoutMs: requestTimeoutMs, maxRetries: CLIENT_RETRIES, maxInfraRetries: TURN_INFRA_RETRIES });
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const git = (...a: string[]) => {
   try {
@@ -350,7 +362,7 @@ async function main() {
     appendFileSync(jsonl, JSON.stringify(rec) + "\n");
     const models = [...new Set(rec.modelPerTurn.filter(Boolean))].join("→") || "–";
     console.log(
-      `[${strategy}] ${task.id} run ${run}${attempt > 1 ? ` (attempt ${attempt})` : ""}: ${rec.status}${rec.failureKind ? `/${rec.failureKind}` : ""} (${models}, ${((rec.wallMs ?? rec.latencyMs) / 1000).toFixed(1)} s, ${rec.turns} turns${rec.retries ? `, ${rec.retries} retries` : ""}) ${rec.status === "passed" ? "" : rec.detail.slice(0, 100)}`,
+      `[${strategy}] ${task.id} run ${run}${attempt > 1 ? ` (attempt ${attempt})` : ""}: ${rec.status}${rec.failureKind ? `/${rec.failureKind}` : ""} (${models}, ${((rec.wallMs ?? rec.latencyMs) / 1000).toFixed(1)} s, ${rec.turns} turns${rec.retries ? `, ${rec.retries} retries${rec.infraRetries ? ` (${rec.infraRetries} turn infra)` : ""}` : ""}) ${rec.status === "passed" ? "" : rec.detail.slice(0, 100)}`,
     );
     return rec;
   };
@@ -359,9 +371,14 @@ async function main() {
     nextAttempt: (key) => (attempts.get(key) ?? 0) + 1,
     run: runAttempt,
     beforeJob: async ({ strategy }) => {
-      if (order === "blocks" && prevStrategy !== null && prevStrategy !== strategy && pauseMs > 0) await sleep(pauseMs);
+      // The pause between strategy blocks only means something when blocks run one after another.
+      if (concurrency === 1 && order === "blocks" && prevStrategy !== null && prevStrategy !== strategy && pauseMs > 0) await sleep(pauseMs);
       prevStrategy = strategy;
     },
+    concurrency,
+    // One session per executed model at a time: a fixed strategy's lane is its model. A routed
+    // strategy's model is only known per turn, so it gets a lane of its own (one session of it at a time).
+    lane: ({ strategy }) => (strategy.startsWith("fixed:") ? `model:${strategy.slice(6)}` : `strategy:${strategy}`),
     policy: infraPolicy,
     sleep,
     log: (msg) => console.log(`[infra] ${msg}`),
@@ -411,6 +428,7 @@ async function main() {
     datasetVersion: manifest.version,
     split: args.tasks ? `${split} (subset: ${tasks.map((t) => t.id).join(", ")})` : split,
     runs,
+    concurrency,
     startedAt,
     finishedAt: new Date().toISOString(),
     gitSha,
@@ -435,6 +453,7 @@ async function main() {
     limits: {
       requestTimeoutMs,
       clientRetries: CLIENT_RETRIES,
+      turnInfraRetries: TURN_INFRA_RETRIES,
       timeoutsRetried: false,
       slowRequestThresholdMs: SLOW_REQUEST_MS,
       sessionBudget: "each task's timeoutMs, checked before every turn (a session can exceed it by at most one request)",
@@ -602,6 +621,7 @@ async function runOne(
       turns: out.turns.length,
       toolCalls: out.toolCallCount,
       retries: out.turns.reduce((a, t) => a + t.retries, 0),
+      infraRetries: out.turns.reduce((a, t) => a + (t.infraRetries ?? 0), 0),
       ttftMs: out.turns[0]?.ttftMs ?? null,
       latencyMs: out.turns.reduce((a, t) => a + t.latencyMs, 0),
       inputTokens: sum("promptTokens"),
