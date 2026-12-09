@@ -97,7 +97,7 @@ The optional research predictor is the only async step.
    - `context_window_exceeded`, `provider_excluded`, `model_excluded`
    - `cost_unknown_under_cost_constraint`, `cost_exceeds_limit`, `latency_exceeds_limit`, `quality_below_minimum`
 5. **Estimates** for each eligible candidate:
-   - **Output length:** a category × complexity table (`heuristic`), or the per-model × category history once there are enough samples (`historical`). It is capped by `max_tokens` and carries lower and upper bounds.
+   - **Output length:** in a session with `session.outputPriorMinTurns` (3) or more recent turns that reported output tokens, their average (`session`); otherwise the per-model × category history once there are enough samples (`historical`), else a category × complexity table (`heuristic`). It is capped by `max_tokens` and carries lower and upper bounds.
    - **Cost:** `input/1e6 × price_in + output/1e6 × price_out`, with a range. If a model has no pricing, its cost is **unknown**. It is never 0.
    - **Latency:** `TTFT p50 + tokens / decode throughput` from precomputed history, or the historical p50, or the configured fallback, and the source is recorded. Degraded and down health apply multiplicative penalties.
    - **Quality:** the benchmark **dev-split** pass rate for the (model, category) pair, then the model's overall dev pass rate, then the configured tier prior, then unknown. Measured rates are smoothed toward the tier prior. Unknown quality is never given a maximum.

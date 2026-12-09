@@ -103,3 +103,21 @@ describe("in-memory routing stats", () => {
     expect(s.snapshot().models.size).toBe(0);
   });
 });
+
+describe("output length from the session's own turns (R-27)", () => {
+  const base = { modelId: "m", category: "coding" as const, complexity: "medium" as const, minSamples: 5, cfg: parseRoutingConfig({}).outputLength };
+
+  it("uses the session average once it has enough turns, ahead of model history and the category default", () => {
+    const stats = new InMemoryRoutingStats();
+    for (let i = 0; i < 10; i++) stats.observe({ modelId: "m", category: "coding", success: true, providerFailure: false, latencyMs: 1, ttftMs: null, generationMs: null, outputTokens: 2_000, timestamp: Date.now() });
+    const est = estimateOutputLength({ ...base, stats: stats.snapshot(), session: { avgOutputTokens: 120, samples: 3, minTurns: 3 } });
+    expect(est).toMatchObject({ expectedTokens: 120, source: "session" });
+    expect(estimateOutputLength({ ...base, stats: stats.snapshot(), session: { avgOutputTokens: 120, samples: 2, minTurns: 3 } }).source).toBe("historical");
+  });
+
+  it("is capped by max_tokens and can be disabled", () => {
+    const stats = new InMemoryRoutingStats().snapshot();
+    expect(estimateOutputLength({ ...base, stats, maxTokens: 50, session: { avgOutputTokens: 900, samples: 5, minTurns: 3 } }).expectedTokens).toBe(50);
+    expect(estimateOutputLength({ ...base, stats, session: { avgOutputTokens: 900, samples: 5, minTurns: 0 } }).source).toBe("heuristic");
+  });
+});

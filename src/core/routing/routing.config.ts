@@ -112,6 +112,12 @@ const sessionConfigSchema = z
     cleanupIntervalMs: z.number().int().positive().default(24 * 3_600_000),
     /** Turns kept in the per-session ring buffer (structured telemetry only). */
     recentWindow: z.number().int().min(2).max(50).default(8),
+    /**
+     * Once the session has this many recent turns with provider-reported output tokens,
+     * their average is the expected output length for its next request (before model x
+     * category history and the category default). 0 disables.
+     */
+    outputPriorMinTurns: z.number().int().nonnegative().default(3),
     /** After this many consecutive store failures, skip store reads for breakerCooldownMs. */
     breakerFailures: z.number().int().positive().default(3),
     breakerCooldownMs: z.number().int().nonnegative().default(30_000),
@@ -155,6 +161,17 @@ const sessionConfigSchema = z
         latencyBreachTurns: z.number().int().positive().default(2),
         /** Session-level per-turn latency limit; the request's max_latency_ms takes precedence. */
         maxTurnLatencyMs: z.number().int().positive().optional(),
+        /**
+         * Without an absolute limit (request max_latency_ms or maxTurnLatencyMs), a turn
+         * breaches when it takes more than this many times the current model's expected
+         * latency from its own history (not from the config fallback). 0 disables.
+         */
+        relativeTurnLatencyFactor: z.number().nonnegative().default(2),
+        /**
+         * The relative limit is never below this: turns that are a few seconds long vary by
+         * more than 2x on their own, and that noise must not switch models.
+         */
+        relativeTurnLatencyFloorMs: z.number().int().nonnegative().default(10_000),
         /** A complexity change of at least this many levels counts as a task change. */
         complexityJumpLevels: z.number().int().positive().default(2),
         /** Margin multiplier when the task phase or complexity changes meaningfully. */
