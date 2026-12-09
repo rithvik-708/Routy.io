@@ -60,6 +60,15 @@ Docs:
 
 ## Quick start
 
+With Docker (Routy and PostgreSQL, nothing else to install):
+
+```bash
+cp .env.example .env          # set ROUTY_API_KEY and NVIDIA_NIM_API_KEY
+docker compose up -d          # http://127.0.0.1:4000, migrations run on start
+```
+
+From source:
+
 ```bash
 pnpm install
 cp .env.example .env          # then edit .env (see below)

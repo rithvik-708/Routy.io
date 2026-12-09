@@ -1,6 +1,6 @@
 # Beta testing Routy
 
-Thanks for trying Routy. This page covers everything you need: what Routy is, what to install, a 20-minute setup, what to test, what to expect, and how to send feedback.
+Thanks for trying Routy. This page covers everything you need: what Routy is, what to install, a 5-minute setup, what to test, what to expect, and how to send feedback.
 
 ## What you are testing
 
@@ -14,14 +14,13 @@ This is an early beta. Routing has not yet been shown to beat the best single mo
 
 | Requirement | Notes |
 |---|---|
-| Node.js 22 or newer, and pnpm | `corepack enable` or `npm i -g pnpm` |
-| PostgreSQL 14 or newer | **Required for this test.** Without it, Routy has no session store and no routing statistics, so you'd be testing a plain proxy. The quickest option is Docker (below). |
+| Docker | [Docker Desktop](https://www.docker.com/products/docker-desktop/) on macOS and Windows, or Docker Engine with the Compose plugin on Linux. Routy and its database run in containers, so you don't need Node.js or PostgreSQL. |
 | An NVIDIA NIM API key | Free at [build.nvidia.com](https://build.nvidia.com). This is your own key: you use your own free-tier quota. |
 | OpenCode | Tested with v2.2.6. Newer 2.x versions should work. |
 | A real project | Any repository you work on, with a task you'd normally hand to an agent |
-| Time | About 20 minutes of setup, then a 30–60 minute coding session |
+| Time | About 5 minutes of setup (plus a one-time image build of a minute or two), then a 30–60 minute coding session |
 
-Works on macOS, Linux and Windows (Routy was developed on Windows 11).
+Works on macOS, Linux and Windows. Prefer not to use Docker? See [Setup without Docker](#setup-without-docker).
 
 ### Privacy: read this first
 
@@ -35,58 +34,56 @@ Works on macOS, Linux and Windows (Routy was developed on Windows 11).
 ### 1. Get Routy
 
 ```bash
-git clone --branch phase3/session-aware-routing https://github.com/rithvik-708/Routy.io.git routy
+git clone https://github.com/rithvik-708/Routy.io.git routy
 cd routy
-pnpm install
 ```
 
-### 2. Start PostgreSQL
+### 2. Configure
 
-With Docker:
+Copy the example settings:
 
 ```bash
-docker run -d --name routy-pg -e POSTGRES_PASSWORD=routy -p 5432:5432 postgres:16
+cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
 ```
 
-Or use any local Postgres whose user can run `CREATE DATABASE`.
-
-### 3. Configure
+Generate a gateway key (any terminal; it uses Docker, so nothing else needs installing):
 
 ```bash
-cp .env.example .env
-node -e "console.log('routy-' + require('crypto').randomBytes(24).toString('hex'))"   # your gateway key
+docker run --rm node:24-alpine node -e "console.log('routy-' + require('crypto').randomBytes(24).toString('hex'))"
 ```
 
-Edit `.env` and set:
+Open `.env` and set these two lines:
 
 ```env
 ROUTY_API_KEY=<the key you just generated>
-DATABASE_URL=postgresql://postgres:routy@localhost:5432/routy
-TEST_DATABASE_URL=
 NVIDIA_NIM_API_KEY=nvapi-...
 ```
 
-Leave everything else at its default. That includes `config/quality-scores.json`, which comes with the repo and holds the benchmark-derived model scores that routing uses.
+Leave everything else as it is. The database settings in `.env` are for running without Docker; the Docker setup uses its own bundled database and ignores them.
 
-### 4. Create the database and start Routy
+### 3. Start Routy
 
 ```bash
-pnpm db:setup-test     # creates the "routy" database and applies migrations
-pnpm start             # http://127.0.0.1:4000, leave this terminal open
+docker compose up -d
 ```
 
-### 5. Check it works
+The first run builds the Routy image, which takes a minute or two. This starts Routy and a PostgreSQL database, creates the tables, and restarts both if they stop. Routy listens on `127.0.0.1:4000`, which is reachable from your machine only.
 
-In a second terminal:
+### 4. Check it works
+
+```bash
+curl http://127.0.0.1:4000/health       # Windows PowerShell: curl.exe http://127.0.0.1:4000/health
+```
+
+Expect `"status":"ok"`, `"telemetry":{"sink":"postgres","healthy":true}` and `"models":{"servable":4}`. If `servable` is 0, your NIM key is missing. To see what Routy is doing at any point: `docker compose logs -f routy`.
+
+### 5. Point OpenCode at Routy
+
+Set your gateway key in the terminal you'll run OpenCode from:
 
 ```bash
 export ROUTY_API_KEY=<your key>          # PowerShell: $env:ROUTY_API_KEY = "<your key>"
-curl http://127.0.0.1:4000/health
 ```
-
-Expect `"status":"ok"`, `"telemetry":{"sink":"postgres","healthy":true}` and `"models":{"servable":4}`. If `servable` is 0, your NIM key is missing or wrong.
-
-### 6. Point OpenCode at Routy
 
 Copy [`opencode.example.json`](../opencode.example.json) to `opencode.json` in **your project's** root (or to `~/.config/opencode/opencode.json`). Change its last line to:
 
@@ -94,7 +91,7 @@ Copy [`opencode.example.json`](../opencode.example.json) to `opencode.json` in *
   "model": "routy/auto"
 ```
 
-Then, in that project, with `ROUTY_API_KEY` set in the same terminal:
+Then, in that project:
 
 ```bash
 opencode models | grep routy      # routy/auto plus four routy/nim-* models
@@ -102,6 +99,37 @@ opencode run -m routy/auto "Say hi"
 ```
 
 If you get a reply, setup is done. More detail, including the full config file explained, is in [OPENCODE.md](OPENCODE.md).
+
+Stuck for more than 10 minutes? Say so where you were invited, and we'll get you running over a short screen-share.
+
+### Stopping and removing
+
+| What | Command (in the `routy` folder) |
+|---|---|
+| Stop Routy (keeps your session data) | `docker compose stop` |
+| Start it again | `docker compose up -d` |
+| Update to the latest version | `git pull`, then `docker compose up -d --build` |
+| Remove everything, including the database | `docker compose down -v`, then delete the folder |
+
+### Setup without Docker
+
+You need Node.js 22 or newer, pnpm (`corepack enable` or `npm i -g pnpm`) and PostgreSQL 14 or newer whose user can run `CREATE DATABASE`.
+
+```bash
+git clone https://github.com/rithvik-708/Routy.io.git routy
+cd routy
+pnpm install
+cp .env.example .env
+```
+
+In `.env`, set `ROUTY_API_KEY` and `NVIDIA_NIM_API_KEY` as in step 2, point `DATABASE_URL` at your database (e.g. `postgresql://postgres:<password>@localhost:5432/routy`) and empty `TEST_DATABASE_URL=`. Then:
+
+```bash
+pnpm db:setup-test     # creates the "routy" database and applies migrations
+pnpm start             # http://127.0.0.1:4000, leave this terminal open
+```
+
+Continue with step 4.
 
 ## What to test
 
@@ -170,11 +198,13 @@ Overall
 
 | Symptom | Fix |
 |---|---|
-| `cannot connect to PostgreSQL at DATABASE_URL` | Postgres isn't running, or the password in `DATABASE_URL` is wrong. Then run `pnpm db:setup-test` again. |
-| `ROUTY_API_KEY must be at least 16 characters` | Use the generated key from step 3. |
-| `/health` shows `"servable":0` | `NVIDIA_NIM_API_KEY` is missing or invalid. |
+| `required variable ROUTY_API_KEY is missing a value` (or `NVIDIA_NIM_API_KEY`) | Set it in `.env` in the `routy` folder (step 2), then `docker compose up -d` again. |
+| `Cannot connect to the Docker daemon` / `docker: command not found` | Start Docker Desktop (or the Docker service on Linux) and wait until it says it's running. |
+| `port is already allocated` / `address already in use` on 4000 | Something else uses port 4000. Add `ROUTY_PORT=4001` to `.env`, run `docker compose up -d`, and use `4001` instead of `4000` in the URLs and in `opencode.json`. |
+| `ROUTY_API_KEY must be at least 16 characters` (in `docker compose logs routy`) | Use a key generated as in step 2. |
+| `/health` doesn't answer | Run `docker compose ps`: both services should say `healthy`. If not, `docker compose logs routy` shows why. |
+| Every request fails, and `docker compose logs routy` shows authentication errors from NVIDIA | Your `NVIDIA_NIM_API_KEY` is wrong or expired. Fix it in `.env`, then `docker compose up -d`. |
 | `401 invalid_api_key` in OpenCode | `ROUTY_API_KEY` isn't set in the terminal where you started OpenCode, or it doesn't match `.env`. |
 | `opencode models` shows no `routy/*` | `opencode.json` isn't in the project root or `~/.config/opencode/`, or OpenCode runs as a background service: restart it or use `--standalone`. |
 | Many `429` / `model_unavailable` errors | You're hitting the free-tier rate limit. Wait a few minutes. |
-
-To stop: `Ctrl+C` in Routy's terminal, then `docker stop routy-pg`. To remove everything: `docker rm -f routy-pg` and delete the folder.
+| Without Docker: `cannot connect to PostgreSQL at DATABASE_URL` | Postgres isn't running, or the password in `DATABASE_URL` is wrong. Then run `pnpm db:setup-test` again. |
