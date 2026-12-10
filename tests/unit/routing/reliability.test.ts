@@ -45,7 +45,8 @@ describe("reliability in routing scores (R-17)", () => {
   });
 
   it("keeps models under the floor when nothing else is eligible", async () => {
-    const { engine, stats } = makeEngine({ models: TWO, config: TIERED });
+    // No relative costs: balanced would weigh them too (R-44), and this is about reliability alone.
+    const { engine, stats } = makeEngine({ models: TWO, config: { models: { strong: { tier: "large" }, weak: { tier: "small" } } } });
     feed(stats, "strong", 1, 9);
     feed(stats, "weak", 2, 8);
     const d = await engine.decide(req("hi"), { mode: "intelligent", strategy: "balanced", decisionId: "rd_t" });

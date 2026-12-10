@@ -2,8 +2,23 @@
 
 Base URL: `http://<host>:<port>` (default `http://127.0.0.1:4000`).
 
-Authentication: every `/v1/*` route requires `Authorization: Bearer <ROUTY_API_KEY>`.
-`GET /health` is public.
+Authentication: every `/v1/*` route requires `Authorization: Bearer <ROUTY_API_KEY>` or
+`x-api-key: <ROUTY_API_KEY>` (what Anthropic clients send; `anthropic-version` and
+`anthropic-beta` are accepted and ignored). `GET /health` is public.
+
+Three inference APIs share one pipeline: the request is mapped onto Routy's normalized form,
+so model resolution, `model: "auto"`, sessions, fallback, cut-off handling and telemetry
+behave the same whichever API a client uses. Upstream providers are always called with Chat
+Completions.
+
+| Endpoint | API | Typical clients |
+|---|---|---|
+| `POST /v1/chat/completions` | OpenAI Chat Completions | OpenCode, most OpenAI-compatible tools |
+| `POST /v1/responses` | OpenAI Responses | newer OpenAI SDKs, Codex CLI |
+| `POST /v1/messages` | Anthropic Messages | Claude Code, Anthropic SDKs |
+
+Telemetry records which one a request used (`api_format` in `inference_requests` and
+`routing_decisions`).
 
 Every response carries an `x-request-id` header. Send a well-formed `x-request-id`
 (8–128 chars of `[A-Za-z0-9._-]`) to propagate your own trace id. Chat responses also
@@ -87,7 +102,7 @@ data: [DONE]
 ```
 
 - Routy sends the `200` response headers only once the upstream has produced its first
-  data event (content, reasoning, tool call, finish or usage). An upstream that sends its
+  data event (content, reasoning, tool call or finish; a usage report alone is not one). An upstream that sends its
   own headers and then stalls has not started the stream yet. If an upstream only sends
   keep-alives, the headers are held back for at most twice `REQUEST_TIMEOUT_MS`; after
   that the stream opens anyway and can no longer fall back.
@@ -106,7 +121,7 @@ data: [DONE]
 Routy chooses a model per request (see [ROUTING_ARCHITECTURE.md](ROUTING_ARCHITECTURE.md)).
 
 - The response `model` field and `x-routy-model` name the model that actually served the request.
-- A model that fails **before** any response bytes are sent is replaced by the next-ranked candidate. For streams this includes a model that stalls before its first data event. Fallback never happens mid-stream: once output has reached the client, switching models would duplicate or corrupt it.
+- A model that fails **before** any response bytes are sent is replaced by the next-ranked candidate. For streams this includes a model that stalls before its first data event. On a streaming request with `tools`, while another model can still be tried, reasoning deltas (`reasoning_content`) are held back until the first content or tool-call delta and then sent in order. So a model that stalls or is cut off while still reasoning is also replaced, and reasoning arrives in one burst just before the answer (`routing.json` → `fallback.reasoningHoldMs`). Fallback never happens mid-stream: once output has reached the client, switching models would duplicate or corrupt it.
 - Non-streaming agent turns (the request carries `tools`): a reply cut off at the token limit (`finish_reason: "length"`, no tool calls) is discarded and the next-ranked candidate answers instead, within the same fallback budget. If every attempt is cut off, the last reply is returned unchanged. Your `max_tokens` is always sent as is. Streaming replies are never replaced.
 - Models whose agent turns are often cut off rank lower over time: routing quality is scaled by each model's recent cut-off rate.
 - In a session, a turn that fails after output started (for example a stalled stream) makes the **next** turn a `forced_switch` to another model, so a client retry does not hit the same model again. See [SESSION_ROUTING.md](SESSION_ROUTING.md).
@@ -115,12 +130,118 @@ Routy chooses a model per request (see [ROUTING_ARCHITECTURE.md](ROUTING_ARCHITE
 
 ### Sessions (Phase 3)
 
+The same session rules apply on `/v1/responses` and `/v1/messages`: the `X-Routy-Session-ID`
+header, `routing.session_id` in the body, or an allowlisted client header.
+
+
 Send a session id to make consecutive agent turns one routing session. Routy looks for it in this order:
 1. `routing.session_id`
 2. the `X-Routy-Session-ID` header
-3. an allowlisted client header (default `x-opencode-session-id`)
+3. an allowlisted client header (default `x-opencode-session-id`, `x-session-affinity`, `x-session-id`, in that order)
 
 Responses then carry `x-routy-session-id` and `x-routy-session-action`, which is one of `initial`, `retain`, `switch`, `forced_switch`, `no_affinity`, `no_anchor` or `unavailable`. An invalid explicit session id returns `400 invalid_session`. See [SESSION_ROUTING.md](SESSION_ROUTING.md).
+
+## POST /v1/responses
+
+OpenAI Responses API compatible (R-37). Routy keeps **no** conversation state: send the whole
+conversation in `input` on every request.
+
+| Parameter | Support |
+|---|---|
+| `model` | as for Chat Completions (`auto` for automatic routing) |
+| `input` | a string, or items: messages (`role` `user` / `assistant` / `system` / `developer`; content a string or `input_text`, `input_image` with `image_url`, `output_text`, `refusal` parts), `function_call` and `function_call_output`. An assistant message and the function calls after it form one assistant turn. `reasoning` items are dropped (reasoning is never forwarded upstream) |
+| `instructions` | the system message |
+| `tools`, `tool_choice`, `parallel_tool_calls` | function tools only |
+| `max_output_tokens`, `temperature`, `top_p` | forwarded |
+| `text.format` | `text`, `json_object`, `json_schema` |
+| `stream` | typed SSE events (below) |
+| `user`, `safety_identifier` | forwarded as the end-user id |
+| `metadata` | echoed in the response |
+| `routing` | Routy's routing controls, as for Chat Completions (with the SDKs: `extra_body`) |
+| `store` | `false` or absent. Responses are never stored, and the response says `store: false` |
+| `reasoning`, `include` (`reasoning.*`), `prompt_cache_key`, `stream_options`, `service_tier` (`auto`/`default`), `truncation: "disabled"` | accepted, **not forwarded**. The upstream model's own reasoning settings apply, and no reasoning items are returned |
+
+**Rejected** (`400 unsupported_parameter`, never silently ignored): `previous_response_id`,
+`conversation`, `store: true`, `item_reference` inputs (all need stored responses); built-in
+tools (`web_search`, `file_search`, `computer_use_preview`, `code_interpreter`,
+`image_generation`, `mcp`, …); `input_file` and images by `file_id`; `background`, `prompt`,
+`max_tool_calls`, `top_logprobs`, `truncation: "auto"`; any unknown field.
+`GET` and `DELETE /v1/responses/{id}` answer `404 response_not_found`.
+
+**Response:** `object: "response"`:
+- `output`: `message` items (`output_text`) and `function_call` items (`call_id`, `name`,
+  `arguments`);
+- `status`: `completed`, or `incomplete` with `incomplete_details.reason` `max_output_tokens`
+  or `content_filter`;
+- `usage`: `input_tokens`, `output_tokens` and their details.
+
+**Streaming** (each event has `type` and `sequence_number`, sent as `event:` + `data:`):
+1. `response.created`, `response.in_progress`;
+2. for each output item:
+   - `response.output_item.added`;
+   - for a message: `response.content_part.added`, `response.output_text.delta`…,
+     `response.output_text.done`, `response.content_part.done`;
+   - for a function call: `response.function_call_arguments.delta`…,
+     `response.function_call_arguments.done`;
+   - `response.output_item.done`;
+3. finally `response.completed` or `response.incomplete`.
+
+A failure after the stream started is an `error` event and `response.failed`. Errors use the
+same envelope as Chat Completions.
+
+## POST /v1/messages
+
+Anthropic Messages API compatible (R-37).
+
+| Parameter | Support |
+|---|---|
+| `model` | as for Chat Completions (`auto` for automatic routing) |
+| `max_tokens` | required |
+| `system` | a string or `text` blocks |
+| `messages` | `user` / `assistant`. Content is a string or blocks: `text`, `image` (`base64` or `url`), `tool_use` (assistant), `tool_result` (user; `is_error` is passed on as an `Error:` prefix). Tool results become tool messages in order, other blocks of that user turn one user message after them. `thinking` / `redacted_thinking` blocks sent back are dropped |
+| `tools`, `tool_choice` | client tools (`input_schema`); `auto`, `any`, `tool`, `none`; `disable_parallel_tool_use` |
+| `stop_sequences`, `temperature`, `top_p` | forwarded |
+| `stream` | Anthropic SSE events (below) |
+| `metadata.user_id` | forwarded as the end-user id |
+| `thinking` | accepted. When enabled, the model's own reasoning (if it returns any) comes back as `thinking` blocks with an empty `signature`. Routy can't set a thinking budget upstream |
+| `cache_control` (any block), `service_tier` | accepted and **ignored**: caching hints |
+| `routing` | Routy's routing controls (with the SDKs: `extra_body`) |
+
+**Rejected** (`400`): `top_k` (Chat Completions upstreams have none); server tools
+(`web_search`, `web_fetch`, `code_execution`, `computer`, `bash`, `text_editor`, `memory`, …);
+other block types (`document`, `search_result`, …); `container`, `mcp_servers`,
+`context_management`; any unknown field.
+
+**Response:** `type: "message"`:
+- `content`: `thinking`, `text` and `tool_use` blocks (`input` is the parsed arguments);
+- `stop_reason`: `end_turn`, `max_tokens`, `tool_use` or `refusal`. A stop at a stop sequence is
+  reported as `end_turn`, and `stop_sequence` is always `null`, because the upstream doesn't
+  say which one matched;
+- `usage`: `input_tokens`, `output_tokens`, `cache_read_input_tokens` when reported.
+
+**Streaming:**
+1. `message_start`, `ping`;
+2. per content block: `content_block_start`, `content_block_delta`… (`text_delta`,
+   `thinking_delta`, `input_json_delta`), `content_block_stop`;
+3. `message_delta` (`stop_reason`, `usage`), `message_stop`.
+
+`message_start` reports zero usage, because Routy only learns the counts at the end;
+`message_delta` carries them. A failure after the stream started is an `error` event.
+
+**Errors** on `/v1/messages*`, authentication and 404s included, use the Anthropic envelope.
+The type follows the HTTP status (`invalid_request_error`, `authentication_error`,
+`not_found_error`, `rate_limit_error`, `overloaded_error`, `api_error`, …), and Routy's own
+code is kept as `error.routy_code`:
+
+```json
+{ "type": "error", "error": { "type": "invalid_request_error", "message": "...", "routy_code": "unsupported_parameter", "param": "top_k" }, "request_id": "req_..." }
+```
+
+### POST /v1/messages/count_tokens
+
+Takes the same body without `max_tokens` and returns `{ "input_tokens": n }`. It's an
+**estimate**: Routy's models use different tokenizers, so it's the characters-per-token
+heuristic routing uses (system, messages and tool schemas). No upstream call is made.
 
 ## GET /v1/models
 
@@ -204,7 +325,7 @@ All errors use one envelope:
 | 400 | `model_disabled` | Model exists but is disabled |
 | 400 | `invalid_routing_control` | `routing` block not allowed by policy, or invalid for this model (e.g. a strategy with an explicit model) |
 | 400 | `no_eligible_model` | Automatic routing: no model satisfies the hard requirements (type `routing_error`) |
-| 400 | `strategy_unavailable` | The requested routing strategy has nothing to rank by, e.g. `cheapest` when no eligible model has a verified price or a declared `relativeCost` (type `routing_error`, param `routing.strategy`). Nothing is executed |
+| 400 | `strategy_unavailable` | The requested routing strategy has nothing to rank by, e.g. `cheapest` when no eligible model has a verified price or a declared `relativeCost` (the shipped config declares tier placeholders, so it does not happen there) (type `routing_error`, param `routing.strategy`). Nothing is executed |
 | 503 | `no_available_model` | Automatic routing: every candidate was excluded by health or configuration (type `routing_error`) |
 | 503 | `analytics_unavailable` | Analytics need the PostgreSQL telemetry sink |
 | 503 | `server_shutting_down` | Routy is shutting down and ended the request after its drain period. In a stream this arrives as the final in-band error event. Retry it |

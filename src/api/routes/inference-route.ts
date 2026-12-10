@@ -1,0 +1,458 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { InferenceTracker, type AttemptSnapshot } from "../../core/inference/inference.tracker.js";
+import type { InferenceRequest, InferenceService, PreparedInference } from "../../core/inference/inference.service.js";
+import type { FinishReason, NormalizedResponse, NormalizedStreamEvent, TokenUsage } from "../../core/inference/inference.types.js";
+import { isCutOffReply, LENGTH_TRUNCATION_CODE } from "../../core/inference/truncation.js";
+import type { ModelConfig } from "../../core/models/model.types.js";
+import { executeWithFallback, type FallbackStep, type ResultRejection } from "../../core/routing/reliability/routing-fallback.js";
+import type { IntelligentPlan, RequestSession, ResolvedRouting, RoutingInput, RoutingService } from "../../core/routing/routing.service.js";
+import { resolveSessionRef } from "../../core/sessions/session-id.js";
+import type { ClientRoutingControls } from "../../core/routing/routing.types.js";
+import { SseWriter } from "../../core/streaming/sse.js";
+import type { TelemetryService } from "../../observability/telemetry.service.js";
+import { ProviderError, serverShuttingDown, toRoutyError, unsupportedParameter } from "../../utils/errors.js";
+import type { RoutingControls } from "../schemas/chat-completion.schema.js";
+import type { ApiFormat, ParsedWireRequest, WireAdapter } from "../adapters/wire-adapter.js";
+import { REQUEST_ID_HEADER } from "../middleware/request-id.js";
+
+export interface InferenceRouteDeps {
+  inference: InferenceService;
+  telemetry: TelemetryService;
+  logRequestContent: boolean;
+  /** Optional: without it the route behaves exactly like Phase 1 (fixed mode only). */
+  routing?: RoutingService;
+  /**
+   * Streaming: the longest time the response is held back waiting for the upstream's first
+   * data event (keep-alives do not count). After it, the response opens anyway and the
+   * stream goes on without fallback. Set it above the provider's own limits (the server
+   * uses firstDataHoldMsFor: twice REQUEST_TIMEOUT_MS, and past every per-model firstByteMs), so a real stall still times out and falls back first.
+   * Defaults to 120 s.
+   */
+  firstDataHoldMs?: number;
+  /** Aborted when the server ends in-flight requests during shutdown. */
+  shutdownSignal?: AbortSignal;
+  /**
+   * Streaming: longest wait for a client that has stopped reading (socket backpressured)
+   * before the connection is dropped and the upstream released. Defaults to 60 s.
+   */
+  clientStallMs?: number;
+}
+
+const DEFAULT_FIRST_DATA_HOLD_MS = 120_000;
+
+/** Abort signal that fires if the client goes away before the response is finished. */
+function clientDisconnectSignal(reply: FastifyReply): AbortController {
+  const ac = new AbortController();
+  reply.raw.on("close", () => {
+    if (!reply.raw.writableFinished) ac.abort(new Error("client disconnected"));
+  });
+  return ac;
+}
+
+function routyHeaders(requestId: string, p: PreparedInference, routing: ResolvedRouting | null, session: RequestSession | null): Record<string, string> {
+  return {
+    [REQUEST_ID_HEADER]: requestId,
+    "x-routy-model": p.model.id,
+    "x-routy-provider": p.model.providerId,
+    ...(routing ? { "x-routy-routing-mode": routing.mode } : {}),
+    ...(routing?.decisionId ? { "x-routy-decision-id": routing.decisionId } : {}),
+    ...(session ? { "x-routy-session-id": session.ref.id } : {}),
+    ...(session?.action ? { "x-routy-session-action": session.action } : {}),
+  };
+}
+
+export function toClientRoutingControls(r: RoutingControls | undefined): ClientRoutingControls | undefined {
+  if (!r) return undefined;
+  const out: ClientRoutingControls = {};
+  if (r.mode !== undefined) out.mode = r.mode;
+  if (r.strategy !== undefined) out.strategy = r.strategy;
+  if (r.max_cost_usd !== undefined) out.maxCostUsd = r.max_cost_usd;
+  if (r.max_latency_ms !== undefined) out.maxLatencyMs = r.max_latency_ms;
+  if (r.min_quality_score !== undefined) out.minQualityScore = r.min_quality_score;
+  if (r.preferred_providers !== undefined) out.preferredProviders = r.preferred_providers;
+  if (r.excluded_providers !== undefined) out.excludedProviders = r.excluded_providers;
+  if (r.excluded_models !== undefined) out.excludedModels = r.excluded_models;
+  if (r.fallback_models !== undefined) out.fallbackModels = r.fallback_models;
+  if (r.session_affinity !== undefined) out.sessionAffinity = r.session_affinity;
+  return out;
+}
+
+export function toRoutingInput(
+  requestId: string,
+  model: string,
+  controls: RoutingControls | undefined,
+  req: InferenceRequest,
+  apiFormat: ApiFormat = "chat_completions",
+): RoutingInput {
+  return {
+    requestId,
+    model,
+    messages: req.messages,
+    tools: req.tools,
+    toolChoice: req.toolChoice,
+    responseFormat: req.params.responseFormat?.type,
+    maxTokens: req.params.maxTokens,
+    stream: req.stream,
+    controls: toClientRoutingControls(controls),
+    apiFormat,
+  };
+}
+
+interface HeldStream {
+  buffered: NormalizedStreamEvent[];
+  done: boolean;
+  pending?: Promise<IteratorResult<NormalizedStreamEvent>>;
+  /** Reasoning was held for holdReasoningMs without any content or tool call (nothing sent). */
+  reasoningTimedOut?: boolean;
+}
+
+/**
+ * Read a provider stream up to the point where the response must be committed, so the
+ * caller can still fall back while nothing has been sent. Events read so far are returned
+ * for replay; `done` means the stream already ended.
+ *
+ * - The commit point is the first data event (anything after the initial `start`). With
+ *   `holdReasoningMs` set (an agent turn that can still fall back, R-40), reasoning deltas
+ *   do not count: reading goes on to the first content or tool-call delta, so a stall or a
+ *   reasoning-only cut-off in the reasoning phase can still fall back. A reply that ends
+ *   with reasoning only is read to its end (`done`).
+ * - The wait for the first data event is bounded by `holdMs`, whatever keep-alives the
+ *   upstream sends: past it, `pending` is the read still in flight and the caller commits
+ *   the response anyway, so a client is never left without headers for longer than that.
+ * - Once reasoning is being held, the bound is `holdReasoningMs` from the start of the
+ *   attempt instead; past it, `reasoningTimedOut` is set and the caller abandons the attempt.
+ */
+async function untilCommit(ev: AsyncGenerator<NormalizedStreamEvent>, holdMs: number, holdReasoningMs: number | null): Promise<HeldStream> {
+  const buffered: NormalizedStreamEvent[] = [];
+  const started = Date.now();
+  const firstDataDeadline = started + holdMs;
+  let reasoningDeadline: number | null = null;
+  for (;;) {
+    const deadline = reasoningDeadline ?? firstDataDeadline;
+    const next = ev.next();
+    let timer: NodeJS.Timeout | undefined;
+    const held = new Promise<"held">((resolve) => (timer = setTimeout(() => resolve("held"), Math.max(0, deadline - Date.now()))));
+    const r = await Promise.race([next, held]).finally(() => clearTimeout(timer));
+    if (r === "held") {
+      next.catch(() => {}); // awaited (or abandoned) by the caller; avoid an unhandled rejection meanwhile
+      return reasoningDeadline !== null ? { buffered, done: false, pending: next, reasoningTimedOut: true } : { buffered, done: false, pending: next };
+    }
+    if (r.done) return { buffered, done: true };
+    buffered.push(r.value);
+    const type = r.value.type;
+    if (type === "start" || type === "usage") continue;
+    if (holdReasoningMs !== null && type === "reasoning_delta") {
+      reasoningDeadline ??= started + holdReasoningMs;
+      continue;
+    }
+    // A reply ending while only reasoning was held: read on to the end (usage), still unsent.
+    if (reasoningDeadline !== null && type === "finish") continue;
+    return { buffered, done: false };
+  }
+}
+
+/** Finish reason, tool calls and usage of a stream that ended before anything was sent. */
+function heldReplySummary(events: readonly NormalizedStreamEvent[]): { finishReason: FinishReason | null; toolCalls: number; usage: TokenUsage | null } {
+  let finishReason: FinishReason | null = null;
+  let usage: TokenUsage | null = null;
+  const toolCalls = new Set<number>();
+  for (const ev of events) {
+    if (ev.type === "finish" && ev.choiceIndex === 0) finishReason = ev.finishReason;
+    else if (ev.type === "usage") usage = ev.usage;
+    else if (ev.type === "tool_call_delta" && ev.choiceIndex === 0) toolCalls.add(ev.index);
+  }
+  return { finishReason, toolCalls: toolCalls.size, usage };
+}
+
+/**
+ * One inference endpoint: `adapter` parses its wire format into the normalized request and
+ * serializes the result back; everything in between (routing, sessions, fallback, cut-off
+ * handling, streaming commit rules, telemetry) is the same for every format.
+ */
+export function registerInferenceRoute<P extends ParsedWireRequest>(app: FastifyInstance, path: string, deps: InferenceRouteDeps, adapter: WireAdapter<P>): void {
+  app.post(path, async (request: FastifyRequest, reply: FastifyReply) => {
+    const tracker = new InferenceTracker(request.id, deps.telemetry);
+    tracker.apiFormat = adapter.format;
+    const client = clientDisconnectSignal(reply);
+    // Upstream work stops when the client leaves or the server ends in-flight requests on shutdown.
+    const work = deps.shutdownSignal ? AbortSignal.any([client.signal, deps.shutdownSignal]) : client.signal;
+    const shuttingDown = () => deps.shutdownSignal?.aborted === true && !client.signal.aborted;
+    const asRoutyError = (err: unknown) => (shuttingDown() ? serverShuttingDown() : toRoutyError(err));
+    const rawModel = (request.body as { model?: unknown } | null)?.model;
+    tracker.requestedModel = typeof rawModel === "string" ? rawModel.slice(0, 256) : "";
+
+    let parsed: P;
+    let inferenceReq: InferenceRequest;
+    let routing: ResolvedRouting | null = null;
+    let routingInput: RoutingInput | null = null;
+    let fixedPrepared: PreparedInference | null = null;
+    let session: RequestSession | null = null;
+    let plan: IntelligentPlan | null = null;
+    let attemptModels: ModelConfig[];
+    const chain: FallbackStep[] = [];
+    try {
+      parsed = adapter.parse(request.body);
+      tracker.streaming = parsed.stream;
+      if (deps.logRequestContent) {
+        // Debug-only content logging; disabled by default (LOG_REQUEST_CONTENT).
+        request.log.debug(parsed.logContent(), "request content");
+      }
+      inferenceReq = parsed.inference;
+      tracker.requestHadTools = (inferenceReq.tools?.length ?? 0) > 0;
+      if (deps.routing) {
+        routingInput = toRoutingInput(request.id, parsed.model, parsed.routing, inferenceReq, adapter.format);
+        routing = deps.routing.resolve(routingInput);
+        const sessionCfg = deps.routing.config.session;
+        const ref = sessionCfg.enabled
+          ? resolveSessionRef({
+              bodySessionId: parsed.routing?.session_id,
+              headers: request.headers,
+              clientHeaders: sessionCfg.clientHeaders,
+              onIgnored: (h) => request.log.debug({ header: h }, "ignored malformed client session header"),
+            })
+          : null;
+        if (ref) session = await deps.routing.beginSession(tracker, ref, routing, routingInput, parsed.routing?.session_metadata);
+      } else if (parsed.routing !== undefined) {
+        // Never silently ignore controls the gateway cannot honour.
+        throw unsupportedParameter("routing", "routing is not enabled on this gateway");
+      }
+
+      if (routing?.mode === "intelligent") {
+        plan = await deps.routing!.planIntelligent(routingInput!, routing, session);
+        attemptModels = plan.models;
+        tracker.metadata["routing"] = { decisionId: routing.decisionId, mode: routing.mode, strategy: routing.strategy };
+        deps.routing!.attachIntelligent(tracker, routingInput!, routing, plan, () => chain, session);
+        // Validate capabilities against the first choice up front (cannot fail for filtered candidates).
+        fixedPrepared = deps.inference.prepareForModel(attemptModels[0]!, inferenceReq, tracker);
+      } else {
+        // Phase 1 path: the requested model, as is, plus the client's own opt-in fallbacks.
+        fixedPrepared = deps.inference.prepare(inferenceReq, tracker);
+        const hard = deps.routing?.config.policy.hardLimits;
+        const fallbacks = routing?.fallbackModels
+          ? deps.inference.resolveFallbackModels(routing.fallbackModels, fixedPrepared.model, inferenceReq, {
+              modelIds: hard?.excludedModelIds ?? [],
+              providerIds: hard?.excludedProviderIds ?? [],
+            })
+          : [];
+        attemptModels = [fixedPrepared.model, ...fallbacks];
+        if (fallbacks.length > 0) tracker.metadata["fallback"] = { models: fallbacks.map((m) => m.id), chain: [] };
+        if (routing?.mode === "shadow") {
+          tracker.metadata["routing"] = { decisionId: routing.decisionId, mode: routing.mode, strategy: routing.strategy };
+          deps.routing!.attachShadow(tracker, routingInput!, routing, fixedPrepared.model.id, session, () => chain);
+        } else {
+          deps.routing?.attachFixed(tracker, () => chain);
+        }
+      }
+    } catch (err) {
+      const e = toRoutyError(err);
+      tracker.fail(e);
+      throw e;
+    }
+
+    // Automatic routing falls back by default; an explicit model only to the fallbacks the
+    // client listed (already checked against the policy and the registry).
+    const fallbackEnabled = (routing?.mode === "intelligent" && deps.routing!.config.fallback.enabled) || attemptModels.length > 1;
+    const prepareAttempt = (model: ModelConfig, index: number): PreparedInference =>
+      index === 0 && fixedPrepared ? fixedPrepared : deps.inference.prepareForModel(model, inferenceReq, tracker);
+    const onFallback = (step: FallbackStep) => {
+      const meta = tracker.metadata["routing"] as { cutOffModels?: string[] } | undefined;
+      tracker.metadata["routing"] = {
+        ...meta,
+        fallbacks: chain.length,
+        // Models whose reply was cut off and discarded (ids only): the session must not return to them.
+        ...(step.errorCode === LENGTH_TRUNCATION_CODE ? { cutOffModels: [...(meta?.cutOffModels ?? []), step.fromModel] } : {}),
+      };
+      if (tracker.metadata["fallback"]) tracker.metadata["fallback"] = { ...(tracker.metadata["fallback"] as object), chain: [...chain] };
+      request.log.warn({ fromModel: step.fromModel, toModel: step.toModel, errorCode: step.errorCode }, "routing fallback before response start");
+    };
+
+    const id = adapter.newId();
+    const created = Math.floor(Date.now() / 1000);
+
+    // Non-streaming automatic routing: a cut-off agent reply has not reached the client
+    // yet, so it can be discarded in favour of the next ranked model (never max_tokens).
+    // Not for an explicit model's opt-in fallback_models: those fall back on provider failures only.
+    const truncationFallback =
+      routing?.mode === "intelligent" && fallbackEnabled && deps.routing!.config.fallback.onTruncation && tracker.requestHadTools;
+    const rejectCutOff = (r: { res: NormalizedResponse; snap?: AttemptSnapshot }): ResultRejection | null => {
+      const { res } = r;
+      const choice = res.choices[0];
+      const cutOff = isCutOffReply({
+        status: "success",
+        finishReason: choice?.finishReason ?? null,
+        toolCallCount: choice?.message.toolCalls?.length ?? 0,
+        clientDisconnected: client.signal.aborted,
+        requestHadTools: tracker.requestHadTools,
+      });
+      if (!cutOff) return null;
+      // Discarded: measure the next attempt on its own, but keep this one's state in case
+      // every later attempt fails and this reply is served after all.
+      r.snap = tracker.takeAttempt();
+      return { errorCode: LENGTH_TRUNCATION_CODE, errorKind: "length", discardedInputTokens: res.usage.inputTokens, discardedOutputTokens: res.usage.outputTokens };
+    };
+
+    if (!tracker.streaming) {
+      try {
+        const { result } = await executeWithFallback(
+          attemptModels,
+          async (model, i) => {
+            const p = prepareAttempt(model, i);
+            const res = await deps.inference.complete(p, tracker, work);
+            return { p, res } as { p: PreparedInference; res: NormalizedResponse; snap?: AttemptSnapshot };
+          },
+          {
+            signal: work,
+            enabled: fallbackEnabled,
+            onFallback: (s) => (chain.push(s), onFallback(s)),
+            ...(truncationFallback ? { rejectResult: rejectCutOff } : {}),
+          },
+        );
+        // A discarded reply served after all later attempts failed: report its own numbers.
+        if (result.snap) tracker.restoreAttempt(result.snap);
+        if (plan && routing) deps.routing!.noteFallbackForHeaders(session, routing, plan, chain, result.p.model.id);
+        tracker.succeed(200);
+        void reply.headers(routyHeaders(request.id, result.p, routing, session));
+        return adapter.respond(result.res, parsed, { id, created, model: result.p.model.id });
+      } catch (err) {
+        const e = asRoutyError(err);
+        tracker.fail(e, { clientDisconnected: client.signal.aborted });
+        throw e;
+      }
+    }
+
+    // ---- Streaming -------------------------------------------------------------------
+    let prepared: PreparedInference;
+    let events: AsyncGenerator<NormalizedStreamEvent>;
+    let buffered: NormalizedStreamEvent[];
+    let upstreamDone: boolean;
+    let pending: Promise<IteratorResult<NormalizedStreamEvent>> | undefined;
+    // R-40: on an agent turn that can still fall back, reasoning is held until the first
+    // content or tool-call delta (bounded per turn), so a stall or a reasoning-only cut-off
+    // before that point falls back instead of reaching the client as a failed stream.
+    const reasoningHoldMs = deps.routing?.config.fallback.reasoningHoldMs ?? 0;
+    const holdReasoningFor = (i: number) => (fallbackEnabled && tracker.requestHadTools && reasoningHoldMs > 0 && i < attemptModels.length - 1 ? reasoningHoldMs : null);
+    type StreamAttempt = HeldStream & { p: PreparedInference; ev: AsyncGenerator<NormalizedStreamEvent>; snap?: AttemptSnapshot };
+    const rejectHeldCutOff = (r: StreamAttempt): ResultRejection | null => {
+      // Only a reply that ended while nothing had been sent (reasoning held, no content).
+      if (!r.done || r.buffered.some((e) => e.type === "content_delta")) return null;
+      const held = heldReplySummary(r.buffered);
+      const cutOff = isCutOffReply({
+        status: "success",
+        finishReason: held.finishReason,
+        toolCallCount: held.toolCalls,
+        clientDisconnected: client.signal.aborted,
+        requestHadTools: tracker.requestHadTools,
+      });
+      if (!cutOff) return null;
+      r.snap = tracker.takeAttempt();
+      return { errorCode: LENGTH_TRUNCATION_CODE, errorKind: "length", discardedInputTokens: held.usage?.inputTokens ?? null, discardedOutputTokens: held.usage?.outputTokens ?? null };
+    };
+    // The last held attempt that failed, and its own numbers: restored if its error ends the
+    // request (no later attempt ran), so the failure is reported with its upstream status.
+    const heldFailure: { last: { err: unknown; snap: AttemptSnapshot } | null } = { last: null };
+    try {
+      // Commit to a 200 SSE response only once the upstream has produced its first data
+      // event (on an agent turn that can fall back: its first content or tool call), not
+      // as soon as it sends headers. Until then nothing has reached the client, so a
+      // failure or a stall still gets a proper HTTP status and, in intelligent mode, can
+      // fall back to another model.
+      const { result } = await executeWithFallback<StreamAttempt>(
+        attemptModels,
+        async (model, i) => {
+          const p = prepareAttempt(model, i);
+          const holdReasoningMs = holdReasoningFor(i);
+          const attempt = new AbortController();
+          const ev = deps.inference.stream(p, tracker, holdReasoningMs === null ? work : AbortSignal.any([work, attempt.signal]));
+          try {
+            const held = await untilCommit(ev, deps.firstDataHoldMs ?? DEFAULT_FIRST_DATA_HOLD_MS, holdReasoningMs);
+            if (held.reasoningTimedOut) {
+              // Nothing was sent: abandon this reply and let the next model try.
+              attempt.abort(new Error("reasoning hold exceeded"));
+              throw new ProviderError({
+                kind: "timeout",
+                providerId: p.model.providerId,
+                message: `The model reasoned for ${Math.round(holdReasoningMs! / 1000)} s without producing output or a tool call.`,
+              });
+            }
+            return { p, ev, ...held };
+          } catch (err) {
+            // A held attempt may already have streamed reasoning: its first-token time and
+            // status must not be reported as the next attempt's.
+            if (holdReasoningMs !== null) heldFailure.last = { err, snap: tracker.takeAttempt() };
+            throw err;
+          }
+        },
+        {
+          signal: work,
+          enabled: fallbackEnabled,
+          onFallback: (s) => (chain.push(s), onFallback(s)),
+          ...(truncationFallback ? { rejectResult: rejectHeldCutOff } : {}),
+        },
+      );
+      // A discarded cut-off served after all later attempts failed: report its own numbers.
+      if (result.snap) tracker.restoreAttempt(result.snap);
+      prepared = result.p;
+      events = result.ev;
+      buffered = result.buffered;
+      upstreamDone = result.done;
+      pending = result.pending;
+      if (plan && routing) deps.routing!.noteFallbackForHeaders(session, routing, plan, chain, prepared.model.id);
+    } catch (err) {
+      const held = heldFailure.last;
+      if (held && held.err === err) tracker.restoreAttempt(held.snap);
+      const e = asRoutyError(err);
+      tracker.fail(e, { clientDisconnected: client.signal.aborted });
+      throw e;
+    }
+
+    // From here on bytes go to the client: no fallback, no retry, no provider switch.
+    reply.hijack();
+    const sse = new SseWriter(reply.raw, {
+      ...(deps.clientStallMs !== undefined ? { stallMs: deps.clientStallMs } : {}),
+      ...(deps.shutdownSignal ? { signal: deps.shutdownSignal } : {}),
+    });
+    const encoder = adapter.stream(parsed, { id, created, model: prepared.model.id });
+    sse.open(routyHeaders(request.id, prepared, routing, session));
+    // Bytes are going to the client: from here a failure can only be reported in-band.
+    tracker.metadata["stream"] = { outputStarted: true };
+    try {
+      for (const frame of encoder.open()) await sse.sendFrame(frame);
+      for (const ev of buffered) {
+        for (const frame of encoder.encode(ev)) await sse.sendFrame(frame);
+      }
+      if (pending) {
+        // The first data event was late: the response opened without it.
+        const r = await pending;
+        if (r.done) upstreamDone = true;
+        else for (const frame of encoder.encode(r.value)) await sse.sendFrame(frame);
+      }
+      if (!upstreamDone) {
+        for await (const ev of events) {
+          if (sse.isClosed) break;
+          for (const frame of encoder.encode(ev)) await sse.sendFrame(frame);
+        }
+      }
+      if (sse.isClosed || client.signal.aborted) {
+        // Client left; make sure the upstream is released.
+        await events.return(undefined);
+        tracker.fail(new ProviderError({ kind: "cancelled", providerId: prepared.model.providerId }), { clientDisconnected: true });
+        return;
+      }
+      for (const frame of encoder.close()) await sse.sendFrame(frame);
+      sse.end();
+      tracker.succeed(200);
+    } catch (err) {
+      const e = asRoutyError(err);
+      const disconnected = client.signal.aborted || sse.isClosed;
+      tracker.fail(e, { clientDisconnected: disconnected });
+      if (disconnected) {
+        request.log.info({ errorCode: e.code }, "stream ended: client disconnected");
+      } else {
+        // Headers are already sent: report the error in-band, then close.
+        request.log.warn({ errorCode: e.code }, "stream failed after start");
+        for (const frame of encoder.error(e, request.id)) await sse.sendFrame(frame);
+        sse.end();
+      }
+    }
+  });
+}

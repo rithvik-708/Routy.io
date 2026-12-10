@@ -1,0 +1,7 @@
+{
+  "task": "medium",
+  "hiddenTests": 12,
+  "expectedCategory": "code_generation",
+  "complexityRank": 2,
+  "note": "Written before any run. The difficulty is in README.md (boundary at exactly t + windowMs, refused attempts record nothing, expiry of idle keys), which only shows once the agent reads it: complexity should rise above the easy task's after that."
+}

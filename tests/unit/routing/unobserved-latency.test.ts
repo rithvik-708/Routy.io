@@ -139,7 +139,9 @@ describe("field test F2: the hard task's anchoring turn (R-39)", () => {
 
   it.each([false, true])("anchors on a model with dev quality >= 0.9, not on the unobserved small model (provider degraded: %s)", async (degraded) => {
     const d = await decide(engineWith(degraded), req(messages, { tools }));
-    expect(d.complexity === "high" || d.complexity === "very_high").toBe(true);
+    // The field test scored this turn high; since R-42 an agent's system prompt and tool schemas
+    // no longer count towards complexity, so it is medium now. The anchoring outcome must not change.
+    expect(["medium", "high", "very_high"]).toContain(d.complexity);
     expect(d.selectedModel).toBe("nim-minimax-m3.1-flash");
     expect(evalOf(d, "nim-minimax-m3.1-flash").qualityScore).toBeGreaterThanOrEqual(0.9);
     const laguna = evalOf(d, "nim-laguna-xs");

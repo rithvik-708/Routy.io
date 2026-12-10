@@ -15,7 +15,7 @@ import {
   toToolChoice,
   toToolDefinitions,
 } from "../schemas/chat-completion.schema.js";
-import { toRoutingInput } from "./chat-completions.js";
+import { toRoutingInput } from "./inference-route.js";
 
 export interface RoutingRoutesDeps {
   routing: RoutingService;
@@ -109,7 +109,7 @@ export function registerRoutingExplainRoute(app: FastifyInstance, deps: RoutingR
       ...(body.tool_choice !== undefined ? { toolChoice: toToolChoice(body) } : {}),
       stream: body.stream === true,
     };
-    const input = toRoutingInput(request.id, { ...body, model: cfg.autoModelIds[0]! }, inferenceReq);
+    const input = toRoutingInput(request.id, cfg.autoModelIds[0]!, body.routing, inferenceReq);
     const resolved = deps.routing.resolve(input);
     try {
       const decision = await deps.routing.engine.decide(deps.routing.toRoutingRequest(input, resolved), {

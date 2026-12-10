@@ -64,6 +64,16 @@ The optional research predictor is the only async step.
      outside code blocks
    - a connector that only introduces the answer format ("then end your reply with …") is not
      another subtask
+
+   **An agent's harness is not the task (R-42).** A coding agent adds its own system prompt
+   and tool schemas to every request: about 17K tokens for OpenCode, the same whatever the
+   task. Counted as input, they made a one-word question `long_context / medium` inside
+   OpenCode. Size signals therefore use `conversationTokens`: user, assistant and tool messages.
+   Tool schemas never count, and the system prompt doesn't count when the request carries
+   tools. Without tools, a system message may hold the document to work on, so it counts.
+   `long_context` and the complexity input-size terms use it, so long user content and long
+   tool output still count. `estimatedInputTokens` (cost, latency, context window) still
+   counts everything.
 2. **Task classification** (`classification/task-classifier.ts`): weighted rules per
    category. It reports the primary and secondary categories, the fired signals,
    and a confidence that is the margin between the top two scores. That confidence
@@ -78,6 +88,9 @@ The optional research predictor is the only async step.
      repository", "analyse the import graph", "do not modify the source files") is
      `tool_orchestration`. Agent work that changes code is classified by that work
      (`code_generation`, `code_debugging`).
+   - A short plain question asked inside an agent, before any tool was used, is `simple_qa`
+     (`short_question_in_agent`): no code, maths, file reference, or code-generation, debugging
+     or exploration intent. The tools say where it was asked, not what it needs (R-42).
 3. **Complexity** (`complexity/complexity-estimator.ts`): a transparent score giving
    `low | medium | high | very_high`. Every contribution is a reason. Weights and thresholds
    live in `config/routing.json`. Signals that describe the same thing are not added up:
@@ -85,8 +98,8 @@ The optional research predictor is the only async step.
      maths): only the strongest counts
    - **working context** (code in the request, file references, tools offered): only the
      strongest counts, because an agent in a repository always has all three
-   - everything else (advanced topic, subtasks, prior tool calls, structured output, input
-     size) adds up
+   - everything else (advanced topic, subtasks, prior tool calls, structured output,
+     conversation size: `conversationTokens` over 2k / 8k / 32k) adds up
 
    `pnpm bench:classifier` compares the classifier with the benchmark authors' labels offline
    (see [BENCHMARKING.md](BENCHMARKING.md#classifier-evaluation)).
@@ -121,9 +134,16 @@ The optional research predictor is the only async step.
   - Retried error kinds: unavailable, timeout, network, model_not_found, bad_response, and auth or rate_limit when the next model is on another provider. Credentials and rate limits are per API key, so a sibling model of the same provider would only add calls to a key that is already rejected or limited.
   - A 429 is backpressure, not a model failure: it changes neither model nor provider health, and it is not counted against a model's success rate in routing stats.
   - Fallback never happens after the first SSE byte, and never for invalid requests or cancellations.
-  - Streams commit at the upstream's **first data event**, not at its response headers: the attempt reads past the upstream's `start` until content, reasoning, a tool call, a finish or usage arrives, and only then are headers and the buffered events sent to the client. A stall or failure before that is a pre-response failure and is fallback-eligible. Keep-alives (SSE comments, role-only or empty chunks) reset the idle timeout but are not data, so the wait is capped at twice `REQUEST_TIMEOUT_MS`: past it, the headers are sent and the stream goes on without fallback, so a client is never left without headers indefinitely.
+  - Streams commit at the upstream's **first data event**, not at its response headers: the attempt reads past the upstream's `start` until content, reasoning, a tool call or a finish arrives (a usage report alone does not commit: some upstreams report usage on every chunk), and only then are headers and the buffered events sent to the client. A stall or failure before that is a pre-response failure and is fallback-eligible. Keep-alives (SSE comments, role-only or empty chunks) reset the idle timeout but are not data, so the wait is capped at twice `REQUEST_TIMEOUT_MS`: past it, the headers are sent and the stream goes on without fallback, so a client is never left without headers indefinitely.
+  - **Held reasoning (R-40).** On a streaming request that carries tools, an attempt that still has a next model to fall back to does **not** commit at a reasoning delta: reasoning is buffered until the first content or tool-call delta, then replayed in order. Until then nothing has reached the client, so:
+    - a stall or upstream error during the reasoning phase falls back;
+    - a reply that ends with reasoning only and `finish_reason: length` is a cut-off, discarded before responding (below);
+    - reasoning without output for `fallback.reasoningHoldMs` (default 120 s; `0` turns holding off) abandons the attempt as `provider_timeout` and tries the next model. This is a per-turn cap on reasoning time.
+
+    The last model in the chain, and requests without tools, commit at their first event as before: holding them could not lead to a fallback. Why: coding agents such as OpenCode don't retry a stream that fails after it started, so the session's forced switch on the *next* turn (below) only helps if the client sends one. In the 2026-12-10 field test, two of three runs ended on a mid-stream stall after the first reasoning token, and on a 596 s reply of 16,383 reasoning tokens cut off with no text or tool call.
+  - **Upstream gaps.** `inference_requests.metadata.stream.maxUpstreamGapMs` records each stream's longest wait for an upstream event after its first data event, excluding time spent waiting on a slow client. That's what a per-model `idleMs` limits, so its tail per model can be read from telemetry. `nim-minimax-m3.1-flash` and `nim-nemotron-ultra` set `idleMs` to 60 s, the value they used to get from `REQUEST_TIMEOUT_MS`; tighten it once the gap tail is known.
   - After output has started, a stall is ended by the idle timeout and reported in-band. Recovery is on the next request: the stall counts against the model's health, and a session forces its next turn onto another model ([SESSION_ROUTING.md](SESSION_ROUTING.md)). The inference row's `metadata.stream.outputStarted` marks requests whose output had started.
-  - **Cut-off replies** (non-streaming only, `fallback.onTruncation`, default `true`): an agent turn whose reply stopped at the token limit with no tool calls has not reached the client yet, so it is discarded and the next-ranked model is tried, within the same `maxAttempts`. The step is recorded with `errorCode: "length_truncation"`, `errorKind: "length"` and the discarded reply's provider-reported tokens (`discardedInputTokens`, `discardedOutputTokens`): they were spent but are not in the served request's usage or cost. If the last model is also cut off, its reply is served as is. Streaming replies are already delivered and are never replaced. The client's `max_tokens` is never changed: raising it turned cut-offs into timeouts in the h04 probe (commit `112f4dc`).
+  - **Cut-off replies** (non-streaming, and streaming replies that ended while reasoning was held; `fallback.onTruncation`, default `true`): an agent turn whose reply stopped at the token limit with no tool calls has not reached the client yet, so it is discarded and the next-ranked model is tried, within the same `maxAttempts`. The step is recorded with `errorCode: "length_truncation"`, `errorKind: "length"` and the discarded reply's provider-reported tokens (`discardedInputTokens`, `discardedOutputTokens`): they were spent but are not in the served request's usage or cost. If the last model is also cut off, its reply is served as is. A streaming reply whose text or tool call already reached the client is never replaced. The client's `max_tokens` is never changed: raising it turned cut-offs into timeouts in the h04 probe (commit `112f4dc`).
   - The chain is recorded, and the request id stays the same.
 - **Per-model timeouts** (`timeouts` in `config/models.json`): a model can override `REQUEST_TIMEOUT_MS` with its own first-byte, idle-gap and non-streaming total limits. A first-byte timeout happens before any response bytes, so it is fallback-eligible like any `provider_timeout`: a shorter limit fails over sooner, a longer one waits longer before failing over. The first-byte and idle timers run only while Routy waits on the upstream: time spent waiting for a slow client to read (socket backpressure) never counts as an upstream stall.
 - **Per-model health**: a second health tracker keyed by model id.

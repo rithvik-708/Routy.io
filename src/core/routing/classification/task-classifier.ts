@@ -67,6 +67,26 @@ export const CLASSIFIER_RULES: readonly Rule[] = [
     weight: 2.5,
     when: (f) => f.shortRequest && f.questionForm && !f.containsCode && !f.containsMath && !f.toolsAvailable && f.subtaskCount <= 1,
   },
+  // The same short question asked inside an agent (tools offered, nothing done yet): the tools
+  // say where it was asked, not what it needs (R-42). Outweighs tools_available + many_tools.
+  {
+    category: "simple_qa",
+    signal: "short_question_in_agent",
+    weight: 2.0,
+    when: (f) =>
+      f.shortRequest &&
+      f.questionForm &&
+      f.toolsAvailable &&
+      f.priorToolCalls === 0 &&
+      !f.continuingAgentLoop &&
+      !f.containsCode &&
+      !f.containsMath &&
+      !f.fileReferences &&
+      !f.codeGenerationIntent &&
+      !f.debuggingInstructions &&
+      !f.explorationIntent &&
+      f.subtaskCount <= 1,
+  },
   {
     category: "simple_qa",
     signal: "short_plain_request",

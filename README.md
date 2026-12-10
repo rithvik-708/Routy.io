@@ -1,13 +1,16 @@
 # Routy
 
-Routy is an OpenAI-compatible LLM inference gateway. Applications talk to one endpoint
-(`POST /v1/chat/completions`) and Routy resolves the model, calls the configured upstream
-provider, streams the result back and records telemetry (latency, tokens, estimated cost)
-for every request.
+Routy is an LLM inference gateway. Applications talk to it in the API they already speak
+(OpenAI Chat Completions `POST /v1/chat/completions`, OpenAI Responses `POST /v1/responses`, or
+Anthropic Messages `POST /v1/messages`), and Routy resolves the model, calls the configured
+upstream provider, streams the result back and records telemetry (latency, tokens, estimated
+cost) for every request.
 
 Phase 1 is the gateway foundation for Routy's later intelligent routing. It ships:
 
 - OpenAI-compatible Chat Completions API, streaming (SSE) and non-streaming
+- OpenAI Responses and Anthropic Messages APIs on the same pipeline (Codex CLI, Claude Code and the
+  official SDKs work with only the base URL and key changed; see [docs/API.md](docs/API.md))
 - tool / function calling passthrough (Routy never executes tools)
 - provider abstraction with two adapters: generic **OpenAI-compatible** and **NVIDIA NIM**
 - model registry with public ids, aliases, capabilities, enable/disable, pricing metadata
@@ -32,9 +35,9 @@ Phase 2 adds an **intelligent routing engine** on top. It does not change explic
 
 Phase 3 adds **session-aware routing** for coding agents:
 
-- **Sessions.** A session is identified by `routing.session_id`, the `X-Routy-Session-ID` header, or an allowlisted client header (OpenCode's `x-opencode-session-id`). Sessions are persisted in PostgreSQL.
+- **Sessions.** A session is identified by `routing.session_id`, the `X-Routy-Session-ID` header, or an allowlisted client header (OpenCode 2.x's `x-opencode-session-id`; OpenCode 1.x's `x-session-affinity` / `X-Session-Id`). Sessions are persisted in PostgreSQL.
 - **Affinity.** `strict`, `adaptive` (the default) or `disabled`. Switching uses margins, a minimum dwell and a cooldown, and every decision has a recorded explanation. Hard constraints always win.
-- **Stalled streams.** A stream commits to the client only at the upstream's first data event, so a stall before that falls back to another model. A stall after output started is ended by the idle timeout, and the session's next turn is forced onto another model. See [docs/SESSION_ROUTING.md](docs/SESSION_ROUTING.md).
+- **Stalled streams.** A stream commits to the client only at the upstream's first data event (on agent turns: its first content or tool call; reasoning is held until then), so a stall or a reasoning-only cut-off before that falls back to another model. A stall after output started is ended by the idle timeout, and the session's next turn is forced onto another model. See [docs/SESSION_ROUTING.md](docs/SESSION_ROUTING.md).
 - **Task phase.** A deterministic task-phase classifier (planning, exploration, implementation, debugging, testing, …) is used as one routing signal.
 - **Analytics.** Session analytics, a session explain endpoint, session termination, a sweeper and `pnpm sessions:cleanup`.
 - **Cut-off replies.** Agent turns cut off at `max_tokens` (`finish_reason: "length"`, no tool calls) lower a model's routing quality by its recent cut-off rate, and a non-streaming cut-off reply is replaced by the next-ranked model before responding. `max_tokens` is never changed. See [docs/ROUTING_ARCHITECTURE.md](docs/ROUTING_ARCHITECTURE.md).

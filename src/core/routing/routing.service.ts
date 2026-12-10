@@ -34,6 +34,8 @@ export interface RoutingInput {
   maxTokens?: number | undefined;
   stream: boolean;
   controls?: ClientRoutingControls | undefined;
+  /** The wire format the request arrived in (telemetry). Default chat_completions. */
+  apiFormat?: "chat_completions" | "responses" | "messages";
 }
 
 export interface ResolvedRouting {
@@ -716,6 +718,7 @@ export class RoutingService {
       sessionContext: o.session?.context ? summarizeContext(o.session.context) : null,
       sessionRequestNumber: o.session?.lease?.requestNumber ?? null,
       sessionStartedAt: o.session?.lease?.state.createdAt ?? null,
+      apiFormat: o.input.apiFormat ?? "chat_completions",
       createdAt: new Date(),
     };
   }
