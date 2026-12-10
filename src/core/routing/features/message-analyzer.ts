@@ -54,11 +54,21 @@ const REASONING_INSTR =
 const GENERAL_REASONING =
   /\b(?:why|explain|compare|trade-?offs?|pros and cons|analy[sz]e|evaluate|reasoning|implications?|difference between|how does|how do)\b/i;
 
-const SUBTASK_LIST_LINE = /^[ \t]*(?:\d{1,2}[.)]|[-*•])[ \t]+\S/gm;
+/**
+ * A follow-up step that checks or reports on the work rather than adding to it: "then run
+ * the tests", "finally verify they pass", "and report the result". Agents are always told
+ * to do this; it says nothing about how much work the task is (R-41).
+ */
+const FOLLOW_UP_STEP = String.raw`(?:run|re-?run|execute|verify|confirm|check|ensure|make sure|report|show|print|commit|push|test (?:it|them|that|this|everything))\b`;
+// A list item that is only a follow-up step ("3. Run npm test") is not a subtask.
+const SUBTASK_LIST_LINE = new RegExp(String.raw`^[ \t]*(?:\d{1,2}[.)]|[-*•])[ \t]+(?!${FOLLOW_UP_STEP})\S`, "gim");
 // A connector that only introduces the answer format ("then end your reply with ANSWER: ...")
-// does not start another subtask.
-const SUBTASK_CONNECTOR =
-  /\b(?:then|also|additionally|finally|after that|and make sure|as well as)\b(?![ \t,]+(?:end|reply|respond|answer|return|output|format|give (?:your|the|a) (?:final )?answer))/gi;
+// or a follow-up step ("then run the tests") does not start another subtask. "and make sure"
+// is not a connector: it introduces a check or a constraint on the same work.
+const SUBTASK_CONNECTOR = new RegExp(
+  String.raw`\b(?:then|also|additionally|finally|after that|as well as)\b(?![ \t,]+(?:end|reply|respond|answer|return|output|format|give (?:your|the|a) (?:final )?answer|${FOLLOW_UP_STEP}))`,
+  "gi",
+);
 
 // Linear: one word character, a dot and a known extension; or a relative path prefix.
 const FILE_REF =
