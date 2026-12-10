@@ -202,7 +202,8 @@ also be listed in `allowedStrategies`. See [RESEARCH_MODEL_INTEGRATION.md](RESEA
 | `safeDefaultModel` | `nim-laguna-xs` (shipped) | Used when routing itself fails, and by the safe fallback order |
 | `routingTimeoutMs` | 250 | Bounds async routing work |
 | `fallback.enabled` / `maxAttempts` | true / 1 | Pre-response fallback to the next-ranked candidate; `maxAttempts` also caps `routing.fallback_models` |
-| `fallback.onTruncation` | true | Non-streaming agent turns: discard a reply cut off at the token limit and try the next-ranked candidate (within `maxAttempts`). Never changes `max_tokens` |
+| `fallback.onTruncation` | true | Agent turns: discard a reply cut off at the token limit and try the next-ranked candidate (within `maxAttempts`). Non-streaming replies, and streaming replies cut off while only reasoning had been held. Never changes `max_tokens` |
+| `fallback.reasoningHoldMs` | 120000 | Streaming agent turns that can still fall back: reasoning is held, unsent, until the first content or tool call. Past this long with reasoning only, the attempt is abandoned and the next model tried. `0` = no holding (reasoning is sent at once) |
 | `health.cooldownMs` | 30000 | How long a `down` model is excluded before half-open (one probe request at a time) |
 | `health.maxCooldownMs` | 300000 | Each failed probe doubles the cooldown, up to this |
 | `health.probeTimeoutMs` | 180000 | A probe with no recorded outcome after this long stops blocking the next probe |

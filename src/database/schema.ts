@@ -64,6 +64,8 @@ export const inferenceRequests = pgTable(
     metadata: jsonb("metadata").notNull().default(sql`'{}'::jsonb`),
     /** Phase 3: agent session id, when the request carried one. */
     sessionId: text("session_id"),
+    /** The API the request used: chat_completions, responses or messages (R-37). */
+    apiFormat: text("api_format", { enum: ["chat_completions", "responses", "messages"] }).notNull().default("chat_completions"),
 
     startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
@@ -162,6 +164,8 @@ export const routingDecisions = pgTable(
      * in rows written before this column existed (those list first).
      */
     sessionStartedAt: timestamp("session_started_at", { withTimezone: true, mode: "date" }),
+    /** The API the request used: chat_completions, responses or messages (R-37). */
+    apiFormat: text("api_format", { enum: ["chat_completions", "responses", "messages"] }).notNull().default("chat_completions"),
 
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },

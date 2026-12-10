@@ -31,7 +31,7 @@
       "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": false },
       "pricing": null,
       "enabled": true,
-      "timeouts": { "firstByteMs": 120000 }
+      "timeouts": { "firstByteMs": 120000, "idleMs": 60000 }
     },
     {
       "id": "nim-nemotron-ultra",
@@ -42,7 +42,7 @@
       "capabilities": { "streaming": true, "toolCalling": true, "jsonMode": false },
       "pricing": null,
       "enabled": true,
-      "timeouts": { "firstByteMs": 120000 }
+      "timeouts": { "firstByteMs": 120000, "idleMs": 60000 }
     },
     {
       "id": "nim-kimi-k3.1-pro",

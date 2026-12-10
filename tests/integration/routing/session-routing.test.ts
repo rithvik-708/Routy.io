@@ -285,11 +285,16 @@ describe("session-aware routing through the gateway", () => {
   // v2 holdout (2026-12-07): reasoning models spent the whole max_tokens budget thinking and
   // were cut off with no tool call; the session kept the same model on the next turn.
   describe("cut off at max_tokens (finish_reason=length)", () => {
-    /** Reasoning deltas, then a cut-off with no tool call (what minimax did on h04). */
+    /**
+     * Reasoning deltas, some visible text, then a cut-off with no tool call (what minimax did
+     * on h04, after it had started answering). The text commits the response, so the cut-off
+     * reaches the client; a reasoning-only cut-off falls back before responding (R-40).
+     */
     const truncatedStream = (): Array<object | string> => [
       chunk({ role: "assistant", content: "" }),
       chunk({ reasoning_content: "Let me think about the glob rules" }),
       chunk({ reasoning_content: " step by step..." }),
+      chunk({ content: "The glob rules are" }),
       chunk({}, "length"),
       { ...usageChunk(100, 16_384), usage: { prompt_tokens: 100, completion_tokens: 16_384, total_tokens: 16_484, completion_tokens_details: { reasoning_tokens: 16_300 } } },
       "[DONE]",

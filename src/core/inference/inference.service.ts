@@ -220,8 +220,11 @@ export class InferenceService {
     const { provider } = p;
     const toolCallIndexes = new Set<number>();
     tracker.markUpstreamStart();
+    // Set after the first data event: from then on, each wait for the next event is an idle gap.
+    let waitingSince: number | null = null;
     try {
       for await (const ev of provider.stream(p.normalized, callOptions(p, tracker, signal))) {
+        if (waitingSince !== null) tracker.noteUpstreamGap(performance.now() - waitingSince);
         switch (ev.type) {
           case "start":
             tracker.upstreamStatus = ev.upstreamStatus;
@@ -242,6 +245,8 @@ export class InferenceService {
             break;
         }
         yield ev;
+        // Measured from when the consumer asks for more: time spent on a slow client is not a gap.
+        if (ev.type !== "start") waitingSince = performance.now();
       }
       tracker.markUpstreamEnd();
       tracker.toolCallCount = toolCallIndexes.size;
