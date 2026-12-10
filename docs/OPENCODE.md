@@ -1,12 +1,16 @@
 # Using Routy with OpenCode
 
-OpenCode talks to Routy as a custom OpenAI-compatible provider. The configuration below
-was checked against **OpenCode v2.2.6**: its config schema at
-`https://opencode.ai/config.json`, referenced by the installed binary, plus a real
-end-to-end run (see *Verification*).
+OpenCode talks to Routy as a custom OpenAI-compatible provider. Two config shapes exist:
 
-OpenCode 2.x replaced the old `provider` / `options.baseURL` keys with `providers` /
-`settings.baseURL`. The old keys are still accepted but marked deprecated in the schema.
+| OpenCode | Config keys | Session id header Routy uses | Section |
+|---|---|---|---|
+| **2.x** (checked with 2.2.6 and 2.4.5) | `providers`, `package`, `settings.baseURL` | `x-opencode-session-id` | [2a](#2a-opencode-2x) |
+| **1.x** (checked with 1.18.18) | `provider`, `npm`, `options.baseURL` | `x-session-affinity` / `X-Session-Id` | [2b](#2b-opencode-1x) |
+
+The 2.x configuration was checked against the 2.x config schema (`https://opencode.ai/config.json`,
+referenced by the installed binary) and a real end-to-end run (see *Verification*). 2.x still
+accepts the 1.x keys but marks them deprecated. OpenCode 1.x accepts only the 1.x keys: a 2.x
+file doesn't configure the provider there.
 
 ## 1. Start Routy
 
@@ -15,6 +19,8 @@ pnpm dev                       # http://127.0.0.1:4000
 ```
 
 ## 2. Configure OpenCode
+
+### 2a. OpenCode 2.x
 
 Put this in `opencode.json` in your project (or in `~/.config/opencode/opencode.json`
 for all projects). The same file is in the repo as
@@ -63,6 +69,49 @@ Notes:
   usage appears in OpenCode and in Routy's telemetry.
 - If OpenCode runs as a background service (`opencode service`), restart it after
   editing the config, or use `--standalone`.
+
+### 2b. OpenCode 1.x
+
+OpenCode 1.x uses the older keys: `provider` (singular), the AI SDK package as `npm`, and
+connection settings under `options`. The same file is in the repo as
+[`opencode.1x.example.json`](../opencode.1x.example.json). These are the keys the 2026-12-10 field test used with
+OpenCode 1.18.18; the model fields (`name`, `tool_call`, `reasoning`, `limit`) are from the
+same schema, which 2.x still ships for these deprecated keys.
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "routy": {
+      "name": "Routy",
+      "npm": "@ai-sdk/openai-compatible",
+      "env": ["ROUTY_API_KEY"],
+      "options": {
+        "baseURL": "http://127.0.0.1:4000/v1",
+        "apiKey": "{env:ROUTY_API_KEY}"
+      },
+      "models": {
+        "auto": { "name": "Routy automatic routing", "tool_call": true, "reasoning": true, "limit": { "context": 128000, "output": 16384 } },
+        "nim-laguna-xs": { "name": "Laguna XS 2.1 via Routy", "tool_call": true },
+        "nim-minimax-m3.1-flash": { "name": "MiniMax M3.1 Flash via Routy", "tool_call": true, "reasoning": true },
+        "nim-nemotron-lightning": { "name": "Nemotron 3.5 Lightning via Routy", "tool_call": true },
+        "nim-nemotron-ultra": { "name": "Nemotron 3 Ultra via Routy", "tool_call": true, "reasoning": true }
+      }
+    }
+  },
+  "model": "routy/auto"
+}
+```
+
+Notes:
+
+- `limit.output` becomes the request's `max_tokens`. Reasoning models count their reasoning
+  against it: in the field test, a MiniMax turn spent 16,383 of 16,384 output tokens on
+  reasoning and returned no text or tool call. A much smaller limit makes that more likely.
+- No session header is needed: OpenCode 1.x's `x-session-affinity` / `X-Session-Id` are
+  recognised by default. Before Routy accepted them, a static
+  `X-Routy-Session-ID` header was the workaround. Don't use that now: it would put every
+  conversation in one session.
 
 ## 3. Check and use
 
