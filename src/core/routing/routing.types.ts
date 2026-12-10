@@ -145,6 +145,13 @@ export interface LatencyEstimate {
    * the TTFT median was used.
    */
   inputTermMs?: number;
+  /**
+   * config_fallback only: the model's own configured estimate, when ranking used a higher
+   * one because other eligible models have measured latency (expectedMs is then the median
+   * of their estimates, R-39). An unobserved model is never ranked faster than the typical
+   * measured one on a guess.
+   */
+  imputedFromMs?: number;
   /** Multiplier applied for degraded/down health (1 = none). */
   healthPenaltyFactor: number;
   /**
@@ -234,6 +241,8 @@ export interface CandidateEvaluation {
   costKnown?: boolean;
   estimatedLatencyMs?: number;
   latencySource?: LatencyEstimate["source"];
+  /** See LatencyEstimate.imputedFromMs: the configured estimate before it was raised to the measured median. */
+  latencyConfiguredMs?: number;
   /** The prompt-size part of the latency estimate (ms), when the TTFT regression was used. */
   latencyInputTermMs?: number;
   estimatedOutputTokens?: number;

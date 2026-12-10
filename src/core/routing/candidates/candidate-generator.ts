@@ -221,7 +221,42 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
     }
     notes.push("all otherwise-eligible models are marked down; kept them with a health penalty instead of failing");
   }
+  imputeUnobservedLatency(eligible, evaluations, notes);
   return { candidates: eligible, evaluations, notes, probeClaims };
+}
+
+/**
+ * R-39: a model without history is estimated from a configured guess, the others from real
+ * turns of this workload. Compared as is, the guess wins whenever it is optimistic, routing
+ * drifts to the least-observed model, and the model used most is penalised for being
+ * measured. So, among the eligible candidates only, an unobserved model's estimate is raised
+ * to at least the median estimate of the measured ones: unknown latency is never ranked
+ * faster than the typical measured model (as unknown quality is imputed as the minimum and
+ * unknown cost is never treated as cheap). Constraint checks (max latency) already used the
+ * model's own estimate; this changes ranking only.
+ */
+function imputeUnobservedLatency(eligible: ModelCandidate[], evaluations: CandidateEvaluation[], notes: string[]): void {
+  const measured = eligible.filter((c) => c.latency.source !== "config_fallback").map((c) => c.latency.expectedMs);
+  if (measured.length === 0 || measured.length === eligible.length) return;
+  measured.sort((a, b) => a - b);
+  const m = Math.floor(measured.length / 2);
+  const reference = Math.round(measured.length % 2 ? measured[m]! : (measured[m - 1]! + measured[m]!) / 2);
+  const raised: string[] = [];
+  for (const c of eligible) {
+    if (c.latency.source !== "config_fallback" || c.latency.expectedMs >= reference) continue;
+    const configuredMs = c.latency.expectedMs;
+    c.latency = { ...c.latency, expectedMs: reference, imputedFromMs: configuredMs };
+    c.estimatedLatencyMs = reference;
+    const ev = evaluations.find((e) => e.modelId === c.modelId);
+    if (ev) {
+      ev.estimatedLatencyMs = reference;
+      ev.latencyConfiguredMs = configuredMs;
+    }
+    raised.push(`${c.modelId} ${configuredMs} ms`);
+  }
+  if (raised.length > 0) {
+    notes.push(`latency without history raised to the measured models' median (${reference} ms) for ranking: ${raised.join(", ")}`);
+  }
 }
 
 /** Cooldown after the model's latest trip: doubles with each failed probe, up to maxCooldownMs. */
