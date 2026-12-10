@@ -118,6 +118,24 @@ describe("session-aware routing through the gateway", () => {
     expect(store.rows.get("ses_abc123")!.source).toBe("client_header:x-opencode-session-id");
   });
 
+  it("engages session routing for an unmodified OpenCode 1.x client (x-session-affinity / X-Session-Id, R-38)", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+    // OpenCode 1.18 sends both headers with the same value on every turn.
+    const opencode1 = { "x-session-affinity": "ses_oc118", "X-Session-Id": "ses_oc118" };
+    const first = await post(app, agentTurn(), TEST_KEY, undefined, opencode1);
+    const second = await post(app, agentTurn(), TEST_KEY, undefined, opencode1);
+    for (const res of [first, second]) expect(res.headers.get("x-routy-session-id")).toBe("ses_oc118");
+    await routingSettled(app, 2);
+    expect(store.rows.get("ses_oc118")!.source).toBe("client_header:x-session-affinity");
+    expect(app.routingMemory!.records.map((r) => r.sessionId)).toEqual(["ses_oc118", "ses_oc118"]);
+
+    // X-Session-Id alone is enough.
+    const only = await post(app, agentTurn(), TEST_KEY, undefined, { "X-Session-Id": "ses_only_id" });
+    expect(only.headers.get("x-routy-session-id")).toBe("ses_only_id");
+    await routingSettled(app, 3);
+    expect(store.rows.get("ses_only_id")!.source).toBe("client_header:x-session-id");
+  });
+
   it("explicit-model requests keep their behaviour and are tracked in the session", async () => {
     upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
     const res = await post(app, { model: "oai-test", messages: [{ role: "user", content: "hi" }] }, TEST_KEY, undefined, sess("explicit-1"));
@@ -285,11 +303,16 @@ describe("session-aware routing through the gateway", () => {
   // v2 holdout (2026-12-07): reasoning models spent the whole max_tokens budget thinking and
   // were cut off with no tool call; the session kept the same model on the next turn.
   describe("cut off at max_tokens (finish_reason=length)", () => {
-    /** Reasoning deltas, then a cut-off with no tool call (what minimax did on h04). */
+    /**
+     * Reasoning deltas, some visible text, then a cut-off with no tool call (what minimax did
+     * on h04, after it had started answering). The text commits the response, so the cut-off
+     * reaches the client; a reasoning-only cut-off falls back before responding (R-40).
+     */
     const truncatedStream = (): Array<object | string> => [
       chunk({ role: "assistant", content: "" }),
       chunk({ reasoning_content: "Let me think about the glob rules" }),
       chunk({ reasoning_content: " step by step..." }),
+      chunk({ content: "The glob rules are" }),
       chunk({}, "length"),
       { ...usageChunk(100, 16_384), usage: { prompt_tokens: 100, completion_tokens: 16_384, total_tokens: 16_484, completion_tokens_details: { reasoning_tokens: 16_300 } } },
       "[DONE]",

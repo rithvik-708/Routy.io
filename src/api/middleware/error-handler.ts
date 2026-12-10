@@ -7,6 +7,11 @@ import {
   notFoundRoute,
   toErrorEnvelope,
 } from "../../utils/errors.js";
+import { isAnthropicRoute, toAnthropicErrorEnvelope } from "../serializers/anthropic-errors.js";
+
+/** The error body for this route: Anthropic's envelope on /v1/messages*, else Routy's OpenAI-style one. */
+const envelopeFor = (url: string, err: RoutyError, requestId: string) =>
+  isAnthropicRoute(url) ? toAnthropicErrorEnvelope(err, requestId) : toErrorEnvelope(err, requestId);
 
 function fromFastifyError(err: FastifyError): RoutyError | null {
   if (err.code === "FST_ERR_CTP_BODY_TOO_LARGE") {
@@ -46,11 +51,11 @@ export function registerErrorHandling(app: FastifyInstance): void {
     if (routyErr instanceof ProviderError && routyErr.status === 429 && routyErr.retryAfterSeconds !== null) {
       void reply.header("retry-after", String(Math.max(0, Math.ceil(routyErr.retryAfterSeconds))));
     }
-    void reply.status(routyErr.status).send(toErrorEnvelope(routyErr, request.id));
+    void reply.status(routyErr.status).send(envelopeFor(request.url, routyErr, request.id));
   });
 
   app.setNotFoundHandler((request, reply) => {
     const err = notFoundRoute(request.method, request.url);
-    void reply.status(404).send(toErrorEnvelope(err, request.id));
+    void reply.status(404).send(envelopeFor(request.url, err, request.id));
   });
 }

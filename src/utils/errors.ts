@@ -46,7 +46,7 @@ export const invalidApiKey = () =>
     status: 401,
     type: "authentication_error",
     code: "invalid_api_key",
-    message: "Invalid or missing API key. Send 'Authorization: Bearer <ROUTY_API_KEY>'.",
+    message: "Invalid or missing API key. Send 'Authorization: Bearer <ROUTY_API_KEY>' (or 'x-api-key: <ROUTY_API_KEY>').",
   });
 
 export const invalidRequest = (message: string, param?: string | null, code = "invalid_request") =>
