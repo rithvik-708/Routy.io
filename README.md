@@ -1,13 +1,16 @@
 # Routy
 
-Routy is an OpenAI-compatible LLM inference gateway. Applications talk to one endpoint
-(`POST /v1/chat/completions`) and Routy resolves the model, calls the configured upstream
-provider, streams the result back and records telemetry (latency, tokens, estimated cost)
-for every request.
+Routy is an LLM inference gateway. Applications talk to it in the API they already speak
+(OpenAI Chat Completions `POST /v1/chat/completions`, OpenAI Responses `POST /v1/responses`, or
+Anthropic Messages `POST /v1/messages`), and Routy resolves the model, calls the configured
+upstream provider, streams the result back and records telemetry (latency, tokens, estimated
+cost) for every request.
 
 Phase 1 is the gateway foundation for Routy's later intelligent routing. It ships:
 
 - OpenAI-compatible Chat Completions API, streaming (SSE) and non-streaming
+- OpenAI Responses and Anthropic Messages APIs on the same pipeline (Codex CLI, Claude Code and the
+  official SDKs work with only the base URL and key changed; see [docs/API.md](docs/API.md))
 - tool / function calling passthrough (Routy never executes tools)
 - provider abstraction with two adapters: generic **OpenAI-compatible** and **NVIDIA NIM**
 - model registry with public ids, aliases, capabilities, enable/disable, pricing metadata

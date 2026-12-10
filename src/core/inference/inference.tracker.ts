@@ -43,6 +43,8 @@ export class InferenceTracker {
   metadata: Record<string, unknown> = {};
   /** Phase 3: agent session id (set by the routing layer). */
   sessionId: string | null = null;
+  /** The API the request used (set by the API layer, R-37). */
+  apiFormat: "chat_completions" | "responses" | "messages" = "chat_completions";
   /**
    * Streaming: the longest wait for an upstream event after the first data event, time
    * spent waiting on a slow client excluded: the quantity a per-model idleMs limits (R-40).
@@ -145,6 +147,7 @@ export class InferenceTracker {
       upstreamStatus: this.upstreamStatus,
       errorCode: err?.code ?? null,
       errorType: err?.type ?? null,
+      apiFormat: this.apiFormat,
       finishReason: this.finishReason,
       toolCallCount: this.toolCallCount,
       clientDisconnected,

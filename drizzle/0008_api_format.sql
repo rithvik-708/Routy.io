@@ -1,0 +1,2 @@
+ALTER TABLE "inference_requests" ADD COLUMN "api_format" text DEFAULT 'chat_completions' NOT NULL;--> statement-breakpoint
+ALTER TABLE "routing_decisions" ADD COLUMN "api_format" text DEFAULT 'chat_completions' NOT NULL;

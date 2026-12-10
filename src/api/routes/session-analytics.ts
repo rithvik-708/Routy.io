@@ -9,7 +9,7 @@ import { invalidSession, resolveSessionRef, SESSION_ID_PATTERN } from "../../cor
 import { analyticsUnavailable, invalidRequest, RoutyError, toRoutyError } from "../../utils/errors.js";
 import { newDecisionId } from "../../utils/ids.js";
 import { parseChatCompletionRequest, toModelParameters, toNormalizedMessages, toToolChoice, toToolDefinitions } from "../schemas/chat-completion.schema.js";
-import { toRoutingInput } from "./chat-completions.js";
+import { toRoutingInput } from "./inference-route.js";
 import { sessionsUnavailable } from "./sessions.js";
 
 const windowSchema = z
@@ -118,7 +118,7 @@ export function registerSessionExplainRoute(app: FastifyInstance, deps: { routin
       ...(body.tool_choice !== undefined ? { toolChoice: toToolChoice(body) } : {}),
       stream: body.stream === true,
     };
-    const input = toRoutingInput(request.id, { ...body, model }, inferenceReq);
+    const input = toRoutingInput(request.id, model, body.routing, inferenceReq);
     const resolved = routing.resolve(input);
 
     let state;

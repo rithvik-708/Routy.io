@@ -66,6 +66,8 @@ export interface RoutingTelemetryRecord {
   latencyMs: number | null;
 
   // Phase 3: session-aware routing (null for request-level routing).
+  /** The API the request used (R-37). Optional: chat_completions when absent. */
+  apiFormat?: "chat_completions" | "responses" | "messages";
   sessionId?: string | null;
   sessionAction?: string | null;
   sessionReason?: string | null;
@@ -180,6 +182,7 @@ export class PostgresRoutingTelemetrySink implements RoutingTelemetrySink {
       sessionContext: r.sessionContext ?? null,
       sessionRequestNumber: r.sessionRequestNumber ?? null,
       sessionStartedAt: r.sessionStartedAt ?? null,
+      apiFormat: r.apiFormat ?? "chat_completions",
       createdAt: r.createdAt,
     });
   }
