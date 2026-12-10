@@ -289,6 +289,22 @@ The hypotheses, precondition, analysis, power rule and procedure are pre-registe
 `node benchmarks/tasks/generate-v3.mjs benchmarks/tasks/v3`, and the self-tests check that it
 matches the generator byte for byte.
 
+## OpenCode field test
+
+The benchmark drives Routy with its own agent loop. The field test drives it with a real
+coding agent instead: OpenCode runs headless against `routy/auto` on three Node tasks (easy,
+medium, hard), each scored with hidden tests. Routy's telemetry is then checked against four
+pass criteria:
+- every turn carries a session id;
+- the hard task anchors on a model with dev quality ≥ 0.9;
+- the easy task's complexity is below the medium task's;
+- no run ends on a stall or a reasoning-only cut-off.
+
+It found #82–#89, which the benchmark didn't. See
+[`experiments/opencode-auto-routing/`](../experiments/opencode-auto-routing/README.md). CI keeps
+its fixtures consistent (`tests/unit/benchmark/opencode-field-test.test.ts`). The run itself
+needs OpenCode and an upstream, so it's run by hand.
+
 ## Classifier evaluation
 
 `pnpm bench:classifier` runs Routy's feature extraction, task classifier and complexity
