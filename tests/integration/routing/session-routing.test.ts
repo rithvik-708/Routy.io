@@ -118,6 +118,24 @@ describe("session-aware routing through the gateway", () => {
     expect(store.rows.get("ses_abc123")!.source).toBe("client_header:x-opencode-session-id");
   });
 
+  it("engages session routing for an unmodified OpenCode 1.x client (x-session-affinity / X-Session-Id, R-38)", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+    // OpenCode 1.18 sends both headers with the same value on every turn.
+    const opencode1 = { "x-session-affinity": "ses_oc118", "X-Session-Id": "ses_oc118" };
+    const first = await post(app, agentTurn(), TEST_KEY, undefined, opencode1);
+    const second = await post(app, agentTurn(), TEST_KEY, undefined, opencode1);
+    for (const res of [first, second]) expect(res.headers.get("x-routy-session-id")).toBe("ses_oc118");
+    await routingSettled(app, 2);
+    expect(store.rows.get("ses_oc118")!.source).toBe("client_header:x-session-affinity");
+    expect(app.routingMemory!.records.map((r) => r.sessionId)).toEqual(["ses_oc118", "ses_oc118"]);
+
+    // X-Session-Id alone is enough.
+    const only = await post(app, agentTurn(), TEST_KEY, undefined, { "X-Session-Id": "ses_only_id" });
+    expect(only.headers.get("x-routy-session-id")).toBe("ses_only_id");
+    await routingSettled(app, 3);
+    expect(store.rows.get("ses_only_id")!.source).toBe("client_header:x-session-id");
+  });
+
   it("explicit-model requests keep their behaviour and are tracked in the session", async () => {
     upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
     const res = await post(app, { model: "oai-test", messages: [{ role: "user", content: "hi" }] }, TEST_KEY, undefined, sess("explicit-1"));
