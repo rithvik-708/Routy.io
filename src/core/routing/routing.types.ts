@@ -140,8 +140,9 @@ export interface LatencyEstimate {
   source: "historical" | "historical_p50" | "config_fallback";
   sampleCount: number;
   /**
-   * The prompt-size part of the TTFT (perInputTokenMs x input tokens) when the model's
-   * TTFT regression was used; absent when the TTFT median was.
+   * The prompt-size part of the estimate: perInputTokenMs x input tokens from the model's
+   * TTFT regression (historical), or from the fallback prior (config_fallback). Absent when
+   * the TTFT median was used.
    */
   inputTermMs?: number;
   /** Multiplier applied for degraded/down health (1 = none). */
