@@ -166,6 +166,22 @@ describe("reasoning is held until the first content or tool call (R-40)", () => 
     expect(app.memory!.records[0]).toMatchObject({ status: "success", finishReason: "length", usage: { outputTokens: 16_384 } });
   });
 
+  it("reports a held attempt's own numbers when its error ends the request (no fallback)", async () => {
+    const { app, upstream } = await start();
+    // A client error is not fallback-eligible: the first (held) attempt's 400 is the answer.
+    upstream.setHandlers((_r, res) => {
+      res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "context length exceeded" } }));
+    }, ok);
+    const res = await post(app, agentTurn());
+    expect(res.status).toBe(400);
+    expect(upstream.requests).toHaveLength(1);
+    await settled(app);
+    const rec = app.memory!.records[0]!;
+    expect(rec).toMatchObject({ status: "error", upstreamStatus: 400, resolvedModel: "nim-test" });
+    // The attempt's upstream time is reported, not wiped as if a later attempt had replaced it.
+    expect(rec.generationMs).toEqual(expect.any(Number));
+  });
+
   it("records the longest upstream gap of a stream (metadata.stream.maxUpstreamGapMs)", async () => {
     const { app, upstream } = await start();
     upstream.setHandlers((_r, res) => sendSse(res, [chunk({ content: "a" }), chunk({ content: "b" }), chunk({}, "stop"), "[DONE]"], { delayMs: 60 }));

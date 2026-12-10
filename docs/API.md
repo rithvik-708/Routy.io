@@ -102,7 +102,7 @@ data: [DONE]
 ```
 
 - Routy sends the `200` response headers only once the upstream has produced its first
-  data event (content, reasoning, tool call, finish or usage). An upstream that sends its
+  data event (content, reasoning, tool call or finish; a usage report alone is not one). An upstream that sends its
   own headers and then stalls has not started the stream yet. If an upstream only sends
   keep-alives, the headers are held back for at most twice `REQUEST_TIMEOUT_MS`; after
   that the stream opens anyway and can no longer fall back.
