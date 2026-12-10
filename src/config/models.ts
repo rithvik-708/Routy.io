@@ -4,6 +4,17 @@ import { modelsFileSchema, type ModelConfig } from "../core/models/model.types.j
 import { ConfigError } from "./env.js";
 
 /** Load and validate the model registry file (config/models.json by default). */
+/**
+ * How long a streaming response is held back for its first data event: twice the default
+ * request timeout, or 10 s beyond the longest per-model first-byte limit if that is longer.
+ * The hold must outlast every first-byte limit, or a slow first byte opens the response
+ * before the limit fires and the request can no longer fall back.
+ */
+export function firstDataHoldMsFor(models: readonly ModelConfig[], requestTimeoutMs: number): number {
+  const longestFirstByteMs = Math.max(0, ...models.map((m) => m.timeouts?.firstByteMs ?? 0));
+  return Math.max(requestTimeoutMs * 2, longestFirstByteMs + 10_000);
+}
+
 export function loadModelsFile(path: string): ModelConfig[] {
   const abs = resolve(path);
   let raw: string;

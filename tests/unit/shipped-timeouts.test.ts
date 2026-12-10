@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadModelsFile } from "../../src/config/models.js";
+import { firstDataHoldMsFor, loadModelsFile } from "../../src/config/models.js";
 
 /**
  * p99 of the longest turn per single-model session in the v2 holdout
@@ -22,6 +22,18 @@ describe("shipped per-model timeouts (H-31)", () => {
   it.each(Object.entries(HOLDOUT_P99_TURN_MS))("%s: the first-byte limit is more than 10%% above its holdout p99 turn", (id, p99) => {
     const firstByte = models[id]?.timeouts?.firstByteMs ?? 60_000;
     expect(p99).toBeLessThan(firstByte * 0.9);
+  });
+
+  it("holds a streaming response back longer than every shipped first-byte limit", () => {
+    const all = Object.values(models);
+    for (const requestTimeoutMs of [1_000, 60_000, 900_000]) {
+      const hold = firstDataHoldMsFor(all, requestTimeoutMs);
+      for (const m of all) expect(hold).toBeGreaterThan(m.timeouts?.firstByteMs ?? requestTimeoutMs);
+    }
+  });
+
+  it("gives nemotron-lightning an idle limit above its holdout p99 turn", () => {
+    expect(HOLDOUT_P99_TURN_MS["nim-nemotron-lightning"]).toBeLessThan(models["nim-nemotron-lightning"]!.timeouts!.idleMs!);
   });
 
   it("gives laguna the same 120 s for idle gaps as for the first byte", () => {

@@ -3,6 +3,19 @@ import type { ServerResponse } from "node:http";
 /** Buffered output beyond this is written at once instead of at the end of the event-loop turn. */
 const FLUSH_BYTES = 64 * 1024;
 
+export interface SseWriterOptions {
+  /**
+   * Longest time send() waits for a backpressured socket to drain. After it the response is
+   * destroyed: a client that stops reading but keeps the connection open must not hold the
+   * upstream connection and its provider slot forever. Default 60 s; 0 waits forever.
+   */
+  stallMs?: number;
+  /** When it aborts, a send() waiting for 'drain' destroys the response instead (shutdown). */
+  signal?: AbortSignal;
+}
+
+const DEFAULT_STALL_MS = 60_000;
+
 /**
  * Minimal SSE writer over a raw Node response. Respects backpressure and never
  * throws after the client has gone away.
@@ -19,7 +32,12 @@ export class SseWriter {
   private scheduled = false;
   private drainWait: Promise<void> | null = null;
 
-  constructor(private readonly res: ServerResponse) {
+  private readonly stallMs: number;
+  private readonly signal: AbortSignal | undefined;
+
+  constructor(private readonly res: ServerResponse, opts: SseWriterOptions = {}) {
+    this.stallMs = opts.stallMs ?? DEFAULT_STALL_MS;
+    this.signal = opts.signal;
     res.on("close", () => {
       this.closed = true;
     });
@@ -66,14 +84,28 @@ export class SseWriter {
     this.buffer = "";
     if (!ok && !this.isClosed && !this.drainWait) {
       this.drainWait = new Promise<void>((resolve) => {
+        let timer: NodeJS.Timeout | undefined;
+        const giveUp = () => {
+          // The client is not reading: drop the connection. 'close' then ends this wait,
+          // and the route's disconnect signal releases the upstream.
+          if (!this.res.destroyed) this.res.destroy();
+        };
         const done = () => {
           this.res.off("drain", done);
           this.res.off("close", done);
+          this.signal?.removeEventListener("abort", giveUp);
+          clearTimeout(timer);
           this.drainWait = null;
           resolve();
         };
         this.res.once("drain", done);
         this.res.once("close", done);
+        if (this.signal?.aborted) giveUp();
+        else this.signal?.addEventListener("abort", giveUp, { once: true });
+        if (this.stallMs > 0) {
+          timer = setTimeout(giveUp, this.stallMs);
+          timer.unref();
+        }
       });
     }
   }

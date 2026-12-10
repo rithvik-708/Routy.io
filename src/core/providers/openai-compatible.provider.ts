@@ -24,7 +24,8 @@ export interface OpenAICompatibleConfig {
    * Default upstream timeout (REQUEST_TIMEOUT_MS), overridable per model through
    * ProviderCallOptions.timeouts. Non-streaming: total request time. Streaming: the
    * limit for the response headers and again for the first body chunk (a per-model
-   * firstByteMs is one limit for both), then the maximum idle gap between body chunks.
+   * firstByteMs is one limit for both), then the longest wait for each next body chunk,
+   * counted only while Routy waits on the upstream (never while the consumer is slow).
    */
   timeoutMs: number;
   /** Ask the upstream to append token usage to streams (stream_options.include_usage). */
@@ -463,7 +464,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
     let status: number | null = null;
     // A per-model firstByteMs is one deadline for the response headers and the first body
     // chunk. Without one, the headers and the first chunk each get the default limit, as
-    // before. After the first chunk, each chunk re-arms the idle-gap deadline.
+    // before. After the first chunk, the idle limit runs only around each upstream read; a
+    // client that stops reading is bounded by the route's SseWriter stall limit instead.
     arm("first_byte", limits.firstByteMs);
     try {
       const res = await this.post(req, true, signal);
