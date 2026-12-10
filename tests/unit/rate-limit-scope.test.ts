@@ -63,6 +63,53 @@ describe("provider adapters (R-43)", () => {
     expect(await admitsNow(nim)).toBe(true);
   });
 
+  it("NIM: a per-model 429 holds that model alone for its Retry-After, without calling the upstream again", async () => {
+    const calls: string[] = [];
+    const byModel: typeof fetch = async (_url, init) => {
+      const model = JSON.parse(String(init!.body)).model as string;
+      calls.push(model);
+      return model === "limited" ? rateLimited("" as never) : ok("" as never);
+    };
+    const nim = new NvidiaNimProvider({ apiKey: "k", baseUrl: "http://nim.test/v1", timeoutMs: 1_000, fetchImpl: byModel, limits });
+    const limited = { ...req, providerModelId: "limited" };
+    expect(await rejection(nim.generate(limited, opts()))).toMatchObject({ upstreamStatus: 429, rateLimitScope: "model" });
+    // Held: refused at once with the remaining Retry-After, no second upstream call.
+    const held = await rejection(nim.generate(limited, opts()));
+    expect(held).toMatchObject({ kind: "rate_limit", rateLimitScope: "model", upstreamStatus: null });
+    expect(held.retryAfterSeconds).toBeGreaterThanOrEqual(29);
+    expect(held.retryAfterSeconds).toBeLessThanOrEqual(30);
+    // Streams are held the same way.
+    expect(await rejection((async () => { for await (const _ of nim.stream(limited, opts())) void _; })())).toMatchObject({ rateLimitScope: "model", upstreamStatus: null });
+    // A sibling model of the same key is not held.
+    await expect(nim.generate({ ...req, providerModelId: "other" }, opts())).resolves.toMatchObject({ upstreamStatus: 200 });
+    expect(calls).toEqual(["limited", "other"]);
+  });
+
+  it("NIM: a call queued behind the limiter is refused if its model answered 429 meanwhile", async () => {
+    let releaseFirst!: () => void;
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      const model = JSON.parse(String(init!.body)).model as string;
+      if (model === "first") return new Promise<Response>((resolve) => (releaseFirst = () => resolve(rateLimited("" as never) as never)));
+      return ok("" as never);
+    };
+    const nim = new NvidiaNimProvider({
+      apiKey: "k",
+      baseUrl: "http://nim.test/v1",
+      timeoutMs: 5_000,
+      fetchImpl,
+      limits: { maxConcurrent: 1, requestsPerMinute: 0, queueTimeoutMs: 1_000 },
+    });
+    const first = rejection(nim.generate({ ...req, providerModelId: "first" }, opts()));
+    await new Promise((r) => setTimeout(r, 5));
+    // Waits for the only slot; by the time it gets it, "first" is held.
+    const queued = rejection(nim.generate({ ...req, providerModelId: "first" }, opts()));
+    releaseFirst();
+    expect(await first).toMatchObject({ upstreamStatus: 429 });
+    expect(await queued).toMatchObject({ kind: "rate_limit", rateLimitScope: "model", upstreamStatus: null });
+    // The slot went back: another model still runs.
+    await expect(nim.generate({ ...req, providerModelId: "second" }, opts())).resolves.toMatchObject({ upstreamStatus: 200 });
+  });
+
   it("NIM can be configured per key", async () => {
     const nim = new NvidiaNimProvider({ apiKey: "k", baseUrl: "http://nim.test/v1", timeoutMs: 1_000, fetchImpl: rateLimited, limits, rateLimitScope: "key" });
     expect((await rejection(nim.generate(req, opts()))).rateLimitScope).toBe("key");

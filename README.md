@@ -139,7 +139,7 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `NVIDIA_NIM_MAX_RPM` | `40` | Requests per minute Routy starts toward NIM (one API key carries every NIM model). `0` = unlimited |
 | `NVIDIA_NIM_MAX_CONCURRENT` | `8` | NIM calls in flight at once (a stream counts until it ends). `0` = unlimited |
 | `OPENAI_MAX_RPM`, `OPENAI_MAX_CONCURRENT` | `0` | The same limits for the OpenAI-compatible provider. `0` = unlimited |
-| `NVIDIA_NIM_RATE_LIMIT_SCOPE`, `OPENAI_RATE_LIMIT_SCOPE` | `model`, `key` | What an upstream 429 limits. `model`: only that model, so automatic routing may fall back to another model of the same provider and the provider isn't paused. `key`: every model of the provider. See ROUTING_ARCHITECTURE, *Rate limits* |
+| `NVIDIA_NIM_RATE_LIMIT_SCOPE`, `OPENAI_RATE_LIMIT_SCOPE` | `model`, `key` | What an upstream 429 limits. `model`: only that model, so automatic routing may fall back to another model of the same provider, and only that model is held for the `Retry-After` (the provider isn't paused). `key`: every model of the provider. See ROUTING_ARCHITECTURE, *Rate limits* |
 | `PROVIDER_QUEUE_TIMEOUT_MS` | `20000` | A request over a provider's limits waits this long in Routy's queue, then gets `429 provider_rate_limited` with `Retry-After` |
 | `SHUTDOWN_DRAIN_MS` | `15000` | On SIGTERM/SIGINT, how long in-flight requests may finish before they are ended (streams with an in-band `server_shutting_down` error) |
 | `SHUTDOWN_TIMEOUT_MS` | `25000` | The process exits by then whatever happens (must be at least the drain + 3 s, for the telemetry flush). Keep it below Docker's `stop_grace_period` (30 s in docker-compose.yml) |

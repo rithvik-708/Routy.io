@@ -29,6 +29,25 @@ describe("ProviderLimiter (R-15)", () => {
     expect(lim.stats().inFlight).toBe(1);
   });
 
+  it("holds only the named model after a per-model 429, until its Retry-After passes (R-43)", async () => {
+    const lim = new ProviderLimiter({ maxConcurrent: 1, requestsPerMinute: 0, queueTimeoutMs: 10_000 });
+    lim.noteRateLimited(2, "m1");
+    expect(lim.modelHoldSeconds("m1")).toBe(2);
+    expect(lim.modelHoldSeconds("m2")).toBe(0);
+    // The provider itself is not paused.
+    (await lim.acquire())();
+    // A shorter later Retry-After does not cut the hold short; the cap is 60 s.
+    lim.noteRateLimited(1, "m1");
+    vi.advanceTimersByTime(1_500);
+    expect(lim.modelHoldSeconds("m1")).toBe(1);
+    vi.advanceTimersByTime(500);
+    expect(lim.modelHoldSeconds("m1")).toBe(0);
+    lim.noteRateLimited(3_600, "m1");
+    expect(lim.modelHoldSeconds("m1")).toBe(60);
+    lim.noteRateLimited(null, "m2");
+    expect(lim.modelHoldSeconds("m2")).toBe(0);
+  });
+
   it("paces starts to the configured rate", async () => {
     // 4 rpm: a burst of 1, then one token every 15 s.
     const lim = new ProviderLimiter({ maxConcurrent: 0, requestsPerMinute: 4, queueTimeoutMs: 60_000 });

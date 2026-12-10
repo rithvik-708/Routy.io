@@ -43,8 +43,10 @@ export class ProviderLimiter {
   private inFlight = 0;
   private tokens: number;
   private lastRefill: number;
-  /** No new call starts before this time (an upstream 429's Retry-After). */
+  /** No new call starts before this time (an upstream key-wide 429's Retry-After). */
   private blockedUntil = 0;
+  /** Per model: no new call to it before this time (an upstream per-model 429's Retry-After). */
+  private readonly modelBlockedUntil = new Map<string, number>();
   private readonly queue: Waiter[] = [];
   private wakeTimer: NodeJS.Timeout | null = null;
   private readonly capacity: number;
@@ -109,11 +111,35 @@ export class ProviderLimiter {
     });
   }
 
-  /** The upstream answered 429: hold new calls back for its Retry-After (bounded). */
-  noteRateLimited(retryAfterSeconds: number | null): void {
+  /**
+   * The upstream answered 429: hold new calls back for its Retry-After (bounded). With a
+   * model id the 429 limited only that model: only calls to it are held (see modelHoldSeconds),
+   * and every other model of the provider keeps starting as usual.
+   */
+  noteRateLimited(retryAfterSeconds: number | null, modelId?: string): void {
     if (!this.enabled || retryAfterSeconds === null) return;
     const until = this.now() + Math.min(retryAfterSeconds, 60) * 1000;
-    if (until > this.blockedUntil) this.blockedUntil = until;
+    if (modelId === undefined) {
+      if (until > this.blockedUntil) this.blockedUntil = until;
+    } else if (until > (this.modelBlockedUntil.get(modelId) ?? 0)) {
+      this.modelBlockedUntil.set(modelId, until);
+    }
+  }
+
+  /**
+   * Whole seconds (>= 1) until a per-model 429 hold on this model ends; 0 when it is not
+   * held. A held model is refused at once rather than queued, so routing can fall back to
+   * a sibling instead of waiting.
+   */
+  modelHoldSeconds(modelId: string): number {
+    const until = this.modelBlockedUntil.get(modelId);
+    if (until === undefined) return 0;
+    const ms = until - this.now();
+    if (ms <= 0) {
+      this.modelBlockedUntil.delete(modelId);
+      return 0;
+    }
+    return Math.max(1, Math.ceil(ms / 1000));
   }
 
   private refill(): void {

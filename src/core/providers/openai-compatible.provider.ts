@@ -41,8 +41,9 @@ export interface OpenAICompatibleConfig {
   /**
    * What an upstream 429 from this provider limits. "key" (default): the whole API key, so
    * the provider limiter pauses every call for the Retry-After and routing never falls back
-   * to a sibling model of this provider. "model": only the model that answered 429; its
-   * siblings stay callable (fallback may use them, the limiter does not pause).
+   * to a sibling model of this provider. "model": only the model that answered 429; the
+   * limiter holds that model alone for the Retry-After (a call to it is refused at once), and
+   * its siblings stay callable (fallback may use them).
    */
   rateLimitScope?: RateLimitScope;
 }
@@ -328,11 +329,21 @@ export class OpenAICompatibleProvider implements LLMProvider {
    * queueing never counts against the provider's own time limits. A refused wait is a 429
    * with Retry-After, the same contract as an upstream rate limit.
    */
-  private async admit(signal: AbortSignal): Promise<() => void> {
+  private async admit(signal: AbortSignal, req: NormalizedRequest): Promise<() => void> {
     if (!this.limiter) return () => {};
+    this.refuseIfModelHeld(req);
     try {
-      return await this.limiter.acquire(signal);
+      const release = await this.limiter.acquire(signal);
+      try {
+        // The model may have answered 429 while this call waited in the queue.
+        this.refuseIfModelHeld(req);
+      } catch (err) {
+        release();
+        throw err;
+      }
+      return release;
     } catch (err) {
+      if (err instanceof ProviderError) throw err;
       if (err instanceof LimiterRejected) {
         throw new ProviderError({
           kind: "rate_limit",
@@ -345,6 +356,23 @@ export class OpenAICompatibleProvider implements LLMProvider {
       }
       throw new ProviderError({ kind: "cancelled", providerId: this.id, cause: err });
     }
+  }
+
+  /**
+   * The model answered a per-model 429 with a Retry-After that has not passed yet: refuse
+   * without calling the upstream again (it would only answer 429 and spend a request of the
+   * provider's rate budget), so routing falls back to a sibling right away.
+   */
+  private refuseIfModelHeld(req: NormalizedRequest): void {
+    const held = this.limiter?.modelHoldSeconds(req.providerModelId) ?? 0;
+    if (held === 0) return;
+    throw new ProviderError({
+      kind: "rate_limit",
+      providerId: this.id,
+      rateLimitScope: "model",
+      retryAfterSeconds: held,
+      message: `The upstream provider is rate limiting model '${req.providerModelId}'. Retry later.`,
+    });
   }
 
   /** Build the upstream request body. Exposed for contract tests. */
@@ -391,7 +419,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 
   async generate(req: NormalizedRequest, opts: ProviderCallOptions): Promise<NormalizedResponse> {
-    const release = await this.admit(opts.signal);
+    const release = await this.admit(opts.signal, req);
     try {
       return await this.generateAdmitted(req, opts);
     } finally {
@@ -454,7 +482,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
 
   async *stream(req: NormalizedRequest, opts: ProviderCallOptions): AsyncGenerator<NormalizedStreamEvent> {
     // The slot is held until the stream ends (or the consumer stops reading).
-    const release = await this.admit(opts.signal);
+    const release = await this.admit(opts.signal, req);
     try {
       yield* this.streamAdmitted(req, opts);
     } finally {
@@ -629,8 +657,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
     const kind = this.classifyStatus(res.status);
     const base = { providerId: this.id, upstreamStatus: res.status, retryAfterSeconds: retryAfterSeconds(res.headers) };
     if (kind === "rate_limit") {
-      // A per-model limit must not pause the provider's other models.
-      if (this.cfg.rateLimitScope === "key") this.limiter?.noteRateLimited(base.retryAfterSeconds);
+      // A per-model limit holds only that model; the provider's other models keep running.
+      this.limiter?.noteRateLimited(base.retryAfterSeconds, this.cfg.rateLimitScope === "model" ? req.providerModelId : undefined);
       return new ProviderError({ ...base, kind, rateLimitScope: this.cfg.rateLimitScope });
     }
     switch (kind) {
