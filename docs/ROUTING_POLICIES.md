@@ -214,7 +214,9 @@ also be listed in `allowedStrategies`. See [RESEARCH_MODEL_INTEGRATION.md](RESEA
 | `stats.windowHours` / `longRefreshMs` | 168 / 900000 | Long window for output-length priors and cut-off rates, recomputed every 15 min |
 | `stats.minSamples` | 5 | Samples needed before historical numbers replace the configured defaults |
 | `stats.inMemoryRebuildMs` | 1000 | `TELEMETRY_SINK=log` only: the in-memory stats snapshot is rebuilt at most this often after new requests (a rebuild costs more than a routing decision). `0` = after every change |
-| `models.<id>.tier` / `fallbackLatencyMs` | per model | Tier prior and the latency used before history exists |
+| `models.<id>.tier` / `fallbackLatencyMs` | per model | Tier prior and the latency used before history exists, for a small prompt (the prompt-size term is added) |
+| `models.<id>.fallbackPerInputTokenMs` | none | Per-input-token time added to `fallbackLatencyMs`; default: the median slope of the measured models, else `defaultFallbackPerInputTokenMs` |
+| `defaultFallbackPerInputTokenMs` | `0.1` | Prefill prior (ms per input token) for models without history when no measured model has a prompt-size fit |
 | `models.<id>.relativeCost` | none | Operator-declared relative cost per token for unpriced models (a proxy, never money); used by `cheapest` when no eligible model has a verified price |
 | `complexity.weights` / `thresholds` | see schema | Transparent complexity score |
 
