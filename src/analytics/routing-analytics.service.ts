@@ -176,7 +176,7 @@ export class RoutingAnalyticsService {
              predicted_correctness, predicted_output_tokens, predictor_version, candidates, reasons,
              decision_latency_ms, fallback_occurred, fallback_chain, routing_error,
              shadow_agreement, shadow_cost_delta_usd, shadow_latency_delta_ms, shadow_quality_delta,
-             inference_status, http_status, error_code, input_tokens, output_tokens, actual_cost_usd, cost_status, latency_ms, created_at
+             inference_status, http_status, error_code, input_tokens, output_tokens, actual_cost_usd, cost_status, latency_ms, api_format, created_at
       from routing_decisions
       where ${where} ${cursor !== null ? sql`and id < ${cursor}` : sql``}
       order by id desc

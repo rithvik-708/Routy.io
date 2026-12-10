@@ -718,6 +718,7 @@ export class RoutingService {
       sessionContext: o.session?.context ? summarizeContext(o.session.context) : null,
       sessionRequestNumber: o.session?.lease?.requestNumber ?? null,
       sessionStartedAt: o.session?.lease?.state.createdAt ?? null,
+      apiFormat: o.input.apiFormat ?? "chat_completions",
       createdAt: new Date(),
     };
   }

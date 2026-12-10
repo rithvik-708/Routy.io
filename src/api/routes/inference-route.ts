@@ -172,6 +172,7 @@ function heldReplySummary(events: readonly NormalizedStreamEvent[]): { finishRea
 export function registerInferenceRoute<P extends ParsedWireRequest>(app: FastifyInstance, path: string, deps: InferenceRouteDeps, adapter: WireAdapter<P>): void {
   app.post(path, async (request: FastifyRequest, reply: FastifyReply) => {
     const tracker = new InferenceTracker(request.id, deps.telemetry);
+    tracker.apiFormat = adapter.format;
     const client = clientDisconnectSignal(reply);
     // Upstream work stops when the client leaves or the server ends in-flight requests on shutdown.
     const work = deps.shutdownSignal ? AbortSignal.any([client.signal, deps.shutdownSignal]) : client.signal;
