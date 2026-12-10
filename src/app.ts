@@ -3,6 +3,7 @@ import { createAuthHook, StaticKeyAuthenticator, type Authenticator } from "./ap
 import { registerErrorHandling } from "./api/middleware/error-handler.js";
 import { genRequestId, REQUEST_ID_HEADER } from "./api/middleware/request-id.js";
 import { registerChatCompletionsRoute } from "./api/routes/chat-completions.js";
+import { registerAnthropicMessagesRoutes } from "./api/routes/anthropic-messages.js";
 import { registerHealthRoutes } from "./api/routes/health.js";
 import { registerModelsRoutes } from "./api/routes/models.js";
 import { registerRoutingAnalyticsRoutes } from "./api/routes/routing-analytics.js";
@@ -190,7 +191,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   await app.register(async (v1) => {
     v1.addHook("preHandler", authenticate);
     registerModelsRoutes(v1, { models, startedAt, autoModelIds: routingConfig.enabled ? routingConfig.autoModelIds : [] });
-    registerChatCompletionsRoute(v1, {
+    const inferenceDeps = {
       inference,
       telemetry,
       logRequestContent: opts.logRequestContent ?? false,
@@ -198,7 +199,9 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
       shutdownSignal: shutdown.signal,
       ...(opts.firstDataHoldMs !== undefined ? { firstDataHoldMs: opts.firstDataHoldMs } : {}),
       ...(opts.clientStallMs !== undefined ? { clientStallMs: opts.clientStallMs } : {}),
-    });
+    };
+    registerChatCompletionsRoute(v1, inferenceDeps);
+    registerAnthropicMessagesRoutes(v1, inferenceDeps);
     registerRoutingInfoRoutes(v1, { routing, models, quality, stats: routingStats, modelHealth });
     registerSessionLifecycleRoutes(v1, { sessions: routingConfig.session.enabled ? sessions : null });
   });
