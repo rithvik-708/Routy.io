@@ -116,14 +116,17 @@ export class RoutyClient {
       const r = await this.once(body, headers);
       const finish = (): ChatResult => {
         if (infraStartedAt === null) return { ...r, retries };
-        const extra = attemptStart - infraStartedAt;
+        // Rounded once and added as is, so latencyMs (and ttftMs) can never come out below
+        // infraRetryMs. Rounding only infraRetryMs made the turn's latency up to 0.5 ms shorter
+        // than its own retry time whenever the retry time rounded up.
+        const extra = Math.round(attemptStart - infraStartedAt);
         return {
           ...r,
           retries,
           latencyMs: r.latencyMs + extra,
           ttftMs: r.ttftMs !== null ? r.ttftMs + extra : null,
           infraRetries,
-          infraRetryMs: Math.round(extra),
+          infraRetryMs: extra,
         };
       };
       const rateOrNetwork = r.httpStatus === 429 || (r.httpStatus === 0 && r.errorCode === "network");
