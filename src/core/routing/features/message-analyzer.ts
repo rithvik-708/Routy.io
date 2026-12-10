@@ -155,6 +155,22 @@ export function instructionText(text: string): string {
   return out + text.slice(pos);
 }
 
+/**
+ * A bare "go on" from the user (or an agent's synthetic continuation): no task of its own,
+ * so the task is still the one the conversation started with (R-41).
+ */
+const CONTINUATION = /^[ \t]*(?:continue|go on|proceed|keep going|carry on|go ahead|resume|next|ok(?:ay)?|yes)[ \t]*[.!]*[ \t]*$/i;
+export const isContinuation = (text: string): boolean => text.length <= 40 && CONTINUATION.test(text);
+
+/**
+ * A test run that reports failures: node:test / TAP ("# fail 3", "not ok 4"), jest and vitest
+ * ("FAIL src/x.test.ts", "Tests: 2 failed", "3 failed"), mocha ("2 failing"), spec reporters
+ * (✖, ✗) and assertion errors. Zero counts do not match.
+ */
+const TEST_FAILURES =
+  /(?:^|\n)[ \t]*(?:#[ \t]*fail[ \t]+[1-9]|not ok[ \t]+\d|FAIL\b|[✖✗×][ \t]+\S)|\b[1-9]\d*[ \t]+(?:failing|failed)\b|\bAssertionError\b/;
+export const reportsFailingTests = (text: string): boolean => TEST_FAILURES.test(text);
+
 export interface CodeSignals {
   codeBlockCount: number;
   containsCode: boolean;
