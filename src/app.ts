@@ -4,6 +4,7 @@ import { registerErrorHandling } from "./api/middleware/error-handler.js";
 import { genRequestId, REQUEST_ID_HEADER } from "./api/middleware/request-id.js";
 import { registerChatCompletionsRoute } from "./api/routes/chat-completions.js";
 import { registerAnthropicMessagesRoutes } from "./api/routes/anthropic-messages.js";
+import { registerResponsesRoutes } from "./api/routes/responses.js";
 import { registerHealthRoutes } from "./api/routes/health.js";
 import { registerModelsRoutes } from "./api/routes/models.js";
 import { registerRoutingAnalyticsRoutes } from "./api/routes/routing-analytics.js";
@@ -202,6 +203,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     };
     registerChatCompletionsRoute(v1, inferenceDeps);
     registerAnthropicMessagesRoutes(v1, inferenceDeps);
+    registerResponsesRoutes(v1, inferenceDeps);
     registerRoutingInfoRoutes(v1, { routing, models, quality, stats: routingStats, modelHealth });
     registerSessionLifecycleRoutes(v1, { sessions: routingConfig.session.enabled ? sessions : null });
   });
