@@ -115,8 +115,25 @@ The optional research predictor is the only async step.
 - **Pre-response fallback** (`reliability/routing-fallback.ts`): if the selected model
   fails **before any response bytes** are sent, the next-ranked eligible candidate is
   tried, up to `fallback.maxAttempts`.
-  - Retried error kinds: unavailable, timeout, network, model_not_found, bad_response, and auth or rate_limit when the next model is on another provider. Credentials and rate limits are per API key, so a sibling model of the same provider would only add calls to a key that is already rejected or limited.
+  - Retried error kinds: unavailable, timeout, network, model_not_found, bad_response; auth when the next model is on another provider (credentials are per API key); and rate_limit when the next model is on another provider **or** the 429 is per model (see *Rate limits* below).
   - A 429 is backpressure, not a model failure: it changes neither model nor provider health, and it is not counted against a model's success rate in routing stats.
+
+### Rate limits (R-43)
+
+Each provider declares what an upstream 429 limits, its `rateLimitScope` (`NVIDIA_NIM_RATE_LIMIT_SCOPE`, `OPENAI_RATE_LIMIT_SCOPE`):
+
+| | `key` (OpenAI-compatible default) | `model` (NIM default) |
+|---|---|---|
+| Fallback before responding | only to another provider | also to another model of the same provider |
+| Provider limiter on `Retry-After` | pauses every call to the provider | doesn't pause: the other models are still callable |
+| Session consecutive-failure count | not counted (like a disconnect: says nothing about the model) | counted as a failure of that model |
+| Model stats and health | not counted | not counted |
+
+Why NIM is per model: in the 2026-12-10 OpenCode field test, a session moved off a NIM model that kept answering 429 to Nemotron Ultra on the same key, and Ultra then succeeded. That can't happen under a key-wide limit. A 429 from Routy's own provider queue (`PROVIDER_QUEUE_TIMEOUT_MS`) is always `key`: the queue holds every model of the provider.
+
+Stats and health leave out 429s of both scopes on purpose. They measure whether an admitted call returns a reply. A per-model 429 is capacity, and it's acted on where that helps: the request falls back to a sibling model, and the session counts it toward a switch.
+
+Not done: a per-model request-rate limit in Routy's own limiter. `NVIDIA_NIM_MAX_RPM` still paces the whole provider, which is conservative when the upstream limits each model separately.
   - Fallback never happens after the first SSE byte, and never for invalid requests or cancellations.
   - Streams commit at the upstream's **first data event**, not at its response headers: the attempt reads past the upstream's `start` until content, reasoning, a tool call, a finish or usage arrives, and only then are headers and the buffered events sent to the client. A stall or failure before that is a pre-response failure and is fallback-eligible. Keep-alives (SSE comments, role-only or empty chunks) reset the idle timeout but are not data, so the wait is capped at twice `REQUEST_TIMEOUT_MS`: past it, the headers are sent and the stream goes on without fallback, so a client is never left without headers indefinitely.
   - After output has started, a stall is ended by the idle timeout and reported in-band. Recovery is on the next request: the stall counts against the model's health, and a session forces its next turn onto another model ([SESSION_ROUTING.md](SESSION_ROUTING.md)). The inference row's `metadata.stream.outputStarted` marks requests whose output had started.

@@ -62,7 +62,7 @@ Affinity runs **after** hard constraints and the strategy ranking, and only re-o
 
 | Trigger | Condition (defaults) |
 |---|---|
-| `repeated_failures` | ≥ 2 consecutive failed requests of the current model **in this session**. Client disconnects are not failures. |
+| `repeated_failures` | ≥ 2 consecutive failed requests of the current model **in this session**. Client disconnects aren't failures, and neither is a 429 that limits the provider's whole key (`rateLimitScope: key`). A per-model 429 counts (see ROUTING_ARCHITECTURE, *Rate limits*). |
 | `latency_exceeded` | ≥ 2 turns above the limit, **and** an eligible alternative is estimated faster. The limit is `max_latency_ms` (request), else `session.switching.maxTurnLatencyMs`, else `relativeTurnLatencyFactor` (2) × the current model's expected latency from its own history, but at least `relativeTurnLatencyFloorMs` (10 s) so short noisy turns never trigger it (none while it only has the config fallback; `0` disables) |
 | `quality_advantage` | The strategy's best alternative beats the current model by more than the margin, after ≥ 2 turns on the current model and ≥ 3 turns since the last switch |
 
