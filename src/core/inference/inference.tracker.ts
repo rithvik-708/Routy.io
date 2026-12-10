@@ -14,6 +14,7 @@ export interface AttemptSnapshot {
   usage: TokenUsage;
   finishReason: FinishReason | null;
   toolCallCount: number;
+  maxUpstreamGapMs: number | null;
 }
 
 /**
@@ -42,6 +43,14 @@ export class InferenceTracker {
   metadata: Record<string, unknown> = {};
   /** Phase 3: agent session id (set by the routing layer). */
   sessionId: string | null = null;
+  /** The API the request used (set by the API layer, R-37). */
+  apiFormat: "chat_completions" | "responses" | "messages" = "chat_completions";
+  /**
+   * Streaming: the longest wait for an upstream event after the first data event, time
+   * spent waiting on a slow client excluded: the quantity a per-model idleMs limits (R-40).
+   * Persisted as metadata.stream.maxUpstreamGapMs, so the limits can be set from its tail.
+   */
+  maxUpstreamGapMs: number | null = null;
 
   constructor(
     readonly requestId: string,
@@ -56,6 +65,10 @@ export class InferenceTracker {
   }
   markFirstToken() {
     this.firstToken ??= performance.now();
+  }
+  noteUpstreamGap(ms: number) {
+    const v = Math.round(ms);
+    if (this.maxUpstreamGapMs === null || v > this.maxUpstreamGapMs) this.maxUpstreamGapMs = v;
   }
 
   /**
@@ -73,7 +86,9 @@ export class InferenceTracker {
       usage: this.usage,
       finishReason: this.finishReason,
       toolCallCount: this.toolCallCount,
+      maxUpstreamGapMs: this.maxUpstreamGapMs,
     };
+    this.maxUpstreamGapMs = null;
     this.upstreamStart = null;
     this.upstreamEnd = null;
     this.firstToken = null;
@@ -93,6 +108,7 @@ export class InferenceTracker {
     this.usage = snap.usage;
     this.finishReason = snap.finishReason;
     this.toolCallCount = snap.toolCallCount;
+    this.maxUpstreamGapMs = snap.maxUpstreamGapMs;
   }
 
   /** Called once with the final telemetry record (routing telemetry, stats). Errors are contained. */
@@ -131,6 +147,7 @@ export class InferenceTracker {
       upstreamStatus: this.upstreamStatus,
       errorCode: err?.code ?? null,
       errorType: err?.type ?? null,
+      apiFormat: this.apiFormat,
       finishReason: this.finishReason,
       toolCallCount: this.toolCallCount,
       clientDisconnected,
@@ -144,7 +161,10 @@ export class InferenceTracker {
       estimatedCostUsd: cost.estimatedCostUsd,
       costStatus: cost.status,
       pricingSnapshot: cost.pricingSnapshot,
-      metadata: this.metadata,
+      metadata:
+        this.maxUpstreamGapMs === null
+          ? this.metadata
+          : { ...this.metadata, stream: { ...(this.metadata["stream"] as object | undefined), maxUpstreamGapMs: this.maxUpstreamGapMs } },
       sessionId: this.sessionId,
       startedAt: this.startedAt,
       timestamp: new Date(),

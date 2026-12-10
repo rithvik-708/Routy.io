@@ -36,6 +36,12 @@ describe("shipped per-model timeouts (H-31)", () => {
     expect(HOLDOUT_P99_TURN_MS["nim-nemotron-lightning"]).toBeLessThan(models["nim-nemotron-lightning"]!.timeouts!.idleMs!);
   });
 
+  it("sets an explicit idle limit on every enabled NIM model, independent of REQUEST_TIMEOUT_MS (R-40)", () => {
+    const nim = Object.values(models).filter((m) => m.enabled && m.providerId === "nvidia-nim");
+    expect(nim.length).toBeGreaterThan(0);
+    for (const m of nim) expect(m.timeouts?.idleMs, m.id).toBeTypeOf("number");
+  });
+
   it("gives laguna the same 120 s for idle gaps as for the first byte", () => {
     expect(models["nim-laguna-xs"]?.timeouts).toMatchObject({ firstByteMs: 120_000, idleMs: 120_000 });
   });

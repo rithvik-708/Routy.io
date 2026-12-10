@@ -23,10 +23,10 @@
   "health": { "cooldownMs": 30000 },
   "defaultFallbackLatencyMs": 8000,
   "models": {
-    "nim-laguna-xs": { "tier": "small", "fallbackLatencyMs": 5000 },
-    "nim-nemotron-lightning": { "tier": "small", "fallbackLatencyMs": 5000 },
-    "nim-minimax-m3.1-flash": { "tier": "medium", "fallbackLatencyMs": 6000 },
-    "nim-nemotron-ultra": { "tier": "large", "fallbackLatencyMs": 12000 },
-    "gpt-4o-mini": { "tier": "medium" }
+    "nim-laguna-xs": { "tier": "small", "fallbackLatencyMs": 5000, "relativeCost": 1 },
+    "nim-nemotron-lightning": { "tier": "small", "fallbackLatencyMs": 5000, "relativeCost": 1 },
+    "nim-minimax-m3.1-flash": { "tier": "medium", "fallbackLatencyMs": 6000, "relativeCost": 2 },
+    "nim-nemotron-ultra": { "tier": "large", "fallbackLatencyMs": 12000, "relativeCost": 4 },
+    "gpt-4o-mini": { "tier": "medium", "relativeCost": 2 }
   }
 }

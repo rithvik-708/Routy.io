@@ -21,6 +21,8 @@ export interface RequestTelemetry {
   upstreamStatus: number | null;
   errorCode: string | null;
   errorType: string | null;
+  /** The API the request used (R-37). Optional: absent on records built before it existed (chat_completions). */
+  apiFormat?: "chat_completions" | "responses" | "messages";
   finishReason: FinishReason | null;
   toolCallCount: number;
   clientDisconnected: boolean;
@@ -147,6 +149,7 @@ export class PostgresTelemetrySink implements TelemetrySink {
       pricingSnapshot: t.pricingSnapshot,
       metadata: t.metadata,
       sessionId: t.sessionId ?? null,
+      apiFormat: t.apiFormat ?? "chat_completions",
       startedAt: t.startedAt,
       createdAt: t.timestamp,
     });

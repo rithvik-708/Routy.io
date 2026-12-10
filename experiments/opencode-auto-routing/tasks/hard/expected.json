@@ -1,0 +1,8 @@
+{
+  "task": "hard",
+  "hiddenTests": 29,
+  "expectedCategory": "code_generation",
+  "complexityRank": 3,
+  "minAnchorQuality": 0.9,
+  "note": "Written before any run. A spec-heavy task (scheduling order, slot-keeping retries, transitive skips, exact validation messages): the session should anchor on a model with dev-split quality of at least 0.9 for code_generation (with the shipped scores that is nim-minimax-m3.1-flash, 0.922)."
+}

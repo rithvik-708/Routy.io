@@ -95,7 +95,8 @@ re-run before concluding anything.
 | R-03 (#3, PR #18) | per-model first-byte limits (minimax and ultra 120 s) | live | fewer first-attempt `provider_timeout` errors on minimax and ultra (Infrastructure section) | contract tests (both adapters) |
 | R-04 (#4, PR #19) | stream commits at the first data event; session switch after a mid-stream failure | live | fewer infrastructure errors on routed strategies during stalls; recoveries visible as fallbacks | integration tests |
 | R-05 (#5, PR #20) | opt-in `routing.fallback_models` | deterministic | no effect on these runs (opt-in, unused by the benchmark) | integration tests: default unchanged, opt-in works |
-| R-06 (#6, PR #22) | `cheapest` ranks by price, else declared `relativeCost`, else refuses | deterministic | `auto:cheapest` returns 400 with the shipped config (no prices, no relative costs) | integration tests |
+| R-06 (#6, PR #22) | `cheapest` ranks by price, else declared `relativeCost`, else refuses | deterministic | `auto:cheapest` returns 400 with no prices and no relative costs (the shipped config has relative costs since R-44) | integration tests |
+| R-44 (#88) | `balanced` uses declared `relativeCost` when nothing is priced; shipped tier placeholders 1/2/4 | deterministic (placeholders by tier, not tuned) | one-word answers and hard tasks go to different models with the shipped config | unit tests |
 | R-07 (#7, PR #21) | classifier detectors, labels, complexity grouping | offline | category agreement 12/20 → 18/20 on dev (`pnpm bench:classifier`) | **yes**, 18/20 on this branch |
 
 **Decision rule** (stated before any run):
