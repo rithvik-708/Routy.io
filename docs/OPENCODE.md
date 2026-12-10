@@ -107,9 +107,11 @@ Notes:
 
 - `limit.output` becomes the request's `max_tokens`. Reasoning models count their reasoning
   against it: in the field test, a MiniMax turn spent 16,383 of 16,384 output tokens on
-  reasoning and returned no text or tool call. A much smaller limit makes that more likely.
+  reasoning and returned no text or tool call. Routy now catches that before responding
+  when another model can try (see *Mid-stream errors* below); a much smaller limit makes it
+  more likely.
 - No session header is needed: OpenCode 1.x's `x-session-affinity` / `X-Session-Id` are
-  recognised by default. Before Routy accepted them, a static
+  recognised by default (see *Sessions* below). Before Routy accepted them, a static
   `X-Routy-Session-ID` header was the workaround. Don't use that now: it would put every
   conversation in one session.
 
@@ -129,7 +131,7 @@ The `auto` entry above lets Routy choose the model for each request:
 opencode run -m routy/auto "Write a function that reverses a linked list"
 ```
 
-- **Routing is per request.** In an agent session every turn, including the turns that only send tool results back, is routed on its own, so consecutive turns can use different models. Session stickiness isn't implemented yet (a Phase 3 candidate).
+- **Routing is session-aware.** Routy recognises an OpenCode conversation by its session header and keeps it on one model unless there's a reason to move (see *Sessions* below and [SESSION_ROUTING.md](SESSION_ROUTING.md)). Requests without a session id are routed on their own.
 - **Model name in OpenCode:** OpenCode shows `auto` as the model. The model that actually served each turn is in the `x-routy-model` response header, in `inference_requests.resolved_model`, and in `routing_decisions.executed_model`:
 
   ```sql
@@ -138,6 +140,50 @@ opencode run -m routy/auto "Write a function that reverses a linked list"
   from routing_decisions order by id desc limit 20;
   ```
 - **Tool use:** agent turns carry tool definitions, so only tool-calling models are eligible.
+
+### Sessions
+
+OpenCode sends its session id in request headers, and Routy uses it to route the
+conversation as a session:
+
+- **Which header.** OpenCode 2.x sends `x-opencode-session-id` (the session's own id) and
+  Routy uses it. OpenCode 1.x sends `x-session-affinity` and `X-Session-Id` to a provider
+  that isn't its own. Both are in Routy's default `session.clientHeaders`, so no
+  configuration is needed. OpenCode fills those two with the *parent* session's id for a
+  subagent, so on 1.x a subagent's turns join its parent's Routy session. On 2.x, every
+  subagent is a session of its own.
+- **Anchor.** The first request that carries tools chooses the session's model (`initial`).
+  OpenCode's background title request has no tools and is routed on its own (`no_anchor`).
+- **Affinity.** Later turns `retain` the model, unless it fails repeatedly, is cut off, fails
+  mid-stream, stays too slow, or another model is clearly better after the dwell and
+  cooldown turns (`switch` / `forced_switch`). Each decision's reason is in
+  `routing_decisions.session_action` / `session_reason`, and the whole session is in
+  `GET /v1/analytics/sessions/<id>`.
+- **Check that it works.** Every row of a run should have the same `session_id`:
+
+  ```sql
+  select session_id, session_action, selected_model, complexity
+  from routing_decisions order by id desc limit 20;
+  ```
+
+  If `session_id` is NULL, OpenCode isn't sending a header Routy accepts. Add the header
+  name it sends to `session.clientHeaders` in `config/routing.json`.
+
+### Mid-stream errors
+
+**OpenCode doesn't retry a streamed reply that fails after it started.** It reports
+`UnknownError` and stops, and a headless `opencode run` ends the task. Routy's session
+recovery (a forced switch on the next turn) only helps if the client sends another turn.
+So Routy avoids committing a reply it may need to replace:
+
+- A stream is sent only once the upstream has produced data. On an agent turn that can
+  still fall back, **reasoning is held** until the first content or tool call. So a stall
+  or a reasoning-only cut-off at `limit.output` still falls back to another model before
+  OpenCode sees anything. Reasoning then arrives in one burst just before the answer.
+- A reply that reasons for longer than `fallback.reasoningHoldMs` (120 s) without output is
+  abandoned for the next model.
+- A failure after text or a tool call has reached OpenCode can't be undone. It ends that
+  `opencode run`; in the interactive TUI, sending the turn again lands on another model.
 
 In Routy's logs every OpenCode turn appears as an `inference completed` entry. It also
 appears as a row in `inference_requests`:
@@ -217,4 +263,4 @@ opencode run --standalone -m routy/auto "Create src/math.mjs exporting gcd(a, b)
   - Five agent turns were classified `code_generation`, complexity `very_high`, and all were routed to `nim-minimax-m3.1-flash`.
   - The sixth was OpenCode's background title request (`code_generation` / `high`, same model). It was cancelled when OpenCode exited (`client_disconnected`).
   - There were no fallbacks. Routing decision latency was 0.5–1.4 ms per turn.
-- Every turn landed on the same model here, because the long agent context (about 18K input tokens with tool schemas) looks like hard code generation on each turn. In the benchmark's agent tasks, consecutive turns did switch models (`nim-nemotron-lightning` → `nim-minimax-m3.1-flash` on h10). Per-turn switching is expected behaviour: routing has no session stickiness yet.
+- Every turn landed on the same model here, because the long agent context (about 18K input tokens with tool schemas) looks like hard code generation on each turn. In the benchmark's agent tasks, consecutive turns did switch models (`nim-nemotron-lightning` → `nim-minimax-m3.1-flash` on h10). This was before session-aware routing (Phase 3): each turn was routed on its own. See the 2026-12-07 session validation in `benchmarks/results/2026-12-07-opencode-validation/`, and the 2026-12-10 field test (issues #82–#90).
