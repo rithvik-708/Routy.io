@@ -10,7 +10,7 @@ The first source that is present wins:
 |---|---|---|
 | 1 | `routing.session_id` in the request body | `routy_body` |
 | 2 | `X-Routy-Session-ID` header | `routy_header` |
-| 3 | An allowlisted client header (`routing.json` → `session.clientHeaders`, default `["x-opencode-session-id"]`) | `client_header:<name>` |
+| 3 | An allowlisted client header (`routing.json` → `session.clientHeaders`, default `["x-opencode-session-id", "x-session-affinity", "x-session-id"]`) | `client_header:<name>` |
 | 4 | None of the above | no session: request-level routing, unchanged from Phase 2 |
 
 - Ids must match `^[A-Za-z0-9._:-]{1,128}$`.
@@ -18,7 +18,7 @@ The first source that is present wins:
 - An invalid **client header** is ignored, so a client quirk never fails inference.
 - Routy never builds a session id from prompt content.
 
-**OpenCode.** OpenCode 2.2.6 sends `x-opencode-session-id`, which stays the same across a conversation's agent turns (verified live). Its background title request carries the same id but has no tools. With `session.anchorRequiresTools` (default `true`), only a request that carries tools can set the session's first model. Side requests before that point are routed per request (action `no_anchor`).
+**OpenCode.** OpenCode 2.2.6 sends `x-opencode-session-id`, which stays the same across a conversation's agent turns (verified live). OpenCode 1.x (checked with 1.18.18) sends no `x-opencode-session-id` to a provider that is not its own: it sends the session id as `x-session-affinity` and `X-Session-Id`. Both are in the default allowlist, so an unmodified OpenCode 1.x install gets session routing with no extra header. Before R-38 every 1.x turn was routed per request (`session_id` NULL in `routing_decisions`). Its background title request carries the same id but has no tools. With `session.anchorRequiresTools` (default `true`), only a request that carries tools can set the session's first model. Side requests before that point are routed per request (action `no_anchor`).
 
 ### Request fields
 

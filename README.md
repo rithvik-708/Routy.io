@@ -32,7 +32,7 @@ Phase 2 adds an **intelligent routing engine** on top. It does not change explic
 
 Phase 3 adds **session-aware routing** for coding agents:
 
-- **Sessions.** A session is identified by `routing.session_id`, the `X-Routy-Session-ID` header, or an allowlisted client header (OpenCode's `x-opencode-session-id`). Sessions are persisted in PostgreSQL.
+- **Sessions.** A session is identified by `routing.session_id`, the `X-Routy-Session-ID` header, or an allowlisted client header (OpenCode 2.x's `x-opencode-session-id`; OpenCode 1.x's `x-session-affinity` / `X-Session-Id`). Sessions are persisted in PostgreSQL.
 - **Affinity.** `strict`, `adaptive` (the default) or `disabled`. Switching uses margins, a minimum dwell and a cooldown, and every decision has a recorded explanation. Hard constraints always win.
 - **Stalled streams.** A stream commits to the client only at the upstream's first data event, so a stall before that falls back to another model. A stall after output started is ended by the idle timeout, and the session's next turn is forced onto another model. See [docs/SESSION_ROUTING.md](docs/SESSION_ROUTING.md).
 - **Task phase.** A deterministic task-phase classifier (planning, exploration, implementation, debugging, testing, …) is used as one routing signal.
