@@ -137,7 +137,7 @@ header, `routing.session_id` in the body, or an allowlisted client header.
 Send a session id to make consecutive agent turns one routing session. Routy looks for it in this order:
 1. `routing.session_id`
 2. the `X-Routy-Session-ID` header
-3. an allowlisted client header (default `x-opencode-session-id`)
+3. an allowlisted client header (default `x-opencode-session-id`, `x-session-affinity`, `x-session-id`, in that order)
 
 Responses then carry `x-routy-session-id` and `x-routy-session-action`, which is one of `initial`, `retain`, `switch`, `forced_switch`, `no_affinity`, `no_anchor` or `unavailable`. An invalid explicit session id returns `400 invalid_session`. See [SESSION_ROUTING.md](SESSION_ROUTING.md).
 

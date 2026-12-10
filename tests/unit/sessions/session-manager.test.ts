@@ -77,6 +77,37 @@ describe("session id resolution", () => {
     expect(resolveSessionRef({ bodySessionId: undefined, headers: { "x-opencode-session-id": "has space" }, clientHeaders, onIgnored: (h) => ignored.push(h) })).toBeNull();
     expect(ignored).toEqual(["x-opencode-session-id"]);
   });
+
+  it("accepts OpenCode 1.x and 2.x session headers by default (R-38)", () => {
+    const defaults = parseRoutingConfig({}).session.clientHeaders;
+    expect(defaults).toEqual(["x-opencode-session-id", "x-session-affinity", "x-session-id"]);
+    // Each header is picked up on its own.
+    for (const name of defaults) {
+      expect(resolveSessionRef({ bodySessionId: undefined, headers: { [name]: "ses_oc1" }, clientHeaders: defaults })).toEqual({
+        id: "ses_oc1",
+        source: `client_header:${name}`,
+      });
+    }
+    // OpenCode 1.18 sends both 1.x headers: the first allowlisted one names the source.
+    expect(
+      resolveSessionRef({ bodySessionId: undefined, headers: { "x-session-id": "ses_1", "x-session-affinity": "ses_1" }, clientHeaders: defaults }),
+    ).toEqual({ id: "ses_1", source: "client_header:x-session-affinity" });
+    // A malformed first header does not hide a valid later one.
+    const ignored: string[] = [];
+    expect(
+      resolveSessionRef({
+        bodySessionId: undefined,
+        headers: { "x-session-affinity": "bad value!", "x-session-id": "ses_2" },
+        clientHeaders: defaults,
+        onIgnored: (h) => ignored.push(h),
+      }),
+    ).toEqual({ id: "ses_2", source: "client_header:x-session-id" });
+    expect(ignored).toEqual(["x-session-affinity"]);
+    // The explicit Routy header still wins over client headers.
+    expect(
+      resolveSessionRef({ bodySessionId: undefined, headers: { "x-routy-session-id": "mine", "x-session-affinity": "theirs" }, clientHeaders: defaults }),
+    ).toEqual({ id: "mine", source: "routy_header" });
+  });
 });
 
 describe("SessionManager lifecycle", () => {
