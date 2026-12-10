@@ -88,7 +88,8 @@ const sessionConfigSchema = z
      * stable per-conversation id belong here:
      * - x-opencode-session-id: OpenCode 2.x;
      * - x-session-affinity, x-session-id: OpenCode 1.x sends its session id in both to a
-     *   provider that is not its own (checked with OpenCode 1.18.18).
+     *   provider that is not its own (checked with OpenCode 1.18.18). OpenCode fills them with
+     *   parentID ?? fork.sessionID ?? id, so a subagent shares its parent's session there.
      */
     clientHeaders: z
       .array(z.string().regex(/^[a-z0-9-]{1,64}$/))
