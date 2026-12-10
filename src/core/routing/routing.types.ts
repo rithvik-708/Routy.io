@@ -140,10 +140,18 @@ export interface LatencyEstimate {
   source: "historical" | "historical_p50" | "config_fallback";
   sampleCount: number;
   /**
-   * The prompt-size part of the TTFT (perInputTokenMs x input tokens) when the model's
-   * TTFT regression was used; absent when the TTFT median was.
+   * The prompt-size part of the estimate: perInputTokenMs x input tokens from the model's
+   * TTFT regression (historical), or from the fallback prior (config_fallback). Absent when
+   * the TTFT median was used.
    */
   inputTermMs?: number;
+  /**
+   * config_fallback only: the model's own configured estimate, when ranking used a higher
+   * one because other eligible models have measured latency (expectedMs is then the median
+   * of their estimates, R-39). An unobserved model is never ranked faster than the typical
+   * measured one on a guess.
+   */
+  imputedFromMs?: number;
   /** Multiplier applied for degraded/down health (1 = none). */
   healthPenaltyFactor: number;
   /**
@@ -233,6 +241,8 @@ export interface CandidateEvaluation {
   costKnown?: boolean;
   estimatedLatencyMs?: number;
   latencySource?: LatencyEstimate["source"];
+  /** See LatencyEstimate.imputedFromMs: the configured estimate before it was raised to the measured median. */
+  latencyConfiguredMs?: number;
   /** The prompt-size part of the latency estimate (ms), when the TTFT regression was used. */
   latencyInputTermMs?: number;
   estimatedOutputTokens?: number;

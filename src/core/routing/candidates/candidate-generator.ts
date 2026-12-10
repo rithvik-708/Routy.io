@@ -1,6 +1,6 @@
 import type { ModelConfig } from "../../models/model.types.js";
 import type { ProviderHealthSnapshot } from "../../providers/health-tracker.js";
-import { estimateLatency, hasUsableInputFit, type HealthLevel } from "../latency/latency-estimator.js";
+import { estimateLatency, hasUsableInputFit, pooledPerInputTokenMs, type HealthLevel } from "../latency/latency-estimator.js";
 import { estimateCandidateCost, estimateOutputLength } from "../pricing/candidate-cost-estimator.js";
 import type { QualityStore } from "../quality/quality-store.js";
 import { applyTruncationAdjustment } from "../quality/truncation-adjustment.js";
@@ -63,6 +63,8 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
     const u = hasUsableInputFit(stats.models.get(m.id), cfg.stats.minSamples);
     return !u.historical || u.fit;
   });
+  // An unobserved model's prompt-size term: the measured models' median slope, else the configured prior.
+  const fallbackPerInputTokenMs = pooledPerInputTokenMs(stats, cfg.stats.minSamples) ?? cfg.defaultFallbackPerInputTokenMs;
 
   for (const model of input.models) {
     const rejections: RejectionReason[] = staticRejections({
@@ -93,7 +95,17 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
         : {}),
     });
     const cost = estimateCandidateCost(inputTokens, output, model.pricing);
-    const latency = estimateLatency({ modelId: model.id, expectedOutputTokens: output.expectedTokens, inputTokens, useInputFit, stats, minSamples: cfg.stats.minSamples, health, cfg });
+    const latency = estimateLatency({
+      modelId: model.id,
+      expectedOutputTokens: output.expectedTokens,
+      inputTokens,
+      useInputFit,
+      fallbackPerInputTokenMs,
+      stats,
+      minSamples: cfg.stats.minSamples,
+      health,
+      cfg,
+    });
     const quality = applyTruncationAdjustment(input.quality.estimate(model.id, classification.primaryCategory), {
       modelId: model.id,
       category: classification.primaryCategory,
@@ -209,7 +221,51 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
     }
     notes.push("all otherwise-eligible models are marked down; kept them with a health penalty instead of failing");
   }
+  imputeUnobservedLatency(eligible, evaluations, notes);
   return { candidates: eligible, evaluations, notes, probeClaims };
+}
+
+/**
+ * R-39: a model without history is estimated from a configured guess, the others from real
+ * turns of this workload. Compared as is, the guess wins whenever it is optimistic, routing
+ * drifts to the least-observed model, and the model used most is penalised for being
+ * measured. So, among the eligible candidates only, an unobserved model's estimate is raised
+ * to at least the median estimate of the measured ones: unknown latency is never ranked
+ * faster than the typical measured model (as unknown quality is imputed as the minimum and
+ * unknown cost is never treated as cheap). Constraint checks (max latency) already used the
+ * model's own estimate; this changes ranking only.
+ *
+ * The median is taken before health penalties and the raised model's own penalty is applied
+ * to it: latency is the only place health enters the ranking, so raising a degraded model
+ * to the same figure as a healthy one would erase its penalty.
+ */
+function imputeUnobservedLatency(eligible: ModelCandidate[], evaluations: CandidateEvaluation[], notes: string[]): void {
+  const unpenalised = (c: ModelCandidate) => c.latency.expectedMs / (c.latency.healthPenaltyFactor || 1);
+  const measured = eligible.filter((c) => c.latency.source !== "config_fallback").map(unpenalised);
+  if (measured.length === 0 || measured.length === eligible.length) return;
+  measured.sort((a, b) => a - b);
+  const m = Math.floor(measured.length / 2);
+  const reference = measured.length % 2 ? measured[m]! : (measured[m - 1]! + measured[m]!) / 2;
+  const raised: string[] = [];
+  for (const c of eligible) {
+    if (c.latency.source !== "config_fallback") continue;
+    const target = Math.round(reference * (c.latency.healthPenaltyFactor || 1));
+    if (c.latency.expectedMs >= target) continue;
+    const configuredMs = c.latency.expectedMs;
+    c.latency = { ...c.latency, expectedMs: target, imputedFromMs: configuredMs };
+    c.estimatedLatencyMs = target;
+    const ev = evaluations.find((e) => e.modelId === c.modelId);
+    if (ev) {
+      ev.estimatedLatencyMs = target;
+      ev.latencyConfiguredMs = configuredMs;
+    }
+    raised.push(`${c.modelId} ${configuredMs} -> ${target} ms`);
+  }
+  if (raised.length > 0) {
+    notes.push(
+      `latency without history raised to the measured models' median (${Math.round(reference)} ms before health penalties, times the model's own) for ranking: ${raised.join(", ")}`,
+    );
+  }
 }
 
 /** Cooldown after the model's latest trip: doubles with each failed probe, up to maxCooldownMs. */

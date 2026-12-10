@@ -49,8 +49,13 @@ const modelRoutingSchema = z
   .object({
     /** Provisional tier; maps to tierScores. A heuristic prior, not measured correctness. */
     tier: z.string().min(1).optional(),
-    /** Latency used until enough historical observations exist. */
+    /**
+     * Latency used until enough historical observations exist, for a small prompt: the
+     * prompt-size term (fallbackPerInputTokenMs x input tokens) is added to it.
+     */
     fallbackLatencyMs: z.number().positive().optional(),
+    /** Per-input-token time added to fallbackLatencyMs (prefill). Default: see defaultFallbackPerInputTokenMs. */
+    fallbackPerInputTokenMs: z.number().nonnegative().optional(),
     /**
      * Operator-declared relative cost per token (unitless, compared only between models),
      * for models without verified pricing. A declared proxy, never a price: the cheapest
@@ -402,6 +407,15 @@ export const routingConfigSchema = z
       .prefault({}),
 
     defaultFallbackLatencyMs: z.number().positive().default(8_000),
+    /**
+     * Prefill time per input token added to a model's configured fallback latency, so an
+     * estimate without history grows with the prompt like a measured one does (R-39). Used
+     * when the model sets no fallbackPerInputTokenMs and no model with history has a
+     * prompt-size fit (otherwise the median of the measured slopes is used). 0.1 ms/token:
+     * the 2026-12-06 OpenCode validation on NIM averaged 2.2 s to first token at about
+     * 17.6K input tokens.
+     */
+    defaultFallbackPerInputTokenMs: z.number().nonnegative().default(0.1),
     models: z.record(z.string(), modelRoutingSchema).default({}),
 
     // ---- Phase 3: session-aware routing ----

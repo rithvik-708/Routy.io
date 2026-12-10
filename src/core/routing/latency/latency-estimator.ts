@@ -12,7 +12,8 @@ export type HealthLevel = "healthy" | "degraded" | "down";
  *                   it, else its median TTFT. The prompt size is clamped to the range the
  *                   fit was made on: no extrapolation to prompts far larger than observed.
  *   historical_p50: median latency (when throughput data is missing)
- *   config_fallback: configured per-model or default value (insufficient history)
+ *   config_fallback: configured per-model or default value (insufficient history), plus a
+ *                   prompt-size term: fallbackPerInputTokenMs x input tokens (R-39).
  * A degraded or down model/provider gets a configured penalty factor.
  */
 /** Whether a model's stats would give a historical estimate, and with it a prompt-size fit. */
@@ -32,6 +33,12 @@ export function estimateLatency(opts: {
    * Default true.
    */
   useInputFit?: boolean;
+  /**
+   * config_fallback: per-input-token time when the model configures none (the generator
+   * passes the median measured slope, else the configured default). Default: the config's
+   * defaultFallbackPerInputTokenMs.
+   */
+  fallbackPerInputTokenMs?: number;
   stats: RoutingStatsSnapshot;
   minSamples: number;
   health: HealthLevel;
@@ -63,6 +70,28 @@ export function estimateLatency(opts: {
     }
     if (s.latencyP50Ms !== undefined) return done(s.latencyP50Ms, "historical_p50", s.sampleCount);
   }
-  const fallback = opts.cfg.models[opts.modelId]?.fallbackLatencyMs ?? opts.cfg.defaultFallbackLatencyMs;
+  const modelCfg = opts.cfg.models[opts.modelId];
+  const fallback = modelCfg?.fallbackLatencyMs ?? opts.cfg.defaultFallbackLatencyMs;
+  const perToken = modelCfg?.fallbackPerInputTokenMs ?? opts.fallbackPerInputTokenMs ?? opts.cfg.defaultFallbackPerInputTokenMs;
+  if (opts.inputTokens !== undefined && perToken > 0) {
+    const inputTermMs = perToken * Math.max(0, opts.inputTokens);
+    return done(fallback + inputTermMs, "config_fallback", s?.sampleCount ?? 0, inputTermMs);
+  }
   return done(fallback, "config_fallback", s?.sampleCount ?? 0);
+}
+
+/**
+ * The fallback prior's per-input-token time from measured models: the median slope of the
+ * prompt-size TTFT fits that have enough samples. Undefined when no model has one.
+ */
+export function pooledPerInputTokenMs(stats: RoutingStatsSnapshot, minSamples: number): number | undefined {
+  const slopes: number[] = [];
+  for (const s of stats.models.values()) {
+    const fit = s.ttftByInput;
+    if (fit && fit.sampleCount >= minSamples && fit.perInputTokenMs > 0) slopes.push(fit.perInputTokenMs);
+  }
+  if (slopes.length === 0) return undefined;
+  slopes.sort((a, b) => a - b);
+  const m = Math.floor(slopes.length / 2);
+  return slopes.length % 2 ? slopes[m]! : (slopes[m - 1]! + slopes[m]!) / 2;
 }
