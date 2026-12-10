@@ -74,6 +74,13 @@ export const envSchema = z
     // over the limit waits in a queue for up to PROVIDER_QUEUE_TIMEOUT_MS, then gets a 429 with
     // Retry-After. 0 = unlimited. NIM defaults follow the hosted free tier (40 requests/min).
     NVIDIA_NIM_MAX_RPM: intWithDefault(40, 0, 100_000),
+    /**
+     * What an upstream 429 limits: "model" (one model; routing may fall back to another model
+     * of the same provider) or "key" (every model of the provider). NIM's hosted catalogue
+     * limits per model; OpenAI's default here is the conservative "key".
+     */
+    NVIDIA_NIM_RATE_LIMIT_SCOPE: z.enum(["key", "model"]).default("model"),
+    OPENAI_RATE_LIMIT_SCOPE: z.enum(["key", "model"]).default("key"),
     NVIDIA_NIM_MAX_CONCURRENT: intWithDefault(8, 0, 10_000),
     OPENAI_MAX_RPM: intWithDefault(0, 0, 100_000),
     OPENAI_MAX_CONCURRENT: intWithDefault(0, 0, 10_000),

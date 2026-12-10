@@ -197,6 +197,13 @@ const DEFAULT_PROVIDER_MESSAGES: Record<ProviderErrorKind, string> = {
   cancelled: "The client disconnected before the request completed.",
 };
 
+/**
+ * What an upstream 429 limits:
+ * - "key": the provider's API key as a whole (every model behind it is limited);
+ * - "model": one model behind the key (its siblings can still be called).
+ */
+export type RateLimitScope = "key" | "model";
+
 export class ProviderError extends RoutyError {
   readonly kind: ProviderErrorKind;
   readonly providerId: string;
@@ -205,6 +212,8 @@ export class ProviderError extends RoutyError {
   readonly retryable: boolean;
   /** Seconds the provider asked us to wait (Retry-After), if provided. */
   readonly retryAfterSeconds: number | null;
+  /** rate_limit only: what the 429 limits ("key" when not stated). null for every other kind. */
+  readonly rateLimitScope: RateLimitScope | null;
 
   constructor(opts: {
     kind: ProviderErrorKind;
@@ -213,6 +222,8 @@ export class ProviderError extends RoutyError {
     /** Client-safe message. Must never contain secrets or raw upstream bodies. */
     message?: string;
     retryAfterSeconds?: number | null;
+    /** rate_limit only. Default "key": a limit of unknown scope is assumed to cover every model of the provider. */
+    rateLimitScope?: RateLimitScope;
     cause?: unknown;
   }) {
     const shape = PROVIDER_ERROR_SHAPE[opts.kind];
@@ -229,6 +240,7 @@ export class ProviderError extends RoutyError {
     this.upstreamStatus = opts.upstreamStatus ?? null;
     this.retryable = shape.retryable;
     this.retryAfterSeconds = opts.retryAfterSeconds ?? null;
+    this.rateLimitScope = opts.kind === "rate_limit" ? (opts.rateLimitScope ?? "key") : null;
   }
 }
 

@@ -175,6 +175,8 @@ export class RoutingService {
         ok: t.status === "success",
         errorCode: t.errorCode,
         disconnected: t.clientDisconnected,
+        // A key-wide 429 is not a failure of the model (R-43); a per-model one is.
+        keyRateLimited: t.errorCode === "provider_rate_limited" && t.rateLimitScope !== "model",
         latencyMs: t.latencyMs,
         inputTokens: t.usage.inputTokens,
         outputTokens: t.usage.outputTokens,
@@ -540,7 +542,8 @@ export class RoutingService {
    */
   private observeFallbackFailures(steps: readonly FallbackStep[], category?: TaskCategory): void {
     for (const s of steps) {
-      // A 429 is per API key, not evidence about the model.
+      // A 429 of either scope is capacity, not reply reliability: success rates and health
+      // never count it (R-16). Per-model 429s act through fallback and the session (R-43).
       if (s.errorKind === "rate_limit") continue;
       const cutOff = s.errorCode === LENGTH_TRUNCATION_CODE;
       this.deps.stats.observe({
