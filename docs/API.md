@@ -325,7 +325,7 @@ All errors use one envelope:
 | 400 | `model_disabled` | Model exists but is disabled |
 | 400 | `invalid_routing_control` | `routing` block not allowed by policy, or invalid for this model (e.g. a strategy with an explicit model) |
 | 400 | `no_eligible_model` | Automatic routing: no model satisfies the hard requirements (type `routing_error`) |
-| 400 | `strategy_unavailable` | The requested routing strategy has nothing to rank by, e.g. `cheapest` when no eligible model has a verified price or a declared `relativeCost` (type `routing_error`, param `routing.strategy`). Nothing is executed |
+| 400 | `strategy_unavailable` | The requested routing strategy has nothing to rank by, e.g. `cheapest` when no eligible model has a verified price or a declared `relativeCost` (the shipped config declares tier placeholders, so it does not happen there) (type `routing_error`, param `routing.strategy`). Nothing is executed |
 | 503 | `no_available_model` | Automatic routing: every candidate was excluded by health or configuration (type `routing_error`) |
 | 503 | `analytics_unavailable` | Analytics need the PostgreSQL telemetry sink |
 | 503 | `server_shutting_down` | Routy is shutting down and ended the request after its drain period. In a stream this arrives as the final in-band error event. Retry it |

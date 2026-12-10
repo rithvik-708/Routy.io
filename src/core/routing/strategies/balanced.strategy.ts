@@ -13,10 +13,14 @@ import { NoEligibleCandidatesError, safeOrder, tieBreak, type RoutingStrategy } 
  *
  * - quality is on [0,1] already (pass rate / tier prior), so it is used as is.
  * - cost and latency are min-max normalised over the eligible set.
- * - unknown cost: when some candidates have known cost, an unknown-cost candidate
- *   gets the neutral midpoint plus a configured penalty (prefers verified prices
- *   when other factors are comparable). When NO candidate has known cost the cost
- *   term is dropped for everyone and that is recorded.
+ * - cost basis, the best the eligible set offers (as for the cheapest strategy):
+ *   1. verified pricing: estimated USD;
+ *   2. otherwise the operator-declared relative cost (routing config
+ *      `models.<id>.relativeCost`) times the request's estimated tokens: a proxy, never
+ *      reported as money (R-44);
+ *   3. otherwise the cost term is dropped for everyone, and that is recorded.
+ *   On either basis, a candidate without a value gets the neutral midpoint plus a
+ *   configured penalty (prefers known costs when other factors are comparable).
  * - unknown quality: imputed as the minimum quality among candidates that have one
  *   (conservative, never a maximum). If no candidate has quality data the safe
  *   order is used instead.
@@ -55,7 +59,11 @@ export class BalancedStrategy implements RoutingStrategy {
     const phaseMult = request.analysis.phase?.qualityMultiplier ?? 1;
     const qMult = this.cfg.complexityQualityMultiplier[level] * phaseMult;
 
-    const known = candidates.filter((c) => c.cost.known).map((c) => c.cost.expectedUsd!);
+    const basis = costBasis(candidates);
+    const known = candidates.flatMap((c) => {
+      const v = basis.valueOf(c);
+      return v === undefined ? [] : [v];
+    });
     const costMin = known.length ? Math.min(...known) : 0;
     const costMax = known.length ? Math.max(...known) : 0;
     const lats = candidates.map((c) => c.latency.expectedMs);
@@ -64,8 +72,14 @@ export class BalancedStrategy implements RoutingStrategy {
     const norm = (v: number, lo: number, hi: number) => (hi > lo ? (v - lo) / (hi - lo) : 0);
     const preferred = new Set(request.constraints.preferredProviderIds ?? []);
 
-    if (known.length === 0) reasons.push("no eligible candidate has verified pricing: cost term dropped for all candidates");
-    else if (known.length < candidates.length) reasons.push(`unknown-cost candidates get a neutral cost term plus a ${this.unknownCostPenalty} penalty`);
+    if (known.length === 0) {
+      reasons.push("no eligible candidate has verified pricing or a declared relative cost: cost term dropped for all candidates");
+    } else {
+      if (basis.kind === "relative_cost") {
+        reasons.push("no eligible candidate has verified pricing: cost term uses the operator-declared relative cost (a proxy, not a price)");
+      }
+      if (known.length < candidates.length) reasons.push(`unknown-cost candidates get a neutral cost term plus a ${this.unknownCostPenalty} penalty`);
+    }
     reasons.push(`complexity '${level}' scales the quality weight by ${this.cfg.complexityQualityMultiplier[level]}`);
     if (phaseMult !== 1) reasons.push(`task phase '${request.analysis.phase?.phase}' scales the quality weight by ${phaseMult}`);
 
@@ -85,8 +99,9 @@ export class BalancedStrategy implements RoutingStrategy {
         preferredProviderBonus: preferred.has(c.providerId) ? this.cfg.preferredProviderBonus : 0,
       };
       if (known.length > 0) {
-        if (c.cost.known) {
-          components.costNorm = norm(c.cost.expectedUsd!, costMin, costMax);
+        const value = basis.valueOf(c);
+        if (value !== undefined) {
+          components.costNorm = norm(value, costMin, costMax);
           components.costTerm = this.cfg.costWeight * components.costNorm;
         } else {
           components.costTerm = this.cfg.costWeight * 0.5;
@@ -126,3 +141,14 @@ export class BalancedStrategy implements RoutingStrategy {
 }
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
+
+/**
+ * What the cost term compares: verified USD when any candidate has a price; else the
+ * declared relative-cost units when any candidate has one; else nothing (term dropped).
+ * Never mixed: USD and proxy units are not comparable.
+ */
+function costBasis(candidates: ModelCandidate[]): { kind: "usd" | "relative_cost" | "none"; valueOf: (c: ModelCandidate) => number | undefined } {
+  if (candidates.some((c) => c.cost.known)) return { kind: "usd", valueOf: (c) => (c.cost.known ? c.cost.expectedUsd! : undefined) };
+  if (candidates.some((c) => c.costProxy)) return { kind: "relative_cost", valueOf: (c) => c.costProxy?.units };
+  return { kind: "none", valueOf: () => undefined };
+}

@@ -109,6 +109,27 @@ function validateRouting(cfg: RoutingConfig, models: ModelRegistry, predictor: R
   for (const id of Object.keys(cfg.models)) {
     if (!models.find(id)) logger.warn({ model: id }, "routing config references an unknown model");
   }
+  warnIfBalancedHasNoCostSignal(cfg, models, logger);
+}
+
+/**
+ * Balanced routing without any cost signal ranks on quality, latency and reliability
+ * only, so `auto` tends to send every request (one-word answers included) to the
+ * best-quality model (R-44). Not an error: it is a valid configuration, but rarely the
+ * intended one.
+ */
+export function warnIfBalancedHasNoCostSignal(cfg: RoutingConfig, models: ModelRegistry, logger: Logger): void {
+  if (!cfg.enabled) return;
+  const balancedReachable = cfg.defaultStrategy === "balanced" || (cfg.policy.allowClientStrategy && cfg.policy.allowedStrategies.includes("balanced"));
+  if (!balancedReachable) return;
+  const enabled = models.listAll().filter((m) => m.enabled);
+  if (enabled.length < 2) return;
+  const withCost = enabled.filter((m) => m.pricing !== null || cfg.models[m.id]?.relativeCost !== undefined);
+  if (withCost.length > 0) return;
+  logger.warn(
+    { models: enabled.map((m) => m.id) },
+    "balanced routing has no cost signal: no enabled model has verified pricing (config/models.json) or a declared relativeCost (routing config models.<id>.relativeCost), so its cost term is dropped and cheap requests are not steered to cheaper models",
+  );
 }
 
 export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
