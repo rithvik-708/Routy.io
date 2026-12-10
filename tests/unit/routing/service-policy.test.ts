@@ -247,8 +247,10 @@ describe("pre-response fallback", () => {
     expect(isFallbackEligible(new ProviderError({ kind: "cancelled", providerId: "p1" }), m("a"), m("b"))).toBe(false);
     expect(isFallbackEligible(new ProviderError({ kind: "auth", providerId: "p1" }), m("a"), m("b"))).toBe(false);
     expect(isFallbackEligible(new ProviderError({ kind: "auth", providerId: "p1" }), m("a"), m("b", "p2"))).toBe(true);
-    // A 429 is per API key: never retried on a sibling model of the same provider (R-16).
+    // A key-wide 429 (the default scope): never retried on a sibling model of the same provider (R-16).
     expect(isFallbackEligible(new ProviderError({ kind: "rate_limit", providerId: "p1" }), m("a"), m("b"))).toBe(false);
+    // A per-model 429 leaves the siblings callable (R-43).
+    expect(isFallbackEligible(new ProviderError({ kind: "rate_limit", providerId: "p1", rateLimitScope: "model" }), m("a"), m("b"))).toBe(true);
     expect(isFallbackEligible(new ProviderError({ kind: "rate_limit", providerId: "p1" }), m("a"), m("b", "p2"))).toBe(true);
     expect(isFallbackEligible(new Error("bug"), m("a"), m("b"))).toBe(false);
   });
