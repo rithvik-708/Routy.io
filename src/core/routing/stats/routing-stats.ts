@@ -116,8 +116,10 @@ export const TTFT_FIT_MIN_SPREAD_TOKENS = 1_000;
 
 /**
  * Provider-attributable error codes (client errors and cancellations are excluded).
- * provider_rate_limited is not one: a 429 is per API key, says nothing about the model,
- * and must not lower its success rate.
+ * provider_rate_limited is not one: a 429 (of either rateLimitScope) says the call was not
+ * admitted, not that the model's replies fail, and must not lower its success rate. A
+ * per-model 429 is acted on where it can help: same-provider fallback within the request,
+ * and the session's consecutive-failure count (R-43).
  */
 export const PROVIDER_FAILURE_CODES: ReadonlySet<string> = new Set([
   "provider_timeout",

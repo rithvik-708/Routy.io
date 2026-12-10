@@ -131,6 +131,7 @@ export class InferenceTracker {
       upstreamStatus: this.upstreamStatus,
       errorCode: err?.code ?? null,
       errorType: err?.type ?? null,
+      rateLimitScope: err instanceof ProviderError ? err.rateLimitScope : null,
       finishReason: this.finishReason,
       toolCallCount: this.toolCallCount,
       clientDisconnected,

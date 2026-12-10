@@ -4,6 +4,7 @@ import { pino } from "pino";
 import type { DatabaseHandle } from "../database/client.js";
 import { inferenceRequests, type NewInferenceRequestRow } from "../database/schema.js";
 import type { CostStatus } from "../pricing/cost-calculator.js";
+import type { RateLimitScope } from "../utils/errors.js";
 import { BatchWriter, type BatchWriterOptions } from "./batch-writer.js";
 import type { Logger } from "./logger.js";
 
@@ -21,6 +22,11 @@ export interface RequestTelemetry {
   upstreamStatus: number | null;
   errorCode: string | null;
   errorType: string | null;
+  /**
+   * A 429 only: what it limited (see RateLimitScope). In memory only, for session routing;
+   * not persisted. Optional: absent on records built before it existed.
+   */
+  rateLimitScope?: RateLimitScope | null;
   finishReason: FinishReason | null;
   toolCallCount: number;
   clientDisconnected: boolean;

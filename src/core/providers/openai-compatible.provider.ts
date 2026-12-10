@@ -11,7 +11,7 @@ import type {
   ToolChoice,
 } from "../inference/inference.types.js";
 import { UNAVAILABLE_USAGE } from "../inference/inference.types.js";
-import { ProviderError, sanitizeUpstreamText, type ProviderErrorKind } from "../../utils/errors.js";
+import { ProviderError, sanitizeUpstreamText, type ProviderErrorKind, type RateLimitScope } from "../../utils/errors.js";
 import { SseParser } from "../streaming/stream-parser.js";
 import type { LLMProvider, ProviderCallOptions, ProviderHealth } from "./provider.interface.js";
 import { LimiterRejected, ProviderLimiter, type ProviderLimits } from "./provider-limiter.js";
@@ -38,6 +38,13 @@ export interface OpenAICompatibleConfig {
   fetchImpl?: typeof fetch;
   /** Rate and concurrency limits toward this provider (one API key). Unset = unlimited. */
   limits?: ProviderLimits;
+  /**
+   * What an upstream 429 from this provider limits. "key" (default): the whole API key, so
+   * the provider limiter pauses every call for the Retry-After and routing never falls back
+   * to a sibling model of this provider. "model": only the model that answered 429; its
+   * siblings stay callable (fallback may use them, the limiter does not pause).
+   */
+  rateLimitScope?: RateLimitScope;
 }
 
 // ---- Upstream wire schemas (permissive: unknown fields are ignored) ------------
@@ -309,6 +316,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
       supportsStreamUsage: cfg.supportsStreamUsage ?? true,
       maxTokensField: cfg.maxTokensField ?? "max_tokens",
       headers: cfg.headers ?? {},
+      rateLimitScope: cfg.rateLimitScope ?? "key",
     };
     this.fetchImpl = cfg.fetchImpl ?? fetch;
     const limiter = cfg.limits ? new ProviderLimiter(cfg.limits) : null;
@@ -329,6 +337,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
         throw new ProviderError({
           kind: "rate_limit",
           providerId: this.id,
+          // Routy's own queue for this provider: it holds every model of the provider.
+          rateLimitScope: "key",
           retryAfterSeconds: err.retryAfterSeconds,
           message: `Routy is holding requests to provider '${this.id}' to stay within its rate limit, and this one waited too long. Retry later.`,
         });
@@ -618,7 +628,11 @@ export class OpenAICompatibleProvider implements LLMProvider {
     const upstreamMsg = extractUpstreamMessage(body);
     const kind = this.classifyStatus(res.status);
     const base = { providerId: this.id, upstreamStatus: res.status, retryAfterSeconds: retryAfterSeconds(res.headers) };
-    if (kind === "rate_limit") this.limiter?.noteRateLimited(base.retryAfterSeconds);
+    if (kind === "rate_limit") {
+      // A per-model limit must not pause the provider's other models.
+      if (this.cfg.rateLimitScope === "key") this.limiter?.noteRateLimited(base.retryAfterSeconds);
+      return new ProviderError({ ...base, kind, rateLimitScope: this.cfg.rateLimitScope });
+    }
     switch (kind) {
       case "invalid_request":
         // Upstream validation messages describe the client's request (e.g. context

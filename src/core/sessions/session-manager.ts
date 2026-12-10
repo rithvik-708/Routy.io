@@ -51,6 +51,8 @@ export interface TurnRecord {
   ok: boolean;
   errorCode: string | null;
   disconnected: boolean;
+  /** See SessionTurn.keyRateLimited. */
+  keyRateLimited?: boolean;
   latencyMs: number;
   inputTokens: number | null;
   outputTokens: number | null;
@@ -420,6 +422,7 @@ export class SessionManager {
       ok: t.ok,
       errorCode: t.errorCode,
       disconnected: t.disconnected,
+      ...(t.keyRateLimited ? { keyRateLimited: true } : {}),
       latencyMs: t.latencyMs,
       outputTokens: t.outputTokens,
       toolCalls: t.toolCalls,

@@ -18,7 +18,10 @@ export interface SessionRoutingContext {
   turnsOnCurrentModel: number;
   /** Requests since the last switch (excluding this one); null if never switched. */
   turnsSinceSwitch: number | null;
-  /** Consecutive most-recent failures of the current model in this session (disconnects excluded). */
+  /**
+   * Consecutive most-recent failures of the current model in this session. Disconnects and
+   * key-wide 429s are skipped: neither says anything about the model.
+   */
   consecutiveFailuresCurrent: number;
   /** Latencies (ms) of the most recent finished turns on the current model, oldest first. */
   recentLatenciesCurrentMs: number[];
@@ -65,7 +68,7 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
   let consecutive = 0;
   for (let i = recent.length - 1; i >= 0; i--) {
     const t = recent[i]!;
-    if (t.disconnected || t.model !== current) continue;
+    if (t.disconnected || t.keyRateLimited || t.model !== current) continue;
     if (t.ok) break;
     consecutive++;
   }

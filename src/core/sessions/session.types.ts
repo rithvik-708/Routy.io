@@ -40,6 +40,12 @@ export interface SessionTurn {
   errorCode: string | null;
   /** Client went away; never counted as a model failure. */
   disconnected: boolean;
+  /**
+   * Failed with a 429 that limits the provider's whole API key (rateLimitScope "key"): says
+   * nothing about the model, so it is not counted as one of its failures (R-43). A per-model
+   * 429 is a failure of that model. Optional: absent in rows written before this field existed.
+   */
+  keyRateLimited?: boolean;
   latencyMs: number;
   outputTokens: number | null;
   toolCalls: number;
