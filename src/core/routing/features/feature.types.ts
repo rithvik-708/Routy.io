@@ -15,6 +15,15 @@ export interface RequestFeatures {
   messageCount: number;
   totalChars: number;
   estimatedInputTokens: TokenEstimate;
+  /**
+   * Estimated tokens of the conversation itself: user, assistant and tool messages. Tool
+   * schemas never count, and on a request that carries tools (an agent) neither does the
+   * system prompt: that is the agent's own harness (OpenCode's is about 17K tokens with its
+   * tool schemas), the same on every task. Without tools a system message may hold the
+   * document to work on, so it counts. Drives long_context and the input-size complexity
+   * terms (R-42); estimatedInputTokens (cost, latency, context window) still counts all.
+   */
+  conversationTokens: number;
   systemChars: number;
   userChars: number;
   assistantChars: number;

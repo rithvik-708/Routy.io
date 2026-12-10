@@ -45,6 +45,11 @@ export function extractFeatures(req: RoutingRequest, cfg: RoutingConfig["feature
 
   const inputChars = ctx.totalChars + tools.toolSchemaChars;
   const estimatedTokens = Math.ceil(inputChars / cfg.charsPerToken) + TOKENS_PER_MESSAGE * ctx.messageCount;
+  // R-42: an agent's system prompt and tool schemas are its harness, not the task.
+  const harnessSystem = tools.toolDefinitionCount > 0;
+  const conversationChars = ctx.totalChars - (harnessSystem ? ctx.systemChars : 0);
+  const conversationMessages = ctx.messageCount - (harnessSystem ? ctx.systemMessages : 0);
+  const conversationTokens = Math.ceil(conversationChars / cfg.charsPerToken) + TOKENS_PER_MESSAGE * conversationMessages;
   const structuredOutputRequired =
     t.structuredOutputRequired || req.responseFormat === "json_object" || req.responseFormat === "json_schema";
 
@@ -52,6 +57,7 @@ export function extractFeatures(req: RoutingRequest, cfg: RoutingConfig["feature
     messageCount: ctx.messageCount,
     totalChars: ctx.totalChars,
     estimatedInputTokens: { value: estimatedTokens, method: "heuristic_chars_per_token", charsPerToken: cfg.charsPerToken },
+    conversationTokens,
     systemChars: ctx.systemChars,
     userChars: ctx.userChars,
     assistantChars: ctx.assistantChars,
@@ -66,7 +72,7 @@ export function extractFeatures(req: RoutingRequest, cfg: RoutingConfig["feature
     hasToolOutputs: ctx.hasToolOutputs,
     containsCode,
     codeBlockCount,
-    longContext: estimatedTokens >= cfg.longContextTokens,
+    longContext: conversationTokens >= cfg.longContextTokens,
     containsStructuredData,
 
     toolsAvailable: tools.toolsAvailable,
