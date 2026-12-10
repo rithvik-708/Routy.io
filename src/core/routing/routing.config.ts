@@ -264,6 +264,15 @@ export const routingConfigSchema = z
          * max_tokens is never changed.
          */
         onTruncation: z.boolean().default(true),
+        /**
+         * Streaming agent turns (the request carries tools) while another model can still be
+         * tried: reasoning deltas are held back, not sent, until the first content or
+         * tool-call delta, so a stall or a reasoning-only cut-off before that point can still
+         * fall back (R-40). A reply that has only reasoned for this long is abandoned and the
+         * next model tried: a per-turn cap on reasoning without output. 0 sends reasoning at
+         * once, as before (no hold, no cap).
+         */
+        reasoningHoldMs: z.number().int().nonnegative().default(120_000),
       })
       .strict()
       .prefault({}),
