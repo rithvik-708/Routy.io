@@ -54,6 +54,9 @@ export function estimateComplexity(f: RequestFeatures, cfg: RoutingConfig["compl
   if (f.advancedTopic) add(w.advancedTopic, "advanced engineering topic");
   if (f.subtaskCount > 1) add(Math.min(w.maxSubtaskContribution, (f.subtaskCount - 1) * w.perExtraSubtask), `${f.subtaskCount} subtasks`);
   if (f.priorToolCalls > 0) add(w.priorToolCalls, `${f.priorToolCalls} prior tool calls`);
+  // What the agent reads, not how the request is worded: a spec counts through the
+  // conversation size below, a failing test run here (R-41).
+  if (f.toolOutputFailingTests) add(w.toolOutputFailingTests, "tool output reports failing tests");
   if (f.structuredOutputRequired) add(w.structuredOutput, "structured output constraint");
   const tokens = f.conversationTokens;
   if (tokens > 32_000) add(w.inputOver32kTokens, "conversation > 32k estimated tokens");

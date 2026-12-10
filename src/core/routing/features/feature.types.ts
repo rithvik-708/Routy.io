@@ -75,6 +75,17 @@ export interface RequestFeatures {
   strictOutputFormat: boolean;
   shortRequest: boolean;
 
+  /**
+   * The latest tool results (since the last assistant message that called tools) report
+   * failing tests: what the agent reads says the task is not done yet (R-41).
+   */
+  toolOutputFailingTests: boolean;
+  /**
+   * The latest user message was a bare continuation ("continue"), so the task signals were
+   * read from the first user message instead (R-41).
+   */
+  taskFromFirstUserMessage: boolean;
+
   /** True when pattern scanning saw only part of the text (head + tail). */
   scanTruncated: boolean;
 }

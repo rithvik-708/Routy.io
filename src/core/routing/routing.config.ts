@@ -36,6 +36,8 @@ const complexityWeightsSchema = z
     priorToolCalls: z.number().default(0.5),
     structuredOutput: z.number().default(0.5),
     fileReferences: z.number().default(0.75),
+    /** The latest tool results report failing tests (R-41). */
+    toolOutputFailingTests: z.number().default(0.75),
     inputOver2kTokens: z.number().default(0.5),
     inputOver8kTokens: z.number().default(1.5),
     inputOver32kTokens: z.number().default(2.5),
