@@ -17,6 +17,15 @@ export interface SseWriterOptions {
 const DEFAULT_STALL_MS = 60_000;
 
 /**
+ * One SSE event. `event` names it (Anthropic Messages and OpenAI Responses streams name every
+ * event; Chat Completions sends unnamed `data:` events only).
+ */
+export interface SseFrame {
+  event?: string;
+  data: object | string;
+}
+
+/**
  * Minimal SSE writer over a raw Node response. Respects backpressure and never
  * throws after the client has gone away.
  *
@@ -60,9 +69,15 @@ export class SseWriter {
   }
 
   /** Queue one `data:` event. Resolves when the socket can take more data. */
-  async send(payload: object | string): Promise<void> {
+  send(payload: object | string): Promise<void> {
+    return this.sendFrame({ data: payload });
+  }
+
+  /** Queue one event, named when `frame.event` is set. Resolves when the socket can take more data. */
+  async sendFrame(frame: SseFrame): Promise<void> {
     if (this.isClosed) return;
-    this.buffer += `data: ${typeof payload === "string" ? payload : JSON.stringify(payload)}\n\n`;
+    const data = typeof frame.data === "string" ? frame.data : JSON.stringify(frame.data);
+    this.buffer += frame.event === undefined ? `data: ${data}\n\n` : `event: ${frame.event}\ndata: ${data}\n\n`;
     if (this.buffer.length >= FLUSH_BYTES) this.flush();
     else if (!this.scheduled) {
       this.scheduled = true;
