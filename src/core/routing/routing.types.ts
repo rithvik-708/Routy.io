@@ -146,6 +146,11 @@ export interface LatencyEstimate {
   inputTermMs?: number;
   /** Multiplier applied for degraded/down health (1 = none). */
   healthPenaltyFactor: number;
+  /**
+   * The model's median whole-request latency from its history, without the health penalty
+   * and independent of this request's size. Absent without enough history.
+   */
+  typicalTurnMs?: number;
 }
 
 export interface QualityEstimate {

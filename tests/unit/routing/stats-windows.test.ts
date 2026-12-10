@@ -31,4 +31,15 @@ describe("recent and long stats windows (D-25)", () => {
     s.observe(obs({ success: false, providerFailure: true }));
     expect(s.snapshot().models.get("m")!.successRate).toBe(0.8);
   });
+
+  it("a model with too few recent calls keeps its success rate and latency from the long window", () => {
+    const s = new InMemoryRoutingStats(500, 168, { recentWindowHours: 6, minSamples: 5 });
+    // 3 calls in the last 6 h, all failed; 40 failures over the week before.
+    for (let i = 0; i < 40; i++) s.observe(obs({ success: false, providerFailure: true, latencyMs: 30_000, timestamp: Date.now() - 50 * H }));
+    for (let i = 0; i < 3; i++) s.observe(obs({ success: false, providerFailure: true, latencyMs: 30_000 }));
+    const m = s.snapshot().models.get("m")!;
+    expect(m.sampleCount).toBe(43);
+    expect(m.successRate).toBe(0);
+  });
 });
+

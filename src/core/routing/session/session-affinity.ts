@@ -233,14 +233,18 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
   }
 
   // Absolute limit (request, then session config); otherwise a multiple of the current
-  // model's expected latency from its own history, so a session does not stay on a model
-  // that has become much slower than usual without the client having to set a limit.
+  // model's typical turn latency from its own history, so a session does not stay on a model
+  // that has become much slower than usual without the client having to set a limit. The
+  // base is the model's median turn, not this request's estimate: a small max_tokens on the
+  // next request must not shrink the limit the earlier turns are judged against.
   const absoluteLimit = input.request.constraints.maxLatencyMs ?? ctx.maxTurnLatencyMs ?? sw.maxTurnLatencyMs;
   const curLatency = cands.get(cur)?.latency;
+  const relativeBase =
+    curLatency && curLatency.source !== "config_fallback" ? (curLatency.typicalTurnMs ?? curLatency.expectedMs / (curLatency.healthPenaltyFactor || 1)) : undefined;
+  const scaledLimit = relativeBase !== undefined ? Math.round(relativeBase * sw.relativeTurnLatencyFactor) : undefined;
   const relativeLimit =
-    absoluteLimit === undefined && sw.relativeTurnLatencyFactor > 0 && curLatency && curLatency.source !== "config_fallback"
-      ? Math.max(sw.relativeTurnLatencyFloorMs, Math.round((curLatency.expectedMs / (curLatency.healthPenaltyFactor || 1)) * sw.relativeTurnLatencyFactor))
-      : undefined;
+    absoluteLimit === undefined && sw.relativeTurnLatencyFactor > 0 && scaledLimit !== undefined ? Math.max(sw.relativeTurnLatencyFloorMs, scaledLimit) : undefined;
+  const limitIsFloor = relativeLimit !== undefined && scaledLimit !== undefined && scaledLimit < sw.relativeTurnLatencyFloorMs;
   const latencyLimit = absoluteLimit ?? relativeLimit;
   if (latencyLimit !== undefined && ctx.recentLatenciesCurrentMs.length >= sw.latencyBreachTurns) {
     const lastN = ctx.recentLatenciesCurrentMs.slice(-sw.latencyBreachTurns);
@@ -256,7 +260,7 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
           action: "switch",
           selectedModel: fasterAlt.modelId,
           reasonCode: "latency_exceeded",
-          explanation: `${cur} exceeded the ${latencyLimit} ms turn latency limit${absoluteLimit === undefined ? ` (${sw.relativeTurnLatencyFactor}x its expected latency)` : ""} on its last ${sw.latencyBreachTurns} turns (${lastN.join(", ")} ms); switched to ${fasterAlt.modelId} (estimated ${cands.get(fasterAlt.modelId)?.latency.expectedMs} ms vs ${curEst ?? altEst} ms)`,
+          explanation: `${cur} exceeded the ${latencyLimit} ms turn latency limit${absoluteLimit === undefined ? (limitIsFloor ? " (the relative limit's floor)" : ` (${sw.relativeTurnLatencyFactor}x its typical turn latency)`) : ""} on its last ${sw.latencyBreachTurns} turns (${lastN.join(", ")} ms); switched to ${fasterAlt.modelId} (estimated ${cands.get(fasterAlt.modelId)?.latency.expectedMs} ms vs ${curEst ?? altEst} ms)`,
           commit: true,
         },
         moveToFront(ranking, fasterAlt.modelId),

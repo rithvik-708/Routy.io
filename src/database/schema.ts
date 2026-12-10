@@ -155,12 +155,20 @@ export const routingDecisions = pgTable(
      * orders by this. NULL outside sessions and when the session store was unavailable.
      */
     sessionRequestNumber: integer("session_request_number"),
+    /**
+     * When the session (this incarnation of the id) was created. Request numbers restart at 1
+     * when an id is reused after its session row was deleted, so the decisions endpoint
+     * orders by (session_started_at, session_request_number, id). NULL outside sessions, and
+     * in rows written before this column existed (those list first).
+     */
+    sessionStartedAt: timestamp("session_started_at", { withTimezone: true, mode: "date" }),
 
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("routing_decisions_decision_id_uq").on(t.decisionId),
-    index("routing_decisions_session_request_idx").on(t.sessionId, t.sessionRequestNumber, t.id),
+    // Matches the decisions endpoint's order exactly, so a page is an index walk, not a sort.
+    index("routing_decisions_session_order_idx").on(t.sessionId, t.sessionStartedAt.asc().nullsFirst(), t.sessionRequestNumber.asc().nullsLast(), t.id),
     index("routing_decisions_request_id_idx").on(t.requestId),
     index("routing_decisions_created_at_idx").on(t.createdAt),
     index("routing_decisions_mode_created_idx").on(t.mode, t.createdAt),

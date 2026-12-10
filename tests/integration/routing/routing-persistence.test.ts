@@ -169,25 +169,46 @@ describe.skipIf(!url)("routing telemetry persistence and analytics (PostgreSQL)"
               'usage_unavailable', now(), now() - make_interval(hours => ${hoursAgo}), true)`;
     for (let i = 0; i < 5; i++) await row(`old-fail-${i}`, "error", "provider_unavailable", 10);
     for (let i = 0; i < 5; i++) await row(`ok-${i}`, "success", null, 0);
+    for (let i = 0; i < 2; i++) await row(`old-ok-${i}`, "success", null, 10);
 
     const recent = new PostgresRoutingStats(db, pino({ level: "silent" }), { windowHours: 168, recentWindowHours: 6, refreshMs: 60_000 });
     await recent.refresh();
     expect(recent.snapshot().models.get("w-model")).toMatchObject({ sampleCount: 5, successRate: 1 });
     expect(recent.snapshot()).toMatchObject({ windowHours: 168, recentWindowHours: 6 });
     // The 10-hour-old successes still count for the long-window cut-off rate.
-    expect(recent.snapshot().models.get("w-model")!.truncation).toMatchObject({ sampleCount: 5 });
+    expect(recent.snapshot().models.get("w-model")!.truncation).toMatchObject({ sampleCount: 7 });
 
     const wide = new PostgresRoutingStats(db, pino({ level: "silent" }), { windowHours: 168, recentWindowHours: 24, refreshMs: 60_000 });
     await wide.refresh();
-    expect(wide.snapshot().models.get("w-model")).toMatchObject({ sampleCount: 10, successRate: 0.5 });
+    expect(wide.snapshot().models.get("w-model")).toMatchObject({ sampleCount: 12, successRate: 7 / 12 });
 
     // The timer recomputes the recent part every time, the long part only when it is due.
     await row("ok-late", "success", null, 0);
     await (recent as unknown as { tick(): Promise<void> }).tick();
     expect(recent.snapshot().models.get("w-model")!.sampleCount).toBe(6);
-    expect(recent.snapshot().models.get("w-model")!.truncation).toMatchObject({ sampleCount: 5 });
+    expect(recent.snapshot().models.get("w-model")!.truncation).toMatchObject({ sampleCount: 7 });
     await recent.stop();
     await wide.stop();
+  });
+
+  it("keeps the long window's reliability for a model with too few recent calls, and counts fallback steps without an errorCode (D-25)", async () => {
+    await db.sql`truncate table inference_requests, routing_decisions`;
+    for (let i = 0; i < 20; i++) {
+      await db.sql`
+        insert into inference_requests (request_id, requested_model, resolved_model, provider_id, streaming, status, http_status, error_code,
+                                        usage_source, latency_ms, cost_status, started_at, created_at)
+        values (${`lt-${i}`}, 'm', 'rare-model', 'p', false, 'error', 503, 'provider_unavailable', 'unavailable', 1000,
+                'usage_unavailable', now(), now() - make_interval(hours => ${i < 2 ? 0 : 30}))`;
+    }
+    // A fallback step written without an errorCode still counts as a failed attempt.
+    await db.sql`
+      insert into routing_decisions (decision_id, request_id, mode, strategy, inference_status, fallback_occurred, fallback_chain)
+      values ('fb-noerr', 'r-fb-noerr', 'intelligent', 'balanced', 'success', true, ${JSON.stringify([{ fromModel: "stepless-model", toModel: "x" }])}::jsonb)`;
+    const stats = new PostgresRoutingStats(db, pino({ level: "silent" }), { windowHours: 168, recentWindowHours: 6, refreshMs: 60_000, minSamples: 5 });
+    await stats.refresh();
+    expect(stats.snapshot().models.get("rare-model")).toMatchObject({ sampleCount: 20, successRate: 0 });
+    expect(stats.snapshot().models.get("stepless-model")).toMatchObject({ sampleCount: 1, successRate: 0 });
+    await stats.stop();
   });
 
   it("computes cut-off rates from telemetry, including replies discarded by the truncation fallback (issue #2)", async () => {

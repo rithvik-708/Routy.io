@@ -175,7 +175,7 @@ Routy stores no prompts, completions or tool output.
 | `GET /v1/analytics/sessions/summary?since&until` | Totals by status, average requests, duration and switches, failure rates, tokens, affinity, model, source and phase distributions. Monetary cost is not aggregated. |
 | `GET /v1/analytics/sessions?status&model&affinity&since&until&limit&cursor` | Keyset-paginated list (limit ≤ 100) |
 | `GET /v1/analytics/sessions/:sessionId` | Session state, model history, provider history, recent requests |
-| `GET /v1/analytics/sessions/:sessionId/decisions?limit&cursor` | The session's routing decisions in request order (`session_request_number`, not insertion order: decisions are written asynchronously), with session action and reason, phase and context |
+| `GET /v1/analytics/sessions/:sessionId/decisions?limit&cursor` | The session's routing decisions in request order (`session_started_at`, then `session_request_number`, not insertion order: decisions are written asynchronously, and an id reused after its session row was deleted numbers from 1 again), with session action and reason, phase and context |
 | `POST /v1/routing/session/explain` | Chat body plus session id. Dry run: shows the session context, the affinity outcome, and what request-level routing would have picked. Changes nothing. |
 
 Without PostgreSQL, the analytics endpoints return `503 analytics_unavailable`.

@@ -16,10 +16,15 @@ import type { Logger } from "./logger.js";
 
 const failureCodes = [...PROVIDER_FAILURE_CODES];
 
-type ModelRecentRow = { model: string; n: number; ok: number; avg_lat: number | null; p50: number | null; p95: number | null; ttft: number | null; tps: number | null; ttft_a: number | null; ttft_b: number | null; ttft_n: number };
+type ModelRecentRow = { model: string; n: number; ok: number; avg_lat: number | null; p50: number | null; p95: number | null; ttft: number | null; tps: number | null; ttft_a: number | null; ttft_b: number | null; ttft_n: number; ttft_min: number | null; ttft_max: number | null; ttft_o: number | null };
 
-/** Long-window part: per-model cut-off counts, output-token priors, per-category cut-off rates. */
+/**
+ * Long-window part: per-model cut-off counts, output-token priors, per-category cut-off rates,
+ * and the per-model reliability rows used for models with too few recent calls.
+ */
 interface LongStats {
+  modelRows: ModelRecentRow[];
+  fallbackFailures: Map<string, number>;
   cutOffByModel: Map<string, { agentOk: number; cutOff: number }>;
   discardedByModel: Map<string, number>;
   truncationByCategory: Map<string, TruncationStats>;
@@ -39,7 +44,21 @@ export interface PostgresRoutingStatsOptions {
   recentWindowHours?: number;
   /** How often the long-window part is recomputed (default 15 min). */
   longRefreshMs?: number;
+  /**
+   * A model with fewer recent calls than this takes its success rate and latency from the
+   * long window instead (low-traffic models would otherwise lose them). Default 5.
+   */
+  minSamples?: number;
 }
+
+const EMPTY_LONG: LongStats = {
+  modelRows: [],
+  fallbackFailures: new Map(),
+  cutOffByModel: new Map(),
+  discardedByModel: new Map(),
+  truncationByCategory: new Map(),
+  outputTokens: new Map(),
+};
 
 /**
  * Historical aggregates computed by a few grouped queries, on a timer off the request path.
@@ -50,7 +69,11 @@ export interface PostgresRoutingStatsOptions {
  *     and attempts that failed before a fallback;
  *   long (windowHours, every longRefreshMs): output-token priors and cut-off rates.
  * Each minute's refresh therefore scans only the recent window; the long scan runs a few
- * times an hour.
+ * times an hour. A model with fewer than minSamples recent calls takes its success rate and
+ * latency from the long window, so a rarely used model keeps its history.
+ *
+ * A failed long scan keeps the previous long part and is retried after
+ * min(longRefreshMs, 5 x refreshMs); the recent part still refreshes on every tick.
  */
 export class PostgresRoutingStats implements RoutingStatsSource {
   readonly name = "postgres";
@@ -59,8 +82,10 @@ export class PostgresRoutingStats implements RoutingStatsSource {
   private inFlight: Promise<void> | null = null;
   private long: LongStats | null = null;
   private longLoadedAt = 0;
+  private fullRequested = false;
   private readonly recentHours: number;
   private readonly longRefreshMs: number;
+  private readonly minSamples: number;
 
   constructor(
     private readonly handle: DatabaseHandle,
@@ -69,6 +94,7 @@ export class PostgresRoutingStats implements RoutingStatsSource {
   ) {
     this.recentHours = Math.min(opts.recentWindowHours ?? 6, opts.windowHours);
     this.longRefreshMs = opts.longRefreshMs ?? 900_000;
+    this.minSamples = opts.minSamples ?? 5;
   }
 
   snapshot(): RoutingStatsSnapshot {
@@ -91,9 +117,10 @@ export class PostgresRoutingStats implements RoutingStatsSource {
     await this.inFlight;
   }
 
-  /** Recompute everything now (startup, tests). */
-  refresh(): Promise<void> {
-    return this.run(true);
+  /** Recompute everything now (startup, tests). Waits for a running recent-only refresh, then runs a full one. */
+  async refresh(): Promise<void> {
+    this.fullRequested = true;
+    while (this.fullRequested) await this.run(true);
   }
 
   /** Timer: the recent part always, the long part when it is due. */
@@ -103,11 +130,20 @@ export class PostgresRoutingStats implements RoutingStatsSource {
 
   private run(withLong: boolean): Promise<void> {
     this.inFlight ??= (async () => {
-      if (withLong || !this.long) {
-        this.long = await this.loadLong();
-        this.longLoadedAt = Date.now();
+      const full = withLong || this.fullRequested || !this.long;
+      if (full) {
+        this.fullRequested = false;
+        try {
+          this.long = await this.loadLong();
+          this.longLoadedAt = Date.now();
+        } catch (err) {
+          // Keep the previous long part; the recent part still refreshes. Retry the long scan
+          // sooner than longRefreshMs, but not on every tick.
+          this.logger.warn({ err }, "routing stats: long-window refresh failed; keeping the previous one");
+          this.longLoadedAt = Date.now() - this.longRefreshMs + Math.min(this.longRefreshMs, 5 * this.opts.refreshMs);
+        }
       }
-      this.current = await this.loadRecent(this.long);
+      this.current = await this.loadRecent(this.long ?? EMPTY_LONG);
     })()
       .catch((err: unknown) => this.logger.warn({ err }, "routing stats refresh failed; keeping previous snapshot"))
       .finally(() => {
@@ -119,7 +155,9 @@ export class PostgresRoutingStats implements RoutingStatsSource {
   private async loadLong(): Promise<LongStats> {
     const secs = Math.round(this.opts.windowHours * 3600);
     const sql = this.handle.sql;
-    const [cutModelRows, outRows, cutRows, discardRows] = await Promise.all([
+    const [modelRows, fbRows, cutModelRows, outRows, cutRows, discardRows] = await Promise.all([
+      this.modelRows(secs),
+      this.fallbackFailureRows(secs),
       sql<Array<{ model: string; agent_ok: number; cut_off: number }>>`
       select resolved_model as model,
              -- cut-off replies (isCutOffReply); rows written before request_had_tools existed are NULL and not counted
@@ -176,6 +214,8 @@ export class PostgresRoutingStats implements RoutingStatsSource {
     const outputTokens = new Map<string, OutputTokenStats>();
     for (const r of outRows) outputTokens.set(outputKey(r.model, r.category), { sampleCount: r.n, p10: r.p10, p50: r.p50, p90: r.p90 });
     return {
+      modelRows,
+      fallbackFailures: new Map(fbRows.map((r) => [r.model, r.n])),
       cutOffByModel: new Map(cutModelRows.map((r) => [r.model, { agentOk: r.agent_ok, cutOff: r.cut_off }])),
       discardedByModel,
       truncationByCategory,
@@ -183,11 +223,9 @@ export class PostgresRoutingStats implements RoutingStatsSource {
     };
   }
 
-  private async loadRecent(long: LongStats): Promise<RoutingStatsSnapshot> {
-    const secs = Math.round(this.recentHours * 3600);
-    const sql = this.handle.sql;
-    const [modelRows, fbRows] = await Promise.all([
-      sql<ModelRecentRow[]>`
+  /** Per-model reliability and latency over the last `secs` seconds. */
+  private modelRows(secs: number) {
+    return this.handle.sql<ModelRecentRow[]>`
       select resolved_model as model,
              count(*)::int as n,
              count(*) filter (where status = 'success')::int as ok,
@@ -202,25 +240,50 @@ export class PostgresRoutingStats implements RoutingStatsSource {
              -- TTFT ~ a + b x prompt tokens (prefill grows with the prompt)
              regr_intercept(ttft_ms, input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)::float8 as ttft_a,
              regr_slope(ttft_ms, input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)::float8 as ttft_b,
-             regr_count(ttft_ms, input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)::int as ttft_n
+             regr_count(ttft_ms, input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)::int as ttft_n,
+             min(input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)::float8 as ttft_min,
+             max(input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)::float8 as ttft_max,
+             -- slope of the fit through the origin (used when the intercept comes out negative)
+             (sum(input_tokens::float8 * ttft_ms) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)
+               / nullif(sum(input_tokens::float8 * input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null), 0))::float8 as ttft_o
       from inference_requests
       where created_at > now() - make_interval(secs => ${secs})
         and resolved_model is not null
         and not client_disconnected
         and (status = 'success' or error_code = any(${failureCodes}))
-      group by resolved_model`,
-      // Attempts that failed before a fallback have no inference row of their own: they count
-      // against the success rate. Only decisions with a fallback have steps to expand.
-      sql<Array<{ model: string; n: number }>>`
+      group by resolved_model`;
+  }
+
+    // Attempts that failed before a fallback have no inference row of their own: they count
+    // against the success rate. Only decisions with a fallback have steps to expand. A step
+    // without an errorCode is a failure too (is distinct from, not <>, which drops NULL).
+  private fallbackFailureRows(secs: number) {
+    return this.handle.sql<Array<{ model: string; n: number }>>`
       select step->>'fromModel' as model, count(*)::int as n
       from routing_decisions rd, jsonb_array_elements(rd.fallback_chain) as step
       where rd.created_at > now() - make_interval(secs => ${secs})
         and rd.fallback_occurred
-        and (step->>'errorCode') <> ${LENGTH_TRUNCATION_CODE}
+        and (step->>'errorCode') is distinct from ${LENGTH_TRUNCATION_CODE}
         -- a 429 is per API key, not evidence about the model
         and (step->>'errorKind') is distinct from 'rate_limit'
-      group by 1`,
-    ]);
+      group by 1`;
+  }
+
+  private async loadRecent(long: LongStats): Promise<RoutingStatsSnapshot> {
+    const secs = Math.round(this.recentHours * 3600);
+    const [recentRows, recentFb] = await Promise.all([this.modelRows(secs), this.fallbackFailureRows(secs)]);
+    // Low-traffic models: fewer than minSamples recent calls (fallback failures included) →
+    // their long-window row, so they keep a success rate and latency.
+    const recentN = new Map<string, number>();
+    for (const r of recentRows) recentN.set(r.model, r.n);
+    for (const r of recentFb) recentN.set(r.model, (recentN.get(r.model) ?? 0) + r.n);
+    const useLong = (model: string) => (recentN.get(model) ?? 0) < this.minSamples;
+    const longRows = new Map(long.modelRows.map((r) => [r.model, r]));
+    const modelRows = recentRows.filter((r) => !useLong(r.model) || !longRows.has(r.model));
+    const fbRows = recentFb.filter((r) => !useLong(r.model) || !(longRows.has(r.model) || long.fallbackFailures.has(r.model)));
+    const taken = new Set([...modelRows.map((r) => r.model), ...fbRows.map((r) => r.model)]);
+    for (const r of long.modelRows) if (useLong(r.model) && !taken.has(r.model)) modelRows.push(r);
+    for (const [model, n] of long.fallbackFailures) if (useLong(model) && !taken.has(model)) fbRows.push({ model, n });
     const fallbackFailures = new Map(fbRows.map((r) => [r.model, r.n]));
     const discarded = new Map(long.discardedByModel);
     const cutOffOf = (model: string) => {
@@ -235,7 +298,7 @@ export class PostgresRoutingStats implements RoutingStatsSource {
       const n = r.n + (fallbackFailures.get(r.model) ?? 0);
       fallbackFailures.delete(r.model);
       const truncation = cutOffOf(r.model);
-      const fit = r.ttft_n >= 3 ? regressionOrNull(r.ttft_a, r.ttft_b, r.ttft_n) : null;
+      const fit = r.ttft_n >= 3 ? regressionOrNull(r.ttft_a, r.ttft_b, r.ttft_n, { min: r.ttft_min, max: r.ttft_max, originSlope: r.ttft_o }) : null;
       models.set(r.model, {
         ...(fit ? { ttftByInput: fit } : {}),
         modelId: r.model,

@@ -95,9 +95,8 @@ describe.skipIf(!url)("session persistence and analytics (PostgreSQL)", () => {
     const actions = await db.sql`select session_action, count(*)::int as n from routing_decisions where session_id = 'pg-concurrent' group by 1 order by 1`;
     expect(Object.fromEntries(actions.map((r) => [r["session_action"], r["n"]]))).toEqual({ initial: 1, retain: 14 });
     upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ usage: { prompt_tokens: 100, completion_tokens: 20 } })));
-  });
 
-  it("lists a session's decisions in request order under concurrent inserts (R-28)", async () => {
+    // The decisions endpoint lists them in request order, not insertion order (R-28).
     const all: any[] = [];
     let cursor: string | null = null;
     do {
@@ -106,6 +105,49 @@ describe.skipIf(!url)("session persistence and analytics (PostgreSQL)", () => {
       cursor = page.next_cursor;
     } while (cursor);
     expect(all.map((d) => d.session_request_number)).toEqual(Array.from({ length: 15 }, (_, i) => i + 1));
+    expect(new Set(all.map((d) => d.session_started_at)).size).toBe(1);
+    expect(all[0].session_started_at).not.toBeNull();
+  });
+
+  const insertDecision = (id: string, sessionId: string, n: number | null, startedAt: string | null) => db.sql`
+      insert into routing_decisions (decision_id, request_id, mode, strategy, inference_status, session_id, session_request_number, session_started_at)
+      values (${id}, ${"r-" + id}, 'intelligent', 'balanced', 'success', ${sessionId}, ${n}, ${startedAt}::timestamptz)`;
+  const listAll = async (sessionId: string, limit: number) => {
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = (await (await get(`/v1/analytics/sessions/${sessionId}/decisions?limit=${limit}${cursor ? `&cursor=${cursor}` : ""}`)).json()) as any;
+      ids.push(...page.data.map((d: any) => d.decision_id));
+      cursor = page.next_cursor;
+    } while (cursor);
+    return ids;
+  };
+
+  it("lists an id reused after its session row was deleted after the earlier incarnation", async () => {
+    // Legacy rows (no session_started_at), then two incarnations that each number from 1.
+    await insertDecision("re-legacy", "pg-reused", 1, null);
+    await insertDecision("re-b2", "pg-reused", 2, "2026-12-02T00:00:00Z");
+    await insertDecision("re-a1", "pg-reused", 1, "2026-11-01T00:00:00Z");
+    await insertDecision("re-b1", "pg-reused", 1, "2026-12-02T00:00:00Z");
+    await insertDecision("re-a2", "pg-reused", 2, "2026-11-01T00:00:00Z");
+    await insertDecision("re-anone", "pg-reused", null, "2026-11-01T00:00:00Z");
+    const expected = ["re-legacy", "re-a1", "re-a2", "re-anone", "re-b1", "re-b2"];
+    for (const limit of [1, 2, 4, 10]) expect(await listAll("pg-reused", limit)).toEqual(expected);
+  });
+
+  it("keeps paging after the cursor's row was deleted (retention)", async () => {
+    for (const n of [1, 2, 3, 4]) await insertDecision(`del-${n}`, "pg-deleted", n, "2026-12-01T00:00:00Z");
+    const first = (await (await get("/v1/analytics/sessions/pg-deleted/decisions?limit=2")).json()) as any;
+    await db.sql`delete from routing_decisions where decision_id = 'del-2'`;
+    const rest = (await (await get(`/v1/analytics/sessions/pg-deleted/decisions?limit=10&cursor=${first.next_cursor}`)).json()) as any;
+    expect(rest.data.map((d: any) => d.decision_id)).toEqual(["del-3", "del-4"]);
+    // A plain-id cursor (issued before cursors carried the sort key) still works, even for a deleted row.
+    const [row] = await db.sql`select id from routing_decisions where decision_id = 'del-3'`;
+    const legacy = (await (await get(`/v1/analytics/sessions/pg-deleted/decisions?limit=10&cursor=${row!["id"]}`)).json()) as any;
+    expect(legacy.data.map((d: any) => d.decision_id)).toEqual(["del-4"]);
+    await db.sql`delete from routing_decisions where decision_id = 'del-3'`;
+    const gone = (await (await get(`/v1/analytics/sessions/pg-deleted/decisions?limit=10&cursor=${row!["id"]}`)).json()) as any;
+    expect(gone.data.map((d: any) => d.decision_id)).toEqual(["del-4"]);
   });
 
   it("puts decisions without a request number last, by id", async () => {

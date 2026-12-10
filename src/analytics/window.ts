@@ -17,7 +17,10 @@ export function analyticsWindow(f: { since?: Date | undefined; until?: Date | un
   const until = f.until ?? new Date(now + 60_000);
   const since = f.since ?? new Date(until.getTime() - DEFAULT_ANALYTICS_WINDOW_DAYS * DAY);
   if (since.getTime() >= until.getTime()) throw invalidRequest("Invalid query: 'since' must be before 'until'.", "since");
-  if (until.getTime() - since.getTime() > MAX_ANALYTICS_WINDOW_DAYS * DAY) {
+  // The span is measured to the caller's `until`, or to now: the default minute of slack
+  // past now must not turn "the last 90 days" into a window one minute too long.
+  const spanEnd = f.until ? f.until.getTime() : now;
+  if (spanEnd - since.getTime() > MAX_ANALYTICS_WINDOW_DAYS * DAY) {
     throw invalidRequest(`Invalid query: the window from 'since' to 'until' may span at most ${MAX_ANALYTICS_WINDOW_DAYS} days.`, "since");
   }
   return { since: since.toISOString(), until: until.toISOString() };

@@ -1,6 +1,6 @@
 import type { ModelConfig } from "../../models/model.types.js";
 import type { ProviderHealthSnapshot } from "../../providers/health-tracker.js";
-import { estimateLatency, type HealthLevel } from "../latency/latency-estimator.js";
+import { estimateLatency, hasUsableInputFit, type HealthLevel } from "../latency/latency-estimator.js";
 import { estimateCandidateCost, estimateOutputLength } from "../pricing/candidate-cost-estimator.js";
 import type { QualityStore } from "../quality/quality-store.js";
 import { applyTruncationAdjustment } from "../quality/truncation-adjustment.js";
@@ -56,6 +56,14 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
   const probeClaims: string[] = [];
   const unreliableButOtherwiseEligible: Array<{ cand: ModelCandidate; ev: CandidateEvaluation }> = [];
 
+  // One latency formula for everyone: the prompt-size fit only when every model that has
+  // history also has a fit; otherwise a model with a fit would be compared on prefill cost
+  // against models estimated from a flat median TTFT.
+  const useInputFit = input.models.every((m) => {
+    const u = hasUsableInputFit(stats.models.get(m.id), cfg.stats.minSamples);
+    return !u.historical || u.fit;
+  });
+
   for (const model of input.models) {
     const rejections: RejectionReason[] = staticRejections({
       model,
@@ -79,12 +87,13 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
       stats,
       minSamples: cfg.stats.minSamples,
       cfg: cfg.outputLength,
-      ...(request.session
+      // The session's output prior is evidence about the current model only.
+      ...(request.session && request.session.currentModel === model.id
         ? { session: { avgOutputTokens: request.session.avgOutputTokens, samples: request.session.outputSamples, minTurns: cfg.session.outputPriorMinTurns } }
         : {}),
     });
     const cost = estimateCandidateCost(inputTokens, output, model.pricing);
-    const latency = estimateLatency({ modelId: model.id, expectedOutputTokens: output.expectedTokens, inputTokens, stats, minSamples: cfg.stats.minSamples, health, cfg });
+    const latency = estimateLatency({ modelId: model.id, expectedOutputTokens: output.expectedTokens, inputTokens, useInputFit, stats, minSamples: cfg.stats.minSamples, health, cfg });
     const quality = applyTruncationAdjustment(input.quality.estimate(model.id, classification.primaryCategory), {
       modelId: model.id,
       category: classification.primaryCategory,

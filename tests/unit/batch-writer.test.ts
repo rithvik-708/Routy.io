@@ -50,6 +50,47 @@ describe("BatchWriter (D-35)", () => {
     expect(w.buffered).toBe(0);
   });
 
+  it("loses only the row the database refuses, writing the batch's others", async () => {
+    const written: number[] = [];
+    const w = new BatchWriter<number>({
+      name: "t",
+      logger: silent,
+      maxBatch: 10,
+      flushIntervalMs: 10_000,
+      write: async (rows) => {
+        if (rows.includes(3)) throw Object.assign(new Error("invalid input syntax"), { code: "22P02" });
+        written.push(...rows);
+      },
+    });
+    for (let i = 1; i <= 5; i++) w.add(i);
+    await w.flush();
+    expect(written).toEqual([1, 2, 4, 5]);
+    expect(w.dropped).toBe(1);
+    expect(w.buffered).toBe(0);
+  });
+
+  it("waits, doubling the wait, between writes after a connection failure", async () => {
+    const at: number[] = [];
+    let fail = 2;
+    const w = new BatchWriter<number>({
+      name: "t",
+      logger: silent,
+      maxBatch: 1,
+      flushIntervalMs: 1,
+      retryBaseMs: 30,
+      write: async () => {
+        at.push(Date.now());
+        if (fail-- > 0) throw new Error("connection refused");
+      },
+    });
+    w.add(1); // a full batch: written at once, fails, retried after 30 ms, then after 60 ms
+    await new Promise((r) => setTimeout(r, 200));
+    expect(at).toHaveLength(3);
+    expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(25);
+    expect(at[2]! - at[1]!).toBeGreaterThanOrEqual(55);
+    expect(w.dropped).toBe(0);
+  });
+
   it("bounds the buffer and counts what it drops", async () => {
     const w = new BatchWriter<number>({ name: "t", logger: silent, maxBatch: 100, flushIntervalMs: 10_000, maxBuffered: 2, write: async () => {} });
     for (let i = 0; i < 5; i++) w.add(i);

@@ -5,8 +5,9 @@ import { outputKey, type RoutingStatsSnapshot } from "../stats/routing-stats.js"
 
 /**
  * Expected output length. Order of preference:
- *   session    (this session's own recent turns, when it has enough of them: the
- *               closest evidence of what this agent's turns produce)
+ *   session    (the session's current model only, from its own recent agent turns in
+ *               this session, when there are enough: the closest evidence of what this
+ *               agent's turns produce on it; other candidates use their own history)
  *   historical (this model + category, >= minSamples successful calls)
  *   heuristic  (category base x complexity multiplier from config)
  * Always capped by the request's max_tokens. Bounds express the uncertainty.

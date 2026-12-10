@@ -69,8 +69,16 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
     if (t.ok) break;
     consecutive++;
   }
-  const latencies = recent.filter((t) => t.model === current && !t.disconnected && current !== null).map((t) => t.latencyMs);
-  const outs = recent.map((t) => t.outputTokens).filter((x): x is number => x !== null);
+  // Successful turns only: a slow failure (a timeout) is a failure, counted by
+  // consecutiveFailuresCurrent, not evidence that the model's answers are slow.
+  const latencies = recent.filter((t) => t.model === current && !t.disconnected && t.ok && current !== null).map((t) => t.latencyMs);
+  // The output prior describes what the current model writes for this agent: its own
+  // auto-routed turns, completed and not cut off at max_tokens (that length is the client's
+  // cap, not the model's). Side requests on fixed models and other models' turns are left out.
+  const outs = recent
+    .filter((t) => current !== null && t.model === current && t.mode === "intelligent" && t.ok && !t.disconnected && t.truncated !== true)
+    .map((t) => t.outputTokens)
+    .filter((x): x is number => x !== null);
   const last = [...recent].reverse().find((t) => !t.disconnected);
   const lastTurnTruncated = current !== null && last !== undefined && last.model === current && last.truncated === true;
   const truncatedModels = [

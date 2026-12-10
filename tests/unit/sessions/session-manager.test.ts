@@ -182,6 +182,17 @@ describe("SessionManager lifecycle", () => {
     expect(again.lease.state.requestCount).toBe(2);
   });
 
+  it("bounds the capacity eviction scan, refusing when the first entries are all busy (R-36)", async () => {
+    const { mgr } = manager({ config: { maxActiveSessions: 300, cacheMaxEntries: 300 } });
+    for (let i = 0; i < 299; i++) expect((await mgr.begin(ref(`busy${i}`), begin)).ok).toBe(true); // in flight
+    const idle = await mgr.begin(ref("idle"), begin);
+    if (!idle.ok) throw new Error("expected ok");
+    mgr.recordTurn(idle.lease, turn());
+    await mgr.flush();
+    // The only idle session is entry 300, past the 256 visited: refused without a full scan.
+    expect(await mgr.begin(ref("new"), begin)).toMatchObject({ ok: false, reason: "capacity" });
+  });
+
   it("still refuses when every cached session is in use (R-36)", async () => {
     const { mgr } = manager({ config: { maxActiveSessions: 2, cacheMaxEntries: 2 } });
     for (const id of ["busy1", "busy2"]) expect((await mgr.begin(ref(id), begin)).ok).toBe(true); // requests in flight
@@ -350,6 +361,23 @@ describe("cut-off turns in the session context", () => {
   it("a trailing client disconnect does not hide the cut-off", async () => {
     const { lease } = await session([turn({ truncated: true, toolCalls: 0 }), turn({ ok: false, disconnected: true, errorCode: "client_disconnected" })]);
     expect(buildSessionContext(lease, "adaptive").lastTurnTruncated).toBe(true);
+  });
+
+  it("averages output over the current model's own completed agent turns only", async () => {
+    const { lease } = await session([
+      turn({ outputTokens: 2_000 }),
+      turn({ outputTokens: 20, mode: "fixed", model: "m-small" }), // side request
+      turn({ outputTokens: 1_024, truncated: true, toolCalls: 0 }), // the client's cap, not the model's length
+      turn({ outputTokens: 300, model: "m-b" }), // another model
+      turn({ outputTokens: 4_000, ok: false, errorCode: "provider_timeout" }),
+      turn({ outputTokens: 3_000 }),
+    ]);
+    expect(buildSessionContext(lease, "adaptive")).toMatchObject({ avgOutputTokens: 2_500, outputSamples: 2 });
+  });
+
+  it("judges latency on the current model's successful turns only", async () => {
+    const { lease } = await session([turn({ latencyMs: 1_000 }), turn({ latencyMs: 60_000, ok: false, errorCode: "provider_timeout" }), turn({ latencyMs: 2_000 })]);
+    expect(buildSessionContext(lease, "adaptive").recentLatenciesCurrentMs).toEqual([1_000, 2_000]);
   });
 
   it("a cut-off on another model is not the current model's cut-off", async () => {
