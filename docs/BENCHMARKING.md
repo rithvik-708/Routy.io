@@ -115,10 +115,15 @@ were not comparable.
   errors are harness faults: they are never re-attempted.
 - **Same-turn retry first** (`--turn-infra-retries`, default 2): a 503/504, or an in-band
   `provider_timeout`/`provider_unavailable`, that arrives **before any content** is retried as
-  the same turn after 10 s, then 20 s (or the server's `Retry-After`). Nothing reached the agent,
-  so the session continues where it was instead of being rerun from turn 1. These retries count
-  in `retries` and separately as `infraRetries` per turn and per session. Client timeouts are not
-  retried. Only when these retries are exhausted does the session end as an infrastructure error.
+  the same turn after 10 s, then 20 s (or the server's `Retry-After`, at most 120 s). A 503/504
+  whose error code is not a transient one (a routing refusal such as `no_eligible_provider`, a
+  policy rejection) is not retried. Nothing reached the agent, so the session continues where it
+  was instead of being rerun from turn 1. No retry is made whose back-off would end past the
+  task's `timeoutMs`. These retries count in `retries` and separately as `infraRetries` per turn
+  and per session. A retried turn's `latencyMs` and `ttftMs` include the failed attempts and
+  back-offs (from the first infra failure; `infraRetryMs` says how much), so a strategy that
+  hits 503/504s does not look faster than it was. Client timeouts are not retried. Only when
+  these retries are exhausted does the session end as an infrastructure error.
 - **Re-attempt** (`--infra-retries`, default 1; `--infra-retry-cooldown-ms`, default 300000):
   - After the main pass, every session whose latest attempt is an infrastructure error runs
     again, after the cooldown, up to N rounds.

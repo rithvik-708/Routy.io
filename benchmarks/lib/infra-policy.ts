@@ -86,8 +86,24 @@ export class InfraGuard {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  /** Call after every attempt. Resolves "stop" when the outage outlasted maxPauseMs. */
+  /** The pause in progress, if any: every caller during it waits for the same pause. */
+  private pausing: Promise<"continue"> | null = null;
+  private stopped = false;
+
+  /** Resolves when no pause is in progress (new sessions wait on this). */
+  async idle(): Promise<void> {
+    while (this.pausing) await this.pausing;
+  }
+
+  /**
+   * Call after every attempt. Resolves "stop" when the outage outlasted maxPauseMs.
+   * Safe with several sessions at once: results that arrive during a pause belong to the
+   * outage that pause is for, so they wait for it instead of counting toward another one,
+   * and once the guard has said stop, every later result is "stop" without another log line.
+   */
   async after(rec: RunRecord): Promise<"continue" | "stop"> {
+    if (this.stopped) return "stop";
+    if (this.pausing) return this.pausing;
     this.justPaused = false;
     if (!isInfraError(rec)) {
       this.consecutive = 0;
@@ -97,15 +113,23 @@ export class InfraGuard {
     if (this.policy.pauseAfter <= 0 || this.consecutive < this.policy.pauseAfter) return "continue";
     if (this.pausedMs + this.policy.pauseMs > this.policy.maxPauseMs) {
       this.log(`${this.consecutive} consecutive infrastructure errors and ${fmtDuration(this.pausedMs)} of pauses already (limit ${fmtDuration(this.policy.maxPauseMs)}): stopping the run`);
+      this.stopped = true;
       return "stop";
     }
     this.log(`${this.consecutive} consecutive infrastructure errors: pausing ${fmtDuration(this.policy.pauseMs)}`);
     this.pauses.push({ at: this.now().toISOString(), ms: this.policy.pauseMs, afterErrors: this.consecutive });
-    await this.sleep(this.policy.pauseMs);
-    this.pausedMs += this.policy.pauseMs;
-    this.consecutive = 0;
-    this.justPaused = true;
-    return "continue";
+    this.pausing = (async () => {
+      try {
+        await this.sleep(this.policy.pauseMs);
+      } finally {
+        this.pausedMs += this.policy.pauseMs;
+        this.consecutive = 0;
+        this.justPaused = true;
+        this.pausing = null;
+      }
+      return "continue" as const;
+    })();
+    return this.pausing;
   }
 }
 
@@ -130,10 +154,12 @@ export interface PlanResult {
  * - `run(job, attempt)` runs one attempt and persists it; `nextAttempt(key)` numbers attempts.
  * - `beforeJob` runs before each main-pass attempt (e.g. the pause between strategy blocks).
  * - `concurrency` (default 1): sessions run at once. With more than one, jobs start in plan
- *   order as slots free up, but never two at once in the same `lane` (e.g. the same fixed
- *   model), so no model carries more than one benchmark session at a time. The infrastructure
- *   guard stays global: errors count across all sessions in completion order, and a pause holds
- *   every new session until it ends. Concurrency 1 is the sequential behaviour, unchanged.
+ *   order as slots free up, but never two at once in the same `lane` (the same fixed model, or
+ *   the same routed strategy). A routed session can still land on a model a fixed session is
+ *   using. The infrastructure guard stays global: errors count across all sessions in
+ *   completion order, and a pause holds every new session until it ends. If a session throws,
+ *   no new one starts, the ones in flight finish, and then the error is rethrown.
+ *   Concurrency 1 is the sequential behaviour, unchanged.
  */
 export async function runPlan<J extends PlanJob>(
   jobs: J[],
@@ -195,8 +221,7 @@ export async function runPlan<J extends PlanJob>(
     const busy = new Set<string>();
     const inFlight = new Set<Promise<void>>();
     let stopped = false;
-    // The guard's latest verdict: a pause in progress holds every new session until it ends.
-    let gate: Promise<unknown> = Promise.resolve();
+    const failed: { err?: unknown; any: boolean } = { any: false };
     const next = (): J | undefined => {
       for (let k = 0; k < waiting.length; k++) {
         const job = waiting[k]!;
@@ -211,14 +236,15 @@ export async function runPlan<J extends PlanJob>(
       return undefined;
     };
     for (;;) {
-      while (!stopped && inFlight.size < concurrency) {
+      while (!stopped && !failed.any && inFlight.size < concurrency) {
         const job = next();
         if (!job) break;
         const lane = laneOf(job);
         busy.add(lane);
         const p: Promise<void> = (async () => {
-          await gate;
-          if (stopped) {
+          // A pause in progress holds every new session until it ends.
+          await guard.idle();
+          if (stopped || failed.any) {
             waiting.push(job);
             return;
           }
@@ -226,10 +252,13 @@ export async function runPlan<J extends PlanJob>(
           const rec = await deps.run(job, deps.nextAttempt(job.key));
           latest.set(job.key, rec);
           ran.push(rec);
-          const verdict = guard.after(rec);
-          gate = verdict;
-          if ((await verdict) === "stop") stopped = true;
-        })().finally(() => {
+          if ((await guard.after(rec)) === "stop") stopped = true;
+        })()
+          .catch((err: unknown) => {
+            // Start nothing new; the sessions in flight finish and are recorded first.
+            if (!failed.any) Object.assign(failed, { any: true, err });
+          })
+          .finally(() => {
           busy.delete(lane);
           inFlight.delete(p);
         });
@@ -238,6 +267,7 @@ export async function runPlan<J extends PlanJob>(
       if (inFlight.size === 0) break;
       await Promise.race(inFlight);
     }
+    if (failed.any) throw failed.err;
     return stopped ? waiting : null;
   };
 

@@ -376,8 +376,9 @@ async function main() {
       prevStrategy = strategy;
     },
     concurrency,
-    // One session per executed model at a time: a fixed strategy's lane is its model. A routed
-    // strategy's model is only known per turn, so it gets a lane of its own (one session of it at a time).
+    // Never two sessions at once on the same fixed model, nor two of the same routed strategy: a
+    // fixed strategy's lane is its model; a routed strategy's model is only known per turn, so it
+    // gets a lane of its own. A routed session can still land on a model a fixed one is using.
     lane: ({ strategy }) => (strategy.startsWith("fixed:") ? `model:${strategy.slice(6)}` : `strategy:${strategy}`),
     policy: infraPolicy,
     sleep,
@@ -456,7 +457,7 @@ async function main() {
       turnInfraRetries: TURN_INFRA_RETRIES,
       timeoutsRetried: false,
       slowRequestThresholdMs: SLOW_REQUEST_MS,
-      sessionBudget: "each task's timeoutMs, checked before every turn (a session can exceed it by at most one request)",
+      sessionBudget: "each task's timeoutMs, checked before every turn and before each same-turn infra retry (a session can exceed it by at most the request in flight)",
     },
   };
   writeFileSync(join(outDir, "results.json"), JSON.stringify({ meta, summaries, oracle, records }, null, 2));

@@ -30,6 +30,8 @@ export interface ChatResult {
   retries: number;
   /** The part of `retries` that retried a pre-content 503/504/provider timeout (H-21). */
   infraRetries?: number;
+  /** Time the failed attempts and back-offs of those retries took (included in latencyMs). */
+  infraRetryMs?: number;
   requestId: string | null;
   executedModel: string | null;
   provider: string | null;
@@ -57,12 +59,18 @@ export interface ClientOptions {
 /** Error codes of transient upstream failures that are worth sending the same turn again for. */
 export const TRANSIENT_INFRA_CODES: ReadonlySet<string> = new Set(["provider_timeout", "provider_unavailable", "http_503", "http_504"]);
 
-/** A failure that is safe and useful to retry as the same turn: transient, and before any content reached the client. */
+/**
+ * A failure that is safe and useful to retry as the same turn: transient, and before any
+ * content reached the client. A 503/504 counts only when its error code is a transient one
+ * (or the body had none): a 503 that is a routing refusal or a policy rejection
+ * (no_eligible_provider, a budget limit) would fail the same way again.
+ */
 export function isPreContentInfraFailure(r: Pick<ChatResult, "ok" | "httpStatus" | "errorCode" | "ttftMs" | "content" | "reasoning" | "toolCalls">): boolean {
   if (r.ok) return false;
   const produced = r.ttftMs !== null || r.content !== "" || r.reasoning !== "" || r.toolCalls.length > 0;
   if (produced) return false;
-  return r.httpStatus === 503 || r.httpStatus === 504 || (r.errorCode !== undefined && TRANSIENT_INFRA_CODES.has(r.errorCode));
+  if (r.errorCode !== undefined) return TRANSIENT_INFRA_CODES.has(r.errorCode);
+  return r.httpStatus === 503 || r.httpStatus === 504;
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -85,25 +93,52 @@ export class RoutyClient {
     return { status: res.status, json: (await res.json()) as T };
   }
 
-  async chat(body: Record<string, unknown>, headers: Record<string, string> = {}): Promise<ChatResult> {
+  /**
+   * One turn, with retries. `deadline` (a performance.now() time) bounds the same-turn infra
+   * retries: one whose back-off would end past it is not made, so a session cannot overrun its
+   * task budget by more than the request in flight.
+   *
+   * Latency: when a turn needed infra retries, `latencyMs` and `ttftMs` are measured from the
+   * start of the first infra-failed attempt (the failed attempts and back-offs are part of
+   * what the turn cost), and `infraRetryMs` says how much of it that was. Waits for 429s
+   * and network errors are per API key, not about the model, and stay out, as before.
+   */
+  async chat(body: Record<string, unknown>, headers: Record<string, string> = {}, opts: { deadline?: number } = {}): Promise<ChatResult> {
     const sleep = this.opts.sleep ?? defaultSleep;
     const maxInfra = this.opts.maxInfraRetries ?? 2;
     const infraBase = this.opts.infraRetryBaseMs ?? 10_000;
     let retries = 0;
     let rateRetries = 0;
     let infraRetries = 0;
+    let infraStartedAt: number | null = null;
     for (;;) {
+      const attemptStart = performance.now();
       const r = await this.once(body, headers);
+      const finish = (): ChatResult => {
+        if (infraStartedAt === null) return { ...r, retries };
+        const extra = attemptStart - infraStartedAt;
+        return {
+          ...r,
+          retries,
+          latencyMs: r.latencyMs + extra,
+          ttftMs: r.ttftMs !== null ? r.ttftMs + extra : null,
+          infraRetries,
+          infraRetryMs: Math.round(extra),
+        };
+      };
       const rateOrNetwork = r.httpStatus === 429 || (r.httpStatus === 0 && r.errorCode === "network");
       let wait: number;
       if (rateOrNetwork && rateRetries < this.opts.maxRetries) {
         rateRetries++;
         wait = r.retryAfterMs ?? Math.min(60_000, 5_000 * 2 ** (rateRetries - 1));
       } else if (!rateOrNetwork && isPreContentInfraFailure(r) && infraRetries < maxInfra) {
+        const backoff = Math.min(120_000, r.retryAfterMs ?? infraBase * 2 ** infraRetries);
+        if (opts.deadline !== undefined && performance.now() + backoff >= opts.deadline) return finish();
+        infraStartedAt ??= attemptStart;
         infraRetries++;
-        wait = r.retryAfterMs ?? Math.min(120_000, infraBase * 2 ** (infraRetries - 1));
+        wait = backoff;
       } else {
-        return { ...r, retries, ...(infraRetries > 0 ? { infraRetries } : {}) };
+        return finish();
       }
       retries++;
       await sleep(wait);

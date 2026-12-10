@@ -60,4 +60,39 @@ describe("benchmark client: same-turn retry of pre-content infra failures (H-21)
     expect(r).toMatchObject({ ok: true, retries: 2, infraRetries: 1 });
     expect(waits).toEqual([3_000, 10_000]);
   });
+
+  it("does not retry a 503 that is a routing refusal or policy rejection", async () => {
+    const { c, calls } = client([() => json(503, "no_eligible_provider"), ok]);
+    const r = await c.chat({ model: "m", messages: [] });
+    expect(r).toMatchObject({ ok: false, httpStatus: 503, retries: 0 });
+    expect(calls()).toBe(1);
+  });
+
+  it("makes no retry whose back-off would end past the deadline", async () => {
+    const { c, calls, waits } = client([() => json(504, "provider_timeout"), ok]);
+    const r = await c.chat({ model: "m", messages: [] }, {}, { deadline: performance.now() + 5_000 });
+    expect(r).toMatchObject({ ok: false, httpStatus: 504, retries: 0 });
+    expect(calls()).toBe(1);
+    expect(waits).toEqual([]);
+  });
+
+  it("counts the failed attempts and back-off in a retried turn's latency", async () => {
+    const c = new RoutyClient({
+      baseUrl: "http://x",
+      apiKey: "k",
+      timeoutMs: 5_000,
+      maxRetries: 4,
+      infraRetryBaseMs: 30,
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+      fetchImpl: ((() => {
+        let n = 0;
+        return async () => (n++ === 0 ? json(504, "provider_timeout") : ok());
+      })()) as typeof fetch,
+    });
+    const r = await c.chat({ model: "m", messages: [] });
+    expect(r.ok).toBe(true);
+    expect(r.infraRetryMs).toBeGreaterThanOrEqual(25);
+    expect(r.latencyMs).toBeGreaterThanOrEqual(r.infraRetryMs!);
+  });
 });
+

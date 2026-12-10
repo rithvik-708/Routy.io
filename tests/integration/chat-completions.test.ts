@@ -232,21 +232,26 @@ describe("streaming", () => {
   });
 
   it("delivers chunks incrementally (no buffering)", async () => {
+    // The upstream sends the rest only after the client has seen "first": a gateway that
+    // buffered the stream would never deliver it (the test then times out), whatever the
+    // timing on a loaded runner.
+    let release!: () => void;
+    const clientSawFirst = new Promise<void>((r) => (release = r));
     upstream.setHandlers(async (_r, res) => {
       await sendSse(res, [chunk({ role: "assistant", content: "" }), chunk({ content: "first" })], { end: false });
-      await sleep(200);
+      await clientSawFirst;
       await sendSse(res, [chunk({}, "stop"), "[DONE]"]);
     });
     const res = await post(app, { ...hello, stream: true });
     const reader = res.body!.getReader();
-    const started = Date.now();
     const decoder = new TextDecoder();
     let seen = "";
     while (!seen.includes("first")) {
       const { value } = await reader.read();
       seen += decoder.decode(value);
     }
-    expect(Date.now() - started).toBeLessThan(150);
+    expect(seen).not.toContain("[DONE]"); // "first" arrived before the upstream sent the rest
+    release();
     await reader.cancel();
     // Let this request's (disconnect) telemetry land before the next test.
     await settled(app);
