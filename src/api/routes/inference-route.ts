@@ -347,6 +347,9 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       r.snap = tracker.takeAttempt();
       return { errorCode: LENGTH_TRUNCATION_CODE, errorKind: "length", discardedInputTokens: held.usage?.inputTokens ?? null, discardedOutputTokens: held.usage?.outputTokens ?? null };
     };
+    // The last held attempt that failed, and its own numbers: restored if its error ends the
+    // request (no later attempt ran), so the failure is reported with its upstream status.
+    const heldFailure: { last: { err: unknown; snap: AttemptSnapshot } | null } = { last: null };
     try {
       // Commit to a 200 SSE response only once the upstream has produced its first data
       // event (on an agent turn that can fall back: its first content or tool call), not
@@ -375,7 +378,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
           } catch (err) {
             // A held attempt may already have streamed reasoning: its first-token time and
             // status must not be reported as the next attempt's.
-            if (holdReasoningMs !== null) tracker.takeAttempt();
+            if (holdReasoningMs !== null) heldFailure.last = { err, snap: tracker.takeAttempt() };
             throw err;
           }
         },
@@ -395,6 +398,8 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       pending = result.pending;
       if (plan && routing) deps.routing!.noteFallbackForHeaders(session, routing, plan, chain, prepared.model.id);
     } catch (err) {
+      const held = heldFailure.last;
+      if (held && held.err === err) tracker.restoreAttempt(held.snap);
       const e = asRoutyError(err);
       tracker.fail(e, { clientDisconnected: client.signal.aborted });
       throw e;
