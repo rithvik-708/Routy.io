@@ -63,7 +63,12 @@ The optional research predictor is the only async step.
    - counting phrases ("how many", "average of") are maths only with at least two numbers
      outside code blocks
    - a connector that only introduces the answer format ("then end your reply with …") is not
-     another subtask
+     another subtask, and neither is a follow-up step that checks or reports on the work ("then
+     run the tests", "verify", "make sure they pass", "report the result", or a list item that
+     is one). Agents are always told to do these, so they say nothing about the amount of work
+     (R-41)
+   - a bare continuation from the user ("continue", "go on", "ok") has no task of its own: the
+     task signals are read from the first user message (`taskFromFirstUserMessage`)
 
    **An agent's harness is not the task (R-42).** A coding agent adds its own system prompt
    and tool schemas to every request: about 17K tokens for OpenCode, the same whatever the
@@ -100,6 +105,12 @@ The optional research predictor is the only async step.
      strongest counts, because an agent in a repository always has all three
    - everything else (advanced topic, subtasks, prior tool calls, structured output,
      conversation size: `conversationTokens` over 2k / 8k / 32k) adds up
+   - **what the agent reads** (R-41): a spec or long file the agent reads counts through the
+     conversation size, and failing tests in the latest tool results (node:test/TAP, jest,
+     vitest, mocha, spec reporters, assertion errors) add `toolOutputFailingTests` (0.75).
+     A task whose difficulty is in a README is otherwise indistinguishable from an easy one on
+     its first turn. In the 2026-12-10 field test the easy task scored highest because its
+     prompt listed "add…, add tests…, then run".
 
    `pnpm bench:classifier` compares the classifier with the benchmark authors' labels offline
    (see [BENCHMARKING.md](BENCHMARKING.md#classifier-evaluation)).
