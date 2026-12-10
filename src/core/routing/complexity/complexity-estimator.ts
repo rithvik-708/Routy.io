@@ -16,7 +16,8 @@ import type { ComplexityLevel, ComplexityResult } from "../routing.types.js";
  *   strongest one counts. They describe where the task happens (an agent in a repository
  *   always has tools and file paths), not how hard it is.
  * Everything else (advanced topic, subtasks, prior tool calls, structured output, input
- * size) adds.
+ * size) adds. Input size is the conversation's (features.conversationTokens): an agent's
+ * system prompt and tool schemas are the same on every task and say nothing about it (R-42).
  */
 export function estimateComplexity(f: RequestFeatures, cfg: RoutingConfig["complexity"]): ComplexityResult {
   const w = cfg.weights;
@@ -54,10 +55,10 @@ export function estimateComplexity(f: RequestFeatures, cfg: RoutingConfig["compl
   if (f.subtaskCount > 1) add(Math.min(w.maxSubtaskContribution, (f.subtaskCount - 1) * w.perExtraSubtask), `${f.subtaskCount} subtasks`);
   if (f.priorToolCalls > 0) add(w.priorToolCalls, `${f.priorToolCalls} prior tool calls`);
   if (f.structuredOutputRequired) add(w.structuredOutput, "structured output constraint");
-  const tokens = f.estimatedInputTokens.value;
-  if (tokens > 32_000) add(w.inputOver32kTokens, "input > 32k estimated tokens");
-  else if (tokens > 8_000) add(w.inputOver8kTokens, "input > 8k estimated tokens");
-  else if (tokens > 2_000) add(w.inputOver2kTokens, "input > 2k estimated tokens");
+  const tokens = f.conversationTokens;
+  if (tokens > 32_000) add(w.inputOver32kTokens, "conversation > 32k estimated tokens");
+  else if (tokens > 8_000) add(w.inputOver8kTokens, "conversation > 8k estimated tokens");
+  else if (tokens > 2_000) add(w.inputOver2kTokens, "conversation > 2k estimated tokens");
 
   const t = cfg.thresholds;
   const level: ComplexityLevel = score >= t.very_high ? "very_high" : score >= t.high ? "high" : score >= t.medium ? "medium" : "low";
