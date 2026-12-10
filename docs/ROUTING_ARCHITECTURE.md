@@ -64,6 +64,16 @@ The optional research predictor is the only async step.
      outside code blocks
    - a connector that only introduces the answer format ("then end your reply with …") is not
      another subtask
+
+   **An agent's harness is not the task (R-42).** A coding agent adds its own system prompt
+   and tool schemas to every request: about 17K tokens for OpenCode, the same whatever the
+   task. Counted as input, they made a one-word question `long_context / medium` inside
+   OpenCode. Size signals therefore use `conversationTokens`: user, assistant and tool messages.
+   Tool schemas never count, and the system prompt doesn't count when the request carries
+   tools. Without tools, a system message may hold the document to work on, so it counts.
+   `long_context` and the complexity input-size terms use it, so long user content and long
+   tool output still count. `estimatedInputTokens` (cost, latency, context window) still
+   counts everything.
 2. **Task classification** (`classification/task-classifier.ts`): weighted rules per
    category. It reports the primary and secondary categories, the fired signals,
    and a confidence that is the margin between the top two scores. That confidence
@@ -78,6 +88,9 @@ The optional research predictor is the only async step.
      repository", "analyse the import graph", "do not modify the source files") is
      `tool_orchestration`. Agent work that changes code is classified by that work
      (`code_generation`, `code_debugging`).
+   - A short plain question asked inside an agent, before any tool was used, is `simple_qa`
+     (`short_question_in_agent`): no code, maths, file reference, or code-generation, debugging
+     or exploration intent. The tools say where it was asked, not what it needs (R-42).
 3. **Complexity** (`complexity/complexity-estimator.ts`): a transparent score giving
    `low | medium | high | very_high`. Every contribution is a reason. Weights and thresholds
    live in `config/routing.json`. Signals that describe the same thing are not added up:
@@ -85,8 +98,8 @@ The optional research predictor is the only async step.
      maths): only the strongest counts
    - **working context** (code in the request, file references, tools offered): only the
      strongest counts, because an agent in a repository always has all three
-   - everything else (advanced topic, subtasks, prior tool calls, structured output, input
-     size) adds up
+   - everything else (advanced topic, subtasks, prior tool calls, structured output,
+     conversation size: `conversationTokens` over 2k / 8k / 32k) adds up
 
    `pnpm bench:classifier` compares the classifier with the benchmark authors' labels offline
    (see [BENCHMARKING.md](BENCHMARKING.md#classifier-evaluation)).
