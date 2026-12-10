@@ -234,28 +234,37 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
  * faster than the typical measured model (as unknown quality is imputed as the minimum and
  * unknown cost is never treated as cheap). Constraint checks (max latency) already used the
  * model's own estimate; this changes ranking only.
+ *
+ * The median is taken before health penalties and the raised model's own penalty is applied
+ * to it: latency is the only place health enters the ranking, so raising a degraded model
+ * to the same figure as a healthy one would erase its penalty.
  */
 function imputeUnobservedLatency(eligible: ModelCandidate[], evaluations: CandidateEvaluation[], notes: string[]): void {
-  const measured = eligible.filter((c) => c.latency.source !== "config_fallback").map((c) => c.latency.expectedMs);
+  const unpenalised = (c: ModelCandidate) => c.latency.expectedMs / (c.latency.healthPenaltyFactor || 1);
+  const measured = eligible.filter((c) => c.latency.source !== "config_fallback").map(unpenalised);
   if (measured.length === 0 || measured.length === eligible.length) return;
   measured.sort((a, b) => a - b);
   const m = Math.floor(measured.length / 2);
-  const reference = Math.round(measured.length % 2 ? measured[m]! : (measured[m - 1]! + measured[m]!) / 2);
+  const reference = measured.length % 2 ? measured[m]! : (measured[m - 1]! + measured[m]!) / 2;
   const raised: string[] = [];
   for (const c of eligible) {
-    if (c.latency.source !== "config_fallback" || c.latency.expectedMs >= reference) continue;
+    if (c.latency.source !== "config_fallback") continue;
+    const target = Math.round(reference * (c.latency.healthPenaltyFactor || 1));
+    if (c.latency.expectedMs >= target) continue;
     const configuredMs = c.latency.expectedMs;
-    c.latency = { ...c.latency, expectedMs: reference, imputedFromMs: configuredMs };
-    c.estimatedLatencyMs = reference;
+    c.latency = { ...c.latency, expectedMs: target, imputedFromMs: configuredMs };
+    c.estimatedLatencyMs = target;
     const ev = evaluations.find((e) => e.modelId === c.modelId);
     if (ev) {
-      ev.estimatedLatencyMs = reference;
+      ev.estimatedLatencyMs = target;
       ev.latencyConfiguredMs = configuredMs;
     }
-    raised.push(`${c.modelId} ${configuredMs} ms`);
+    raised.push(`${c.modelId} ${configuredMs} -> ${target} ms`);
   }
   if (raised.length > 0) {
-    notes.push(`latency without history raised to the measured models' median (${reference} ms) for ranking: ${raised.join(", ")}`);
+    notes.push(
+      `latency without history raised to the measured models' median (${Math.round(reference)} ms before health penalties, times the model's own) for ranking: ${raised.join(", ")}`,
+    );
   }
 }
 

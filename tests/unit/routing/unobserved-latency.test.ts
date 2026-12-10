@@ -90,6 +90,19 @@ describe("unobserved models are never ranked faster than the measured median (R-
     expect(cold.reasons.join(" ")).not.toContain("latency without history raised");
   });
 
+  it("keeps a degraded unobserved model's health penalty when raising it", async () => {
+    const three = [...two, { id: "shaky", providerId: "p1", providerModelId: "k", capabilities: { streaming: true, toolCalling: true, jsonMode: false } }];
+    const { engine, stats, modelHealth } = makeEngine({ models: three, config: { models: { ...config.models, shaky: { tier: "small", fallbackLatencyMs: 2_000 } } } });
+    modelHealth.recordFailure("shaky", "unavailable"); // one failure: degraded, still no history
+    feed(stats, "seen", { interceptMs: 4_000, perTokenMs: 0, inputs: [1_000, 1_000, 1_000, 1_000, 1_000] });
+    const d = await decide(engine, req("hi"));
+    const seen = evalOf(d, "seen").estimatedLatencyMs;
+    expect(evalOf(d, "unseen").estimatedLatencyMs).toBe(seen);
+    const shaky = evalOf(d, "shaky");
+    expect(shaky.latencyConfiguredMs).toBeDefined();
+    expect(shaky.estimatedLatencyMs).toBeGreaterThan(seen);
+  });
+
   it("checks max-latency limits against the model's own estimate, not the raised one", async () => {
     const { engine, stats } = makeEngine({ models: two, config });
     feed(stats, "seen", { interceptMs: 20_000, perTokenMs: 0, inputs: [1_000, 1_000, 1_000, 1_000, 1_000] });
