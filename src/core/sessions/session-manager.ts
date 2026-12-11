@@ -4,6 +4,7 @@ import type { ComplexityLevel } from "../routing/routing.types.js";
 import { cloneState, type SessionStore } from "./session-store.js";
 import {
   MAX_MODEL_SEGMENTS,
+  type FailedAttempt,
   type SessionAction,
   type SessionAffinityMode,
   type SessionRef,
@@ -53,7 +54,10 @@ export interface TurnRecord {
   disconnected: boolean;
   /** See SessionTurn.keyRateLimited. */
   keyRateLimited?: boolean;
+  /** See SessionTurn.latencyMs: the served attempt's own turn time. */
   latencyMs: number;
+  /** What the client waited, failed attempts included (session totalLatencyMs). Default: latencyMs. */
+  elapsedMs?: number;
   inputTokens: number | null;
   outputTokens: number | null;
   reasoningTokens: number | null;
@@ -67,6 +71,8 @@ export interface TurnRecord {
   midStreamFailure?: boolean;
   /** See SessionTurn.cutOffDiscarded. */
   cutOffDiscarded?: string[];
+  /** See SessionTurn.failedAttempts. */
+  failedAttempts?: FailedAttempt[];
 }
 
 class TimeoutError extends Error {}
@@ -392,7 +398,7 @@ export class SessionManager {
     s.totalInputTokens += t.inputTokens ?? 0;
     s.totalOutputTokens += t.outputTokens ?? 0;
     s.totalReasoningTokens += t.reasoningTokens ?? 0;
-    s.totalLatencyMs += t.latencyMs;
+    s.totalLatencyMs += t.elapsedMs ?? t.latencyMs;
     s.lastActivityAt = new Date(this.now());
     if (t.phase) s.currentPhase = t.phase;
 
@@ -431,6 +437,7 @@ export class SessionManager {
       ...(t.truncated ? { truncated: true } : {}),
       ...(t.midStreamFailure ? { midStreamFailure: true } : {}),
       ...(t.cutOffDiscarded?.length ? { cutOffDiscarded: [...t.cutOffDiscarded] } : {}),
+      ...(t.failedAttempts?.length ? { failedAttempts: t.failedAttempts.map((a) => ({ ...a })) } : {}),
     });
     if (s.recent.length > this.opts.config.recentWindow) s.recent.splice(0, s.recent.length - this.opts.config.recentWindow);
     this.scheduleSave(s);

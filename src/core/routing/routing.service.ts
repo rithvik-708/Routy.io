@@ -67,6 +67,8 @@ export interface RequestSession {
   reason: string | null;
   context: SessionRoutingContext | null;
   phase: TaskPhase | null;
+  /** The request's fallback steps so far (set by the API layer); read when the request finishes. */
+  chain?: () => readonly FallbackStep[];
 }
 
 export interface IntelligentPlan {
@@ -168,6 +170,11 @@ export class RoutingService {
       // Only agent turns count as cut off (see isCutOffReply): a side request with a
       // small max_tokens (e.g. title generation) must not move the session.
       const truncated = isCutOffReply(t);
+      const own = attemptTiming(t);
+      // Attempts that failed before responding (R-47): their time belongs to the model that failed.
+      const failedAttempts = (rs.chain?.() ?? [])
+        .filter((s) => s.errorKind !== "length")
+        .map((s) => ({ model: s.fromModel, errorCode: s.errorCode, errorKind: s.errorKind, ...(s.latencyMs !== undefined ? { latencyMs: s.latencyMs } : {}) }));
       mgr.recordTurn(rs.lease, {
         mode: resolved.mode,
         model: t.resolvedModel,
@@ -177,7 +184,8 @@ export class RoutingService {
         disconnected: t.clientDisconnected,
         // A key-wide 429 is not a failure of the model (R-43); a per-model one is.
         keyRateLimited: t.errorCode === "provider_rate_limited" && t.rateLimitScope !== "model",
-        latencyMs: t.latencyMs,
+        latencyMs: own.latencyMs,
+        elapsedMs: t.latencyMs,
         inputTokens: t.usage.inputTokens,
         outputTokens: t.usage.outputTokens,
         reasoningTokens: t.usage.reasoningTokens ?? null,
@@ -188,6 +196,7 @@ export class RoutingService {
         truncated,
         midStreamFailure: isMidStreamFailure(t),
         ...(routingMeta?.cutOffModels?.length ? { cutOffDiscarded: routingMeta.cutOffModels } : {}),
+        ...(failedAttempts.length ? { failedAttempts } : {}),
       });
     });
     return rs;

@@ -212,6 +212,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
             })
           : null;
         if (ref) session = await deps.routing.beginSession(tracker, ref, routing, routingInput, parsed.routing?.session_metadata);
+        if (session) session.chain = () => chain;
       } else if (parsed.routing !== undefined) {
         // Never silently ignore controls the gateway cannot honour.
         throw unsupportedParameter("routing", "routing is not enabled on this gateway");
