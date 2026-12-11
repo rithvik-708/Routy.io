@@ -172,9 +172,18 @@ export class RoutingService {
       const truncated = isCutOffReply(t);
       const own = attemptTiming(t);
       // Attempts that failed before responding (R-47): their time belongs to the model that failed.
+      const failedAt = Date.now();
       const failedAttempts = (rs.chain?.() ?? [])
         .filter((s) => s.errorKind !== "length")
-        .map((s) => ({ model: s.fromModel, errorCode: s.errorCode, errorKind: s.errorKind, ...(s.latencyMs !== undefined ? { latencyMs: s.latencyMs } : {}) }));
+        .map((s) => ({
+          model: s.fromModel,
+          errorCode: s.errorCode,
+          errorKind: s.errorKind,
+          ...(s.latencyMs !== undefined ? { latencyMs: s.latencyMs } : {}),
+          ...(s.rateLimitScope ? { rateLimitScope: s.rateLimitScope } : {}),
+          // A per-model 429 with Retry-After holds that model for this session (R-48).
+          ...(s.rateLimitScope === "model" && s.retryAfterSeconds ? { holdUntil: failedAt + s.retryAfterSeconds * 1000 } : {}),
+        }));
       mgr.recordTurn(rs.lease, {
         mode: resolved.mode,
         model: t.resolvedModel,

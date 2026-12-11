@@ -1,5 +1,5 @@
 import type { ModelConfig } from "../../models/model.types.js";
-import { ProviderError, type ProviderErrorKind } from "../../../utils/errors.js";
+import { ProviderError, type ProviderErrorKind, type RateLimitScope } from "../../../utils/errors.js";
 
 export interface FallbackStep {
   fromModel: string;
@@ -16,6 +16,9 @@ export interface FallbackStep {
    * Optional: absent on steps recorded before it existed.
    */
   latencyMs?: number;
+  /** A 429 only: what it limited (the whole API key, or this model), and its Retry-After (R-48). */
+  rateLimitScope?: RateLimitScope;
+  retryAfterSeconds?: number;
 }
 
 /** Why a successful attempt's result must not be served when another model can still try. */
@@ -96,7 +99,15 @@ export async function executeWithFallback<T>(
         if (rejected && !opts.signal.aborted) return { ...rejected, chain };
         throw err;
       }
-      const step: FallbackStep = { fromModel: model.id, toModel: next.id, errorCode: err.code, errorKind: err.kind, latencyMs: took() };
+      const step: FallbackStep = {
+        fromModel: model.id,
+        toModel: next.id,
+        errorCode: err.code,
+        errorKind: err.kind,
+        latencyMs: took(),
+        ...(err.rateLimitScope ? { rateLimitScope: err.rateLimitScope } : {}),
+        ...(err.retryAfterSeconds !== null ? { retryAfterSeconds: err.retryAfterSeconds } : {}),
+      };
       chain.push(step);
       opts.onFallback?.(step);
       continue;

@@ -1,4 +1,6 @@
 import type { SessionLease } from "../../sessions/session-manager.js";
+import type { SessionTurn } from "../../sessions/session.types.js";
+import { PROVIDER_FAILURE_CODES } from "../stats/routing-stats.js";
 import type { SessionAffinityMode, TaskPhase } from "../routing.config.js";
 import type { ComplexityLevel } from "../routing.types.js";
 
@@ -52,6 +54,39 @@ export interface SessionRoutingContext {
   lastTurnMidStreamFailure?: boolean;
   /** Models with a mid-stream failure in the recent window (not switch targets). */
   midStreamFailedModels?: string[];
+  /**
+   * Models that failed before responding in the recent window (R-48): a provider failure (first-byte
+   * timeout, 5xx, network error) or a per-model 429, whether a fallback then served the turn
+   * (SessionTurn.failedAttempts) or the turn failed. Key-wide 429s, disconnects and mid-stream
+   * failures (midStreamFailedModels) are not listed. Not adaptive switch targets.
+   */
+  failedModels?: string[];
+  /** Models held after a per-model 429 with Retry-After: model -> epoch ms the hold ends (only holds not yet over). */
+  heldModels?: Record<string, number>;
+}
+
+/** Error codes of a turn that failed before responding and says something about its model (R-48). */
+const PRE_RESPONSE_FAILURE_CODES: ReadonlySet<string> = new Set([...PROVIDER_FAILURE_CODES, "provider_rate_limited"]);
+
+/**
+ * Models with a pre-response failure in these turns, and per-model 429 holds that are not over
+ * at `now` (R-48). A model's own failed turn counts unless the client left, the 429 limited the
+ * whole key, or the stream had already started (that is a mid-stream failure).
+ */
+export function preResponseFailures(recent: readonly SessionTurn[], now: number): { failedModels: string[]; heldModels: Record<string, number> } {
+  const failed = new Set<string>();
+  const held: Record<string, number> = {};
+  for (const t of recent) {
+    if (t.model !== null && !t.ok && !t.disconnected && !t.keyRateLimited && t.midStreamFailure !== true && t.errorCode !== null && PRE_RESPONSE_FAILURE_CODES.has(t.errorCode)) {
+      failed.add(t.model);
+    }
+    for (const a of t.failedAttempts ?? []) {
+      if (a.errorKind === "rate_limit" && a.rateLimitScope !== "model") continue;
+      failed.add(a.model);
+      if (a.holdUntil !== undefined && a.holdUntil > now) held[a.model] = Math.max(held[a.model] ?? 0, a.holdUntil);
+    }
+  }
+  return { failedModels: [...failed], heldModels: held };
 }
 
 const median = (xs: number[]) => {
@@ -61,7 +96,7 @@ const median = (xs: number[]) => {
   return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
 };
 
-export function buildSessionContext(lease: SessionLease, affinity: SessionAffinityMode, maxTurnLatencyMs?: number): SessionRoutingContext {
+export function buildSessionContext(lease: SessionLease, affinity: SessionAffinityMode, maxTurnLatencyMs?: number, now = Date.now()): SessionRoutingContext {
   const s = lease.state;
   const recent = s.recent;
   const current = s.currentModel;
@@ -96,6 +131,7 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
   const lastOnCurrent = current === null ? undefined : [...recent].reverse().find((t) => !t.disconnected && t.model === current);
   const lastTurnMidStreamFailure = lastOnCurrent?.midStreamFailure === true;
   const midStreamFailedModels = [...new Set(recent.filter((t) => t.midStreamFailure === true && t.model !== null).map((t) => t.model!))];
+  const { failedModels, heldModels } = preResponseFailures(recent, now);
   return {
     sessionId: s.sessionId,
     affinity,
@@ -118,6 +154,8 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
     truncatedModels,
     lastTurnMidStreamFailure,
     midStreamFailedModels,
+    failedModels,
+    heldModels,
   };
 }
 
@@ -140,5 +178,7 @@ export function summarizeContext(c: SessionRoutingContext): Record<string, unkno
     truncatedModels: c.truncatedModels ?? [],
     lastTurnMidStreamFailure: c.lastTurnMidStreamFailure ?? false,
     midStreamFailedModels: c.midStreamFailedModels ?? [],
+    failedModels: c.failedModels ?? [],
+    heldModels: c.heldModels ?? {},
   };
 }

@@ -45,6 +45,13 @@ export interface FailedAttempt {
   errorKind: string;
   /** How long the attempt took before it failed (ms). Absent when it was not timed. */
   latencyMs?: number;
+  /** A 429 only: what it limited. A key-wide 429 says nothing about the model (R-43). */
+  rateLimitScope?: "key" | "model";
+  /**
+   * A per-model 429 with Retry-After: until when (epoch ms) the model is held, i.e. not
+   * routed to by this session (R-48).
+   */
+  holdUntil?: number;
 }
 
 export interface SessionTurn {
