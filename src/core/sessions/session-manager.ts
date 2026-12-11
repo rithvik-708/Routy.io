@@ -1,6 +1,6 @@
 import type { Logger } from "../../observability/logger.js";
 import type { SessionConfig } from "../routing/routing.config.js";
-import type { ComplexityLevel } from "../routing/routing.types.js";
+import { COMPLEXITY_LEVELS, type ComplexityLevel, type TaskCategory } from "../routing/routing.types.js";
 import { cloneState, type SessionStore } from "./session-store.js";
 import {
   MAX_MODEL_SEGMENTS,
@@ -73,6 +73,16 @@ export interface TurnRecord {
   cutOffDiscarded?: string[];
   /** See SessionTurn.failedAttempts. */
   failedAttempts?: FailedAttempt[];
+  /** See SessionTurn.category. */
+  category?: TaskCategory | null;
+}
+
+/** What an agent turn's routing decision says about the session's task (R-52). */
+export interface TaskNote {
+  category: TaskCategory;
+  complexity: { level: ComplexityLevel; score: number };
+  /** This request was the first after a context compaction. */
+  compactionDetected: boolean;
 }
 
 class TimeoutError extends Error {}
@@ -231,7 +241,7 @@ export class SessionManager {
       currentProvider: null,
       currentModelSince: null,
       currentPhase: null,
-      affinity: { anchorComplexity: null, lastSwitchAt: null },
+      affinity: { anchorComplexity: null, lastSwitchAt: null, taskCategory: null, peakComplexity: null, compactedAt: null },
       requestCount: 0,
       completedCount: 0,
       autoRequestCount: 0,
@@ -263,7 +273,7 @@ export class SessionManager {
     s.currentProvider = null;
     s.currentModelSince = null;
     s.currentPhase = null;
-    s.affinity = { anchorComplexity: null, lastSwitchAt: null };
+    s.affinity = { anchorComplexity: null, lastSwitchAt: null, taskCategory: null, peakComplexity: null, compactedAt: null };
     s.recent = [];
     return from;
   }
@@ -366,6 +376,31 @@ export class SessionManager {
   }
 
   /**
+   * Record what an agent turn's decision says about the session's task (R-52): its category
+   * (kept from the first agent turn), its peak complexity, and a compaction when one was
+   * detected. Only changes are saved.
+   */
+  noteTask(lease: SessionLease, n: TaskNote): void {
+    const a = lease.state.affinity;
+    let changed = false;
+    if (!a.taskCategory) {
+      a.taskCategory = n.category;
+      changed = true;
+    }
+    const rank = (l: ComplexityLevel) => COMPLEXITY_LEVELS.indexOf(l);
+    const peak = a.peakComplexity;
+    if (!peak || rank(n.complexity.level) > rank(peak.level) || (n.complexity.level === peak.level && n.complexity.score > peak.score)) {
+      a.peakComplexity = { level: n.complexity.level, score: n.complexity.score };
+      changed = true;
+    }
+    if (n.compactionDetected && a.compactedAt == null) {
+      a.compactedAt = lease.requestNumber;
+      changed = true;
+    }
+    if (changed) this.scheduleSave(lease.state);
+  }
+
+  /**
    * Pre-response fallback served the request with a different model than the
    * preferred one: the executed model becomes preferred (forced switch).
    */
@@ -438,6 +473,8 @@ export class SessionManager {
       ...(t.midStreamFailure ? { midStreamFailure: true } : {}),
       ...(t.cutOffDiscarded?.length ? { cutOffDiscarded: [...t.cutOffDiscarded] } : {}),
       ...(t.failedAttempts?.length ? { failedAttempts: t.failedAttempts.map((a) => ({ ...a })) } : {}),
+      ...(t.inputTokens !== null ? { inputTokens: t.inputTokens } : {}),
+      ...(t.category ? { category: t.category } : {}),
     });
     if (s.recent.length > this.opts.config.recentWindow) s.recent.splice(0, s.recent.length - this.opts.config.recentWindow);
     this.scheduleSave(s);

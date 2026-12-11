@@ -4,7 +4,7 @@
  * completions or tool arguments.
  */
 import type { SessionAffinityMode, TaskPhase } from "../routing/routing.config.js";
-import type { ComplexityLevel } from "../routing/routing.types.js";
+import type { ComplexityLevel, TaskCategory } from "../routing/routing.types.js";
 
 export type { SessionAffinityMode } from "../routing/routing.config.js";
 
@@ -99,6 +99,10 @@ export interface SessionTurn {
    * (R-47). Optional: absent when there were none, and in rows written before it existed.
    */
   failedAttempts?: FailedAttempt[];
+  /** Provider-reported input tokens of the turn (compaction detection, R-52). Optional: absent in older rows. */
+  inputTokens?: number | null;
+  /** The turn's task category as classified (R-52: a summarization turn marks a compaction). Optional. */
+  category?: TaskCategory;
 }
 
 export interface ModelSegment {
@@ -116,6 +120,16 @@ export interface AffinityState {
   anchorComplexity: ComplexityLevel | null;
   /** Request number of the last switch (any kind). */
   lastSwitchAt: number | null;
+  /**
+   * The session's task category, from its first agent turn (R-52). The session's quality
+   * estimates use it on every request, and after a compaction its agent turns keep it.
+   * Optional: absent in rows written before it existed.
+   */
+  taskCategory?: TaskCategory | null;
+  /** The highest complexity the session's agent turns have reached (R-52). Optional. */
+  peakComplexity?: { level: ComplexityLevel; score: number } | null;
+  /** Request number at which a context compaction was detected (R-52). Optional. */
+  compactedAt?: number | null;
 }
 
 export interface InitialRouting {

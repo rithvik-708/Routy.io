@@ -2,7 +2,7 @@ import type { SessionLease } from "../../sessions/session-manager.js";
 import type { SessionTurn } from "../../sessions/session.types.js";
 import { PROVIDER_FAILURE_CODES } from "../stats/routing-stats.js";
 import type { SessionAffinityMode, TaskPhase } from "../routing.config.js";
-import type { ComplexityLevel } from "../routing.types.js";
+import { COMPLEXITY_LEVELS, type ComplexityLevel, type TaskCategory } from "../routing.types.js";
 
 /**
  * Structured session context handed to the routing engine. Derived from session
@@ -76,6 +76,19 @@ export interface SessionRoutingContext {
   failedModels?: string[];
   /** Models held after a per-model 429 with Retry-After: model -> epoch ms the hold ends (only holds not yet over). */
   heldModels?: Record<string, number>;
+  /**
+   * The session's task (R-52): its category from the first agent turn, the highest complexity
+   * its agent turns reached, whether a context compaction happened, and what a compaction on
+   * this request would look like (the largest provider-reported input of the recent turns and
+   * whether a summarization turn followed it). Absent in contexts built before it existed.
+   */
+  task?: {
+    category: TaskCategory | null;
+    peakComplexity: { level: ComplexityLevel; score: number } | null;
+    compacted: boolean;
+    peakInputTokens: number | null;
+    summarizedSincePeak: boolean;
+  };
 }
 
 /** Error codes of a turn that failed before responding and says something about its model (R-48). */
@@ -149,6 +162,12 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
   const lastTurnMidStreamFailure = lastOnCurrent?.midStreamFailure === true;
   const midStreamFailedModels = [...new Set(recent.filter((t) => t.midStreamFailure === true && t.model !== null).map((t) => t.model!))];
   const { failedModels, heldModels } = preResponseFailures(recent, now);
+  let peakAt = -1;
+  for (let i = 0; i < recent.length; i++) {
+    const n = recent[i]!.inputTokens;
+    if (n != null && (peakAt < 0 || n > recent[peakAt]!.inputTokens!)) peakAt = i;
+  }
+  const a = s.affinity;
   return {
     sessionId: s.sessionId,
     affinity,
@@ -175,6 +194,13 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
     midStreamFailedModels,
     failedModels,
     heldModels,
+    task: {
+      category: a.taskCategory ?? null,
+      peakComplexity: a.peakComplexity && (COMPLEXITY_LEVELS as readonly string[]).includes(a.peakComplexity.level) ? a.peakComplexity : null,
+      compacted: a.compactedAt != null,
+      peakInputTokens: peakAt >= 0 ? recent[peakAt]!.inputTokens! : null,
+      summarizedSincePeak: peakAt >= 0 && recent.slice(peakAt).some((t) => t.category === "summarization"),
+    },
   };
 }
 
@@ -199,5 +225,6 @@ export function summarizeContext(c: SessionRoutingContext): Record<string, unkno
     midStreamFailedModels: c.midStreamFailedModels ?? [],
     failedModels: c.failedModels ?? [],
     heldModels: c.heldModels ?? {},
+    task: c.task ?? null,
   };
 }

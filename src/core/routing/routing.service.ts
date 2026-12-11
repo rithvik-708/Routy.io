@@ -69,6 +69,8 @@ export interface RequestSession {
   phase: TaskPhase | null;
   /** The request's fallback steps so far (set by the API layer); read when the request finishes. */
   chain?: () => readonly FallbackStep[];
+  /** The task category routing classified the request as (R-52); recorded on the turn. */
+  category?: TaskCategory | null;
 }
 
 export interface IntelligentPlan {
@@ -206,6 +208,7 @@ export class RoutingService {
         midStreamFailure: isMidStreamFailure(t),
         ...(routingMeta?.cutOffModels?.length ? { cutOffDiscarded: routingMeta.cutOffModels } : {}),
         ...(failedAttempts.length ? { failedAttempts } : {}),
+        ...(rs.category ? { category: rs.category } : {}),
       });
     });
     return rs;
