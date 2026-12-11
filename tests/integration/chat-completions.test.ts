@@ -158,6 +158,18 @@ describe("model and request errors", () => {
     expect(upstream.requests).toHaveLength(0);
   });
 
+  // R-55: OpenCode's title request (no tools, small_model routy/auto) carries reasoning_effort:
+  // 2.4.5 always sends "low", 1.19.x when the model entry has "reasoning": true.
+  it.each([["nim-test"], ["routy/auto"]])("accepts reasoning_effort on %s and does not forward it", async (model) => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "Title" })));
+    const res = await post(app, { ...hello, model, reasoning_effort: "low", max_tokens: 32 });
+    expect(res.status).toBe(200);
+    expect(upstream.requests).toHaveLength(1);
+    expect(upstream.requests[0]!.body).not.toHaveProperty("reasoning_effort");
+    await settled(app);
+    expect(app.memory!.records[0]).toMatchObject({ status: "success", errorCode: null });
+  });
+
   it("returns the error envelope for unknown routes", async () => {
     const res = await fetch(`${app.baseUrl}/v1/nothing`, { headers: { authorization: `Bearer ${TEST_KEY}` } });
     expect(res.status).toBe(404);

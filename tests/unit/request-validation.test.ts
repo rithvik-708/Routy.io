@@ -85,6 +85,14 @@ describe("chat completion request validation", () => {
     expect(() => parseChatCompletionRequest({ ...valid, logprobs: false, store: false, logit_bias: {}, modalities: ["text"] })).not.toThrow();
   });
 
+  it("accepts reasoning_effort without forwarding it (R-55)", () => {
+    for (const effort of ["none", "minimal", "low", "medium", "high", "xhigh", null]) {
+      const req = parseChatCompletionRequest({ ...valid, reasoning_effort: effort });
+      expect(toModelParameters(req)).toEqual({});
+    }
+    expectError({ ...valid, reasoning_effort: "extreme" }, "invalid_request", "reasoning_effort");
+  });
+
   it("maps max_tokens and rejects conflicting limits", () => {
     expect(toModelParameters(parseChatCompletionRequest({ ...valid, max_tokens: 50 })).maxTokens).toBe(50);
     expectError({ ...valid, max_tokens: 50, max_completion_tokens: 60 }, "invalid_request", "max_tokens");

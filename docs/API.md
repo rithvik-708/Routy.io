@@ -46,10 +46,11 @@ OpenAI Chat Completions compatible.
 | `frequency_penalty`, `presence_penalty`, `seed` | forwarded |
 | `user` | forwarded to the provider, never logged |
 | `n` | only `1` |
+| `reasoning_effort` | `none`, `minimal`, `low`, `medium`, `high` or `xhigh`; accepted, **not forwarded**. Routy can't set a reasoning budget upstream, so the routed model's own reasoning settings apply (as for `reasoning` on `/v1/responses`). OpenCode sends it on its title request |
 
 Explicitly **rejected** with `400 unsupported_parameter`: `logprobs`, `top_logprobs`,
 `logit_bias`, `audio`, `modalities` (other than `["text"]`), `prediction`, `functions`,
-`function_call`, `web_search_options`, `reasoning_effort`, `service_tier`, `store`,
+`function_call`, `web_search_options`, `service_tier`, `store`,
 `metadata`, `n > 1`, and any unknown parameter. Neutral values (`logprobs: false`,
 `store: false`, empty `logit_bias`/`metadata`) are accepted.
 
