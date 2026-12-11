@@ -202,6 +202,19 @@ const sessionConfigSchema = z
         phaseChangeMarginFactor: z.number().min(0).max(1).default(0.5),
         /** Minimum heuristic phase confidence for a phase change to count. */
         phaseChangeMinConfidence: z.number().min(0).max(1).default(0.5),
+        /**
+         * A phase change counts (reduces the margin) only once the new phase has held for this
+         * many turns in a row, this request included (R-51): the phase label changed on 70% of
+         * agent turns, so without it the margin was halved most of the time. 1 = any change.
+         */
+        phaseChangeMinTurns: z.number().int().min(1).max(8).default(2),
+        /**
+         * Moves between the agent loop's phases (code_analysis, implementation, testing,
+         * debugging) are not task changes: an agent reads, edits, tests and fixes in a loop.
+         * Only transitions in or out of the loop (planning -> implementation, testing ->
+         * completion, review ...) reduce the margin (R-51).
+         */
+        ignoreAgentLoopPhaseChanges: z.boolean().default(true),
       })
       .strict()
       .prefault({}),

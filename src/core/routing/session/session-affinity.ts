@@ -43,6 +43,35 @@ export interface AffinityInput {
 
 const levelIndex = (l: string | null) => (l === null ? -1 : (COMPLEXITY_LEVELS as readonly string[]).indexOf(l));
 
+/** The agent loop: reading, editing, testing and fixing code. Moves inside it are not task changes (R-51). */
+const AGENT_LOOP_PHASES: ReadonlySet<TaskPhase> = new Set(["code_analysis", "implementation", "testing", "debugging"]);
+
+/**
+ * The phase change that reduces the switching margin on this request, or null (R-51). The
+ * request's phase must be known, confident enough, and have held for phaseChangeMinTurns turns
+ * in a row (this request and the previous finished turns); the phase before that run is the
+ * one it changed from. With ignoreAgentLoopPhaseChanges, a move between two agent-loop phases
+ * does not count. So a change reduces the margin on one turn, once it has persisted, not on
+ * every turn the label flickers.
+ */
+export function persistentPhaseChange(
+  phase: { phase: TaskPhase; confidence: number } | undefined,
+  ctx: Pick<SessionRoutingContext, "previousPhase" | "recentPhases">,
+  sw: Pick<SessionConfig["switching"], "phaseChangeMinConfidence" | "phaseChangeMinTurns" | "ignoreAgentLoopPhaseChanges">,
+): { from: TaskPhase; to: TaskPhase } | null {
+  if (!phase || phase.phase === "unknown" || phase.confidence < sw.phaseChangeMinConfidence) return null;
+  // Phases of the finished turns, newest last; a context without the list has only the last one.
+  const history = ctx.recentPhases ?? (ctx.previousPhase && ctx.previousPhase !== "unknown" ? [ctx.previousPhase] : []);
+  const held = sw.phaseChangeMinTurns - 1; // previous turns that must already be in the new phase
+  if (history.length < held + 1) return null;
+  const run = history.slice(history.length - held);
+  if (!run.every((p) => p === phase.phase)) return null;
+  const from = history[history.length - held - 1]!;
+  if (from === phase.phase) return null;
+  if (sw.ignoreAgentLoopPhaseChanges && AGENT_LOOP_PHASES.has(from) && AGENT_LOOP_PHASES.has(phase.phase)) return null;
+  return { from, to: phase.phase };
+}
+
 /**
  * Strategy-specific advantage of `alt` over `cur`, in the strategy's own units:
  * balanced/research use their utility; quality_first the quality estimate;
@@ -335,10 +364,8 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
   const advantage = strategyAdvantage(input.strategy, top, curRanked, cands);
   let threshold = sw.margins[input.strategy as keyof typeof sw.margins] ?? sw.margins.balanced;
   const adjust: string[] = [];
-  const ph = input.phase;
-  if (ph && ctx.previousPhase && ph.phase !== "unknown" && ctx.previousPhase !== "unknown" && ph.phase !== ctx.previousPhase && ph.confidence >= sw.phaseChangeMinConfidence) {
-    adjust.push(`phase ${ctx.previousPhase} -> ${ph.phase}`);
-  }
+  const change = persistentPhaseChange(input.phase, ctx, sw);
+  if (change) adjust.push(`phase ${change.from} -> ${change.to}${sw.phaseChangeMinTurns > 1 ? ` (held ${sw.phaseChangeMinTurns} turns)` : ""}`);
   const jump = ctx.anchorComplexity === null ? 0 : Math.abs(levelIndex(input.request.analysis.complexity.level) - levelIndex(ctx.anchorComplexity));
   if (jump >= sw.complexityJumpLevels) adjust.push(`complexity ${ctx.anchorComplexity} -> ${input.request.analysis.complexity.level}`);
   if (adjust.length) threshold = round(threshold * sw.phaseChangeMarginFactor);
