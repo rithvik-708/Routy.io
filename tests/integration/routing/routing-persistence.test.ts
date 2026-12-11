@@ -88,7 +88,7 @@ describe.skipIf(!url)("routing telemetry persistence and analytics (PostgreSQL)"
 
     expect(s).toMatchObject({ mode: "shadow", executedModel: "oai-test", selectedModel: "nim-test", shadowAgreement: false });
     expect(f).toMatchObject({ fallbackOccurred: true, selectedModel: "nim-test", executedModel: "oai-test" });
-    expect(f!.fallbackChain).toEqual([{ fromModel: "nim-test", toModel: "oai-test", errorCode: "provider_unavailable", errorKind: "unavailable" }]);
+    expect(f!.fallbackChain).toEqual([{ fromModel: "nim-test", toModel: "oai-test", errorCode: "provider_unavailable", errorKind: "unavailable", latencyMs: expect.any(Number) }]);
     expect(n).toMatchObject({ inferenceStatus: "not_executed", routingError: "no_eligible_model", selectedModel: null, httpStatus: 400 });
 
     // Inference rows link back to their decision.

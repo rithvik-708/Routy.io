@@ -54,6 +54,12 @@ export const inferenceRequests = pgTable(
     latencyMs: integer("latency_ms").notNull(),
     timeToFirstTokenMs: integer("ttft_ms"),
     generationMs: integer("generation_ms"),
+    /**
+     * Streaming: the served attempt's own time to first token, from its upstream call (R-47).
+     * ttft_ms is what the client waited, attempts that failed before a fallback included.
+     * NULL on rows written before it was recorded.
+     */
+    attemptTtftMs: integer("attempt_ttft_ms"),
 
     /** Estimate from configured list prices, not the provider's billed amount. */
     estimatedCostUsd: numeric("estimated_cost_usd", { precision: 20, scale: 10, mode: "number" }),

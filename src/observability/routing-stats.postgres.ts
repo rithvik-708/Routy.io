@@ -223,35 +223,57 @@ export class PostgresRoutingStats implements RoutingStatsSource {
     };
   }
 
-  /** Per-model reliability and latency over the last `secs` seconds. */
+  /**
+   * Per-model reliability and latency over the last `secs` seconds.
+   *
+   * Timing is the model's own (R-47): the served attempt's generation time and time to first
+   * token (attempt_ttft_ms), not what the client waited, which includes attempts that failed
+   * before a fallback. Rows written before attempt_ttft_ms existed use ttft_ms. Attempts that
+   * timed out before a fallback served the request are latency samples of the model that timed
+   * out, with the time they took (their failure is counted by fallbackFailureRows).
+   */
   private modelRows(secs: number) {
     return this.handle.sql<ModelRecentRow[]>`
-      select resolved_model as model,
-             count(*)::int as n,
+      with calls as (
+        select resolved_model as model, status, error_code,
+               coalesce(generation_ms, latency_ms) as lat,
+               coalesce(attempt_ttft_ms, ttft_ms) as ttft,
+               output_tokens, input_tokens, true as is_row
+        from inference_requests
+        where created_at > now() - make_interval(secs => ${secs})
+          and resolved_model is not null
+          and not client_disconnected
+          and (status = 'success' or error_code = any(${failureCodes}))
+        union all
+        select step->>'fromModel', 'error', 'provider_timeout', (step->>'latencyMs')::int, null, null, null, false
+        from routing_decisions rd, jsonb_array_elements(rd.fallback_chain) as step
+        where rd.created_at > now() - make_interval(secs => ${secs})
+          and rd.fallback_occurred
+          and (step->>'errorCode') = 'provider_timeout'
+          and (step->>'latencyMs') is not null
+      )
+      select model,
+             count(*) filter (where is_row)::int as n,
              count(*) filter (where status = 'success')::int as ok,
              -- latency: successes and provider timeouts (a model that times out is slow, not only unreliable)
-             avg(latency_ms) filter (where status = 'success' or error_code = 'provider_timeout')::float8 as avg_lat,
-             (percentile_cont(0.5) within group (order by latency_ms) filter (where status = 'success' or error_code = 'provider_timeout'))::float8 as p50,
-             (percentile_cont(0.95) within group (order by latency_ms) filter (where status = 'success' or error_code = 'provider_timeout'))::float8 as p95,
-             (percentile_cont(0.5) within group (order by ttft_ms) filter (where status = 'success' and ttft_ms is not null))::float8 as ttft,
+             avg(lat) filter (where status = 'success' or error_code = 'provider_timeout')::float8 as avg_lat,
+             (percentile_cont(0.5) within group (order by lat) filter (where status = 'success' or error_code = 'provider_timeout'))::float8 as p50,
+             (percentile_cont(0.95) within group (order by lat) filter (where status = 'success' or error_code = 'provider_timeout'))::float8 as p95,
+             (percentile_cont(0.5) within group (order by ttft) filter (where status = 'success' and ttft is not null))::float8 as ttft,
              -- decode throughput: tokens after the first one arrived (streamed calls only), so TTFT is not counted twice
-             (percentile_cont(0.5) within group (order by output_tokens * 1000.0 / (latency_ms - ttft_ms))
-                filter (where status = 'success' and output_tokens > 0 and ttft_ms is not null and latency_ms > ttft_ms))::float8 as tps,
+             (percentile_cont(0.5) within group (order by output_tokens * 1000.0 / (lat - ttft))
+                filter (where status = 'success' and output_tokens > 0 and ttft is not null and lat > ttft))::float8 as tps,
              -- TTFT ~ a + b x prompt tokens (prefill grows with the prompt)
-             regr_intercept(ttft_ms, input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)::float8 as ttft_a,
-             regr_slope(ttft_ms, input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)::float8 as ttft_b,
-             regr_count(ttft_ms, input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)::int as ttft_n,
-             min(input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)::float8 as ttft_min,
-             max(input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)::float8 as ttft_max,
+             regr_intercept(ttft, input_tokens) filter (where status = 'success' and ttft is not null and input_tokens is not null)::float8 as ttft_a,
+             regr_slope(ttft, input_tokens) filter (where status = 'success' and ttft is not null and input_tokens is not null)::float8 as ttft_b,
+             regr_count(ttft, input_tokens) filter (where status = 'success' and ttft is not null and input_tokens is not null)::int as ttft_n,
+             min(input_tokens) filter (where status = 'success' and ttft is not null and input_tokens is not null)::float8 as ttft_min,
+             max(input_tokens) filter (where status = 'success' and ttft is not null and input_tokens is not null)::float8 as ttft_max,
              -- slope of the fit through the origin (used when the intercept comes out negative)
-             (sum(input_tokens::float8 * ttft_ms) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null)
-               / nullif(sum(input_tokens::float8 * input_tokens) filter (where status = 'success' and ttft_ms is not null and input_tokens is not null), 0))::float8 as ttft_o
-      from inference_requests
-      where created_at > now() - make_interval(secs => ${secs})
-        and resolved_model is not null
-        and not client_disconnected
-        and (status = 'success' or error_code = any(${failureCodes}))
-      group by resolved_model`;
+             (sum(input_tokens::float8 * ttft) filter (where status = 'success' and ttft is not null and input_tokens is not null)
+               / nullif(sum(input_tokens::float8 * input_tokens) filter (where status = 'success' and ttft is not null and input_tokens is not null), 0))::float8 as ttft_o
+      from calls
+      group by model`;
   }
 
     // Attempts that failed before a fallback have no inference row of their own: they count
