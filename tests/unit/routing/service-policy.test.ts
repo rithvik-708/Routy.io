@@ -268,7 +268,7 @@ describe("pre-response fallback", () => {
     );
     expect(out.result).toBe("ok");
     expect(calls).toEqual(["a", "b"]);
-    expect(out.chain).toEqual([{ fromModel: "a", toModel: "b", errorCode: "provider_timeout", errorKind: "timeout" }]);
+    expect(out.chain).toEqual([{ fromModel: "a", toModel: "b", errorCode: "provider_timeout", errorKind: "timeout", latencyMs: expect.any(Number) }]);
   });
 
   it("does not fall back when disabled, when the client left, or after the last model", async () => {

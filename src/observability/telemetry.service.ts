@@ -38,11 +38,24 @@ export interface RequestTelemetry {
 
   usage: TokenUsage;
 
-  /** Request start to completion (last byte for streams). */
+  /**
+   * Request start to completion (last byte for streams): what the client waited, attempts
+   * that failed before a fallback included.
+   */
   latencyMs: number;
-  /** Streaming only: request start to first content/tool-call delta sent. */
+  /** Streaming only: request start to first content/tool-call delta sent (client-visible). */
   timeToFirstTokenMs: number | null;
-  /** Upstream call start to last upstream byte. */
+  /**
+   * Streaming only: the served attempt's upstream call start to its first content, reasoning
+   * or tool-call delta. Unlike timeToFirstTokenMs, it excludes attempts that failed before it
+   * (R-47): it is the model's own time to first token. Optional: absent on records built
+   * before it existed.
+   */
+  attemptTtftMs?: number | null;
+  /**
+   * The served (or last) attempt's upstream call start to its last upstream byte: the model's
+   * own turn time. Attempts that failed before a fallback are not included (R-47).
+   */
   generationMs: number | null;
 
   estimatedCostUsd: number | null;

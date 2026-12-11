@@ -10,6 +10,12 @@ export interface FallbackStep {
   /** Provider-reported tokens of a discarded reply (spent, but not part of the served response). */
   discardedInputTokens?: number | null;
   discardedOutputTokens?: number | null;
+  /**
+   * How long the attempt took, from its start to its failure or rejection (R-47). A failed
+   * attempt's wait belongs to the model that failed, not to the model that served the request.
+   * Optional: absent on steps recorded before it existed.
+   */
+  latencyMs?: number;
 }
 
 /** Why a successful attempt's result must not be served when another model can still try. */
@@ -79,6 +85,8 @@ export async function executeWithFallback<T>(
   let rejected: { result: T; model: ModelConfig } | null = null;
   for (let i = 0; ; i++) {
     const model = models[i]!;
+    const startedAt = performance.now();
+    const took = () => Math.round(performance.now() - startedAt);
     let result: T;
     try {
       result = await attempt(model, i);
@@ -88,7 +96,7 @@ export async function executeWithFallback<T>(
         if (rejected && !opts.signal.aborted) return { ...rejected, chain };
         throw err;
       }
-      const step: FallbackStep = { fromModel: model.id, toModel: next.id, errorCode: err.code, errorKind: err.kind };
+      const step: FallbackStep = { fromModel: model.id, toModel: next.id, errorCode: err.code, errorKind: err.kind, latencyMs: took() };
       chain.push(step);
       opts.onFallback?.(step);
       continue;
@@ -97,7 +105,7 @@ export async function executeWithFallback<T>(
     const rejection = opts.enabled && next && !opts.signal.aborted ? (opts.rejectResult?.(result, model) ?? null) : null;
     if (!rejection || !next) return { result, model, chain };
     rejected = { result, model };
-    const step: FallbackStep = { fromModel: model.id, toModel: next.id, ...rejection };
+    const step: FallbackStep = { fromModel: model.id, toModel: next.id, ...rejection, latencyMs: took() };
     chain.push(step);
     opts.onFallback?.(step);
   }

@@ -15,6 +15,8 @@ export interface AttemptSnapshot {
   finishReason: FinishReason | null;
   toolCallCount: number;
   maxUpstreamGapMs: number | null;
+  /** How long the attempt ran: its upstream start to when it was taken (null if it never reached the upstream). */
+  elapsedMs: number | null;
 }
 
 /**
@@ -72,12 +74,16 @@ export class InferenceTracker {
   }
 
   /**
-   * Takes the per-attempt state (model, timing, usage, finish) of an attempt whose result
-   * was discarded, and clears it so the next attempt is measured on its own. Pass the
-   * snapshot to restoreAttempt if that discarded result ends up being served.
+   * Takes the per-attempt state (model, timing, usage, finish) of an attempt that failed or
+   * whose result was discarded, and clears it so the next attempt is measured on its own:
+   * its generation time and time to first token start at its own upstream call, not at the
+   * failed attempt's (R-47). Pass the snapshot to restoreAttempt if that attempt's outcome
+   * ends up being the request's (its error ends the request, or its discarded result is
+   * served after all).
    */
   takeAttempt(): AttemptSnapshot {
     const snap: AttemptSnapshot = {
+      elapsedMs: this.upstreamStart === null ? null : Math.round(performance.now() - this.upstreamStart),
       model: this.model,
       upstreamStart: this.upstreamStart,
       upstreamEnd: this.upstreamEnd,
@@ -157,6 +163,8 @@ export class InferenceTracker {
       usage: this.usage,
       latencyMs: Math.round(now - this.t0),
       timeToFirstTokenMs: this.streaming && this.firstToken !== null ? Math.round(this.firstToken - this.t0) : null,
+      attemptTtftMs:
+        this.streaming && this.firstToken !== null && this.upstreamStart !== null ? Math.round(this.firstToken - this.upstreamStart) : null,
       generationMs:
         this.upstreamStart !== null && this.upstreamEnd !== null ? Math.round(this.upstreamEnd - this.upstreamStart) : null,
       estimatedCostUsd: cost.estimatedCostUsd,

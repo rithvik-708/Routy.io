@@ -291,14 +291,31 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       return { errorCode: LENGTH_TRUNCATION_CODE, errorKind: "length", discardedInputTokens: res.usage.inputTokens, discardedOutputTokens: res.usage.outputTokens };
     };
 
+    // The last attempt that failed, and its own numbers (R-47): taken off the tracker so the
+    // next attempt is timed from its own start, and restored if its error ends the request
+    // (no later attempt ran), so the failure is reported with its model, status and timing.
+    const lastFailure: { value: { err: unknown; snap: AttemptSnapshot } | null } = { value: null };
+    const takeFailedAttempt = (err: unknown) => {
+      lastFailure.value = { err, snap: tracker.takeAttempt() };
+    };
+    const restoreFailedAttempt = (err: unknown) => {
+      const f = lastFailure.value;
+      if (f && f.err === err) tracker.restoreAttempt(f.snap);
+    };
+
     if (!tracker.streaming) {
       try {
         const { result } = await executeWithFallback(
           attemptModels,
           async (model, i) => {
             const p = prepareAttempt(model, i);
-            const res = await deps.inference.complete(p, tracker, work);
-            return { p, res } as { p: PreparedInference; res: NormalizedResponse; snap?: AttemptSnapshot };
+            try {
+              const res = await deps.inference.complete(p, tracker, work);
+              return { p, res } as { p: PreparedInference; res: NormalizedResponse; snap?: AttemptSnapshot };
+            } catch (err) {
+              takeFailedAttempt(err);
+              throw err;
+            }
           },
           {
             signal: work,
@@ -314,6 +331,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
         void reply.headers(routyHeaders(request.id, result.p, routing, session));
         return adapter.respond(result.res, parsed, { id, created, model: result.p.model.id });
       } catch (err) {
+        restoreFailedAttempt(err);
         const e = asRoutyError(err);
         tracker.fail(e, { clientDisconnected: client.signal.aborted });
         throw e;
@@ -347,9 +365,6 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       r.snap = tracker.takeAttempt();
       return { errorCode: LENGTH_TRUNCATION_CODE, errorKind: "length", discardedInputTokens: held.usage?.inputTokens ?? null, discardedOutputTokens: held.usage?.outputTokens ?? null };
     };
-    // The last held attempt that failed, and its own numbers: restored if its error ends the
-    // request (no later attempt ran), so the failure is reported with its upstream status.
-    const heldFailure: { last: { err: unknown; snap: AttemptSnapshot } | null } = { last: null };
     try {
       // Commit to a 200 SSE response only once the upstream has produced its first data
       // event (on an agent turn that can fall back: its first content or tool call), not
@@ -376,9 +391,9 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
             }
             return { p, ev, ...held };
           } catch (err) {
-            // A held attempt may already have streamed reasoning: its first-token time and
-            // status must not be reported as the next attempt's.
-            if (holdReasoningMs !== null) heldFailure.last = { err, snap: tracker.takeAttempt() };
+            // Its timing, first-token time (a held attempt may already have streamed
+            // reasoning) and status must not be reported as the next attempt's.
+            takeFailedAttempt(err);
             throw err;
           }
         },
@@ -398,8 +413,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       pending = result.pending;
       if (plan && routing) deps.routing!.noteFallbackForHeaders(session, routing, plan, chain, prepared.model.id);
     } catch (err) {
-      const held = heldFailure.last;
-      if (held && held.err === err) tracker.restoreAttempt(held.snap);
+      restoreFailedAttempt(err);
       const e = asRoutyError(err);
       tracker.fail(e, { clientDisconnected: client.signal.aborted });
       throw e;
