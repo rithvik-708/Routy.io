@@ -8,8 +8,8 @@
  * medium task, run 2: 0/11 hidden tests, recorded as a successful turn.
  *
  * Detection is deliberately narrow: only an agent turn (the request carried tools) that returned
- * no structured tool call, and only known tool-call markup outside fenced code blocks (a reply that
- * shows such markup in a code block is talking about it, not calling a tool).
+ * no structured tool call, and only known tool-call markup outside fenced code blocks and inline
+ * code (a reply that shows such markup as code is talking about it, not calling a tool).
  */
 
 /** Error code of a turn (or a discarded attempt) whose tool call came back as text. */
@@ -23,11 +23,13 @@ export const TOOL_CALL_AS_TEXT_CODE = "tool_call_as_text";
 const MARKUP =
   /<\/?tool_call>|<\/?arg_(?:key|value)>|<[|｜]tool[▁_]calls?(?:[▁_](?:section[▁_])?begin)?[|｜]>|\[TOOL_CALLS\]|<function=[\w.-]{1,64}>|<invoke name=/i;
 const FENCED = /```[\s\S]*?(?:```|$)/g;
+/** Inline code (`...` on one line): a reply that names the markup in prose is talking about it too. */
+const INLINE_CODE = /`[^`\n]+`/g;
 
-/** Tool-call markup in reply text, outside fenced code blocks. */
+/** Tool-call markup in reply text, outside fenced code blocks and inline code. */
 export function containsToolCallMarkup(text: string): boolean {
   if (!text) return false;
-  return MARKUP.test(text.replace(FENCED, " "));
+  return MARKUP.test(text.replace(FENCED, " ").replace(INLINE_CODE, " "));
 }
 
 /** The fields of a finished reply that decide whether its tool call came back as text. */

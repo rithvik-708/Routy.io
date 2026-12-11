@@ -24,8 +24,13 @@ describe("tool-call markup in reply text (R-54)", () => {
     "The model should emit a structured tool call rather than writing `tool_call` in its text.",
     "Here is the format it uses:\n```\n<tool_call>edit<arg_key>path</arg_key></tool_call>\n```\nThat is what the parser must accept.",
     "Use <div> elements for layout, and a <function> keyword in the template.",
+    "The parser looks for the `<tool_call>` tag and the `<arg_key>` / `<arg_value>` pairs, and `[TOOL_CALLS]` for Mistral.",
   ])("ignores %s", (text) => {
     expect(containsToolCallMarkup(text)).toBe(false);
+  });
+
+  it("still detects markup next to inline code", () => {
+    expect(containsToolCallMarkup("I'll update `src/geo.js`.\n<tool_call>edit<arg_key>path</arg_key><arg_value>src/geo.js</arg_value></tool_call>")).toBe(true);
   });
 
   it("only an agent turn without a structured tool call counts", () => {
