@@ -42,6 +42,12 @@ export interface SessionRoutingContext {
   toolCallRate: number;
   modelSwitches: number;
   previousPhase: TaskPhase | null;
+  /**
+   * Task phases of the session's recent finished turns, oldest first, without turns whose
+   * phase was null or unknown (R-51: a phase change must persist before it counts). Absent in
+   * contexts built before it existed.
+   */
+  recentPhases?: TaskPhase[];
   /** Complexity level when the current model was chosen. */
   anchorComplexity: ComplexityLevel | null;
   /** Session-level per-turn latency limit (config), when set. */
@@ -160,6 +166,7 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
     toolCallRate: s.completedCount ? Math.round((s.toolCallCount / s.completedCount) * 1000) / 1000 : 0,
     modelSwitches: s.modelSwitches,
     previousPhase: s.currentPhase,
+    recentPhases: recent.flatMap((t) => (t.phase && t.phase !== "unknown" ? [t.phase] : [])),
     anchorComplexity: s.affinity.anchorComplexity,
     ...(maxTurnLatencyMs !== undefined ? { maxTurnLatencyMs } : {}),
     lastTurnTruncated,
