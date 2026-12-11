@@ -111,6 +111,9 @@ export type RoutingControls = z.infer<typeof routingControlsSchema>;
 
 // ---- Request ---------------------------------------------------------------------------
 
+/** OpenAI's documented `reasoning_effort` values. */
+export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh"] as const;
+
 export const chatCompletionRequestSchema = z.object({
   model: z.string().min(1),
   messages: z.array(message).min(1),
@@ -130,6 +133,13 @@ export const chatCompletionRequestSchema = z.object({
   seed: z.number().int().nullish(),
   user: z.string().max(256).optional(),
   n: z.number().int().nullish(),
+  /**
+   * Accepted and not forwarded (R-55), as /v1/responses does with `reasoning`: Routy cannot
+   * set a reasoning budget upstream, so the routed model's own reasoning settings apply.
+   * OpenCode sends it on its title request; rejecting it cost a 400 (or the title) per session.
+   * The value is still checked, so a typo is reported instead of silently meaning nothing.
+   */
+  reasoning_effort: z.enum(REASONING_EFFORTS).nullish(),
   /** Routy-specific routing controls. Consumed by the gateway; never sent upstream. */
   routing: routingControlsSchema.optional(),
 });
@@ -149,7 +159,6 @@ const UNSUPPORTED: Record<string, string> = {
   functions: "the deprecated 'functions' API is not supported; use 'tools'",
   function_call: "the deprecated 'function_call' API is not supported; use 'tool_choice'",
   web_search_options: "built-in web search is not supported",
-  reasoning_effort: "reasoning controls are not supported yet",
   service_tier: "service tiers are not supported",
   store: "stored completions are not supported",
   metadata: "stored-completion metadata is not supported",
