@@ -136,7 +136,7 @@ The output is `{phase, confidence, confidenceKind: "heuristic", explanation, sig
 ## Persistence
 
 Migration `0003_routing_sessions` is additive only. It adds:
-- **`routing_sessions`**: one row per session id. It holds lifecycle, generation, the initial routing settings, the current strategy and affinity, the current model, provider and phase, aggregate counters (requests, switches, errors, fallbacks, tool calls, tokens, latency), `model_history` (up to 50 segments), `recent` (a ring buffer of structured turns) and `version`.
+- **`routing_sessions`**: one row per session id. It holds lifecycle, generation, the initial routing settings, the current strategy and affinity, the current model, provider and phase, aggregate counters (requests, switches, errors, fallbacks, tool calls, tokens, latency), `model_history` (up to 50 segments), `recent` (a ring buffer of structured turns) and `version`. A turn's `latencyMs` is the served attempt's own time, and `failedAttempts` lists the attempts that failed before it (model, error code and kind, `latencyMs`), so a timeout stays with the model that timed out (R-47). `total_latency_ms` adds what the client waited.
 - **`inference_requests.session_id`**
 - **`routing_decisions`** columns: `session_id`, `session_action`, `session_reason`, `task_phase`, `task_phase_confidence`, `session_context` (counts and ids only).
 
