@@ -538,7 +538,9 @@ export class RoutingService {
   /**
    * Attempts recovered by fallback have no telemetry row of their own: count them as
    * provider failures, except a discarded cut-off reply, which was a successful call that
-   * is only evidence of truncation.
+   * is only evidence of truncation. A timed-out attempt is also a latency sample of the
+   * model that timed out, with the time it took (R-47): that wait is its, not the latency of
+   * the model that then served the request.
    */
   private observeFallbackFailures(steps: readonly FallbackStep[], category?: TaskCategory): void {
     for (const s of steps) {
@@ -546,12 +548,14 @@ export class RoutingService {
       // never count it (R-16). Per-model 429s act through fallback and the session (R-43).
       if (s.errorKind === "rate_limit") continue;
       const cutOff = s.errorCode === LENGTH_TRUNCATION_CODE;
+      const timedOut = s.errorCode === "provider_timeout" && s.latencyMs !== undefined;
       this.deps.stats.observe({
         modelId: s.fromModel,
         ...(cutOff && category ? { category } : {}),
         success: cutOff,
         providerFailure: !cutOff,
-        latencyMs: 0,
+        ...(timedOut ? { timedOut: true } : {}),
+        latencyMs: timedOut ? s.latencyMs! : 0,
         ttftMs: null,
         generationMs: null,
         outputTokens: null,
@@ -563,14 +567,16 @@ export class RoutingService {
 
   private observe(t: RequestTelemetry, category: TaskCategory | undefined): void {
     if (!t.resolvedModel || t.clientDisconnected) return;
+    const own = attemptTiming(t);
     this.deps.stats.observe({
       modelId: t.resolvedModel,
       ...(category ? { category } : {}),
       success: t.status === "success",
       providerFailure: t.errorCode !== null && PROVIDER_FAILURE_CODES.has(t.errorCode),
       timedOut: t.errorCode === "provider_timeout",
-      latencyMs: t.latencyMs,
-      ttftMs: t.timeToFirstTokenMs,
+      // The served attempt's own time (R-47): attempts that failed before it are not this model's.
+      latencyMs: own.latencyMs,
+      ttftMs: own.ttftMs,
       generationMs: t.generationMs,
       inputTokens: t.usage.inputTokens,
       outputTokens: t.usage.outputTokens,
@@ -725,6 +731,18 @@ export class RoutingService {
       createdAt: new Date(),
     };
   }
+}
+
+/**
+ * The model's own timing for a finished request (R-47): the served attempt's generation time
+ * and time to first token, not the client-visible totals, which include attempts that failed
+ * before a fallback. Falls back to the totals when the attempt was never timed.
+ */
+export function attemptTiming(t: Pick<RequestTelemetry, "latencyMs" | "generationMs" | "timeToFirstTokenMs" | "attemptTtftMs">): {
+  latencyMs: number;
+  ttftMs: number | null;
+} {
+  return { latencyMs: t.generationMs ?? t.latencyMs, ttftMs: t.attemptTtftMs !== undefined ? t.attemptTtftMs : t.timeToFirstTokenMs };
 }
 
 const round10 = (n: number) => Math.round(n * 1e10) / 1e10;
