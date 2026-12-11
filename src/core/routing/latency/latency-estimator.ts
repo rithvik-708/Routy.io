@@ -48,7 +48,7 @@ export function estimateLatency(opts: {
   const factor =
     opts.health === "down" ? opts.cfg.health.downLatencyFactor : opts.health === "degraded" ? opts.cfg.health.degradedLatencyFactor : 1;
   const typical = s && s.sampleCount >= opts.minSamples && s.latencyP50Ms !== undefined ? Math.round(s.latencyP50Ms) : undefined;
-  const done = (ms: number, source: LatencyEstimate["source"], sampleCount: number, inputTermMs?: number): LatencyEstimate => ({
+  const done = (ms: number, source: LatencyEstimate["source"], sampleCount: number, inputTermMs?: number, decode?: { msPerToken: number; ttftMs: number }): LatencyEstimate => ({
     expectedMs: Math.round(ms * factor),
     source,
     sampleCount,
@@ -56,17 +56,19 @@ export function estimateLatency(opts: {
     // Reported after the health penalty, like expectedMs, so the parts add up.
     ...(inputTermMs !== undefined ? { inputTermMs: Math.round(inputTermMs * factor) } : {}),
     ...(typical !== undefined ? { typicalTurnMs: typical } : {}),
+    ...(decode ? { decodeMsPerToken: Math.round(decode.msPerToken * 1000) / 1000, ttftMs: Math.round(decode.ttftMs) } : {}),
   });
   if (s && s.sampleCount >= opts.minSamples) {
     if (s.ttftP50Ms !== undefined && s.outputTokensPerSec !== undefined && s.outputTokensPerSec > 0) {
-      const decodeMs = (opts.expectedOutputTokens / s.outputTokensPerSec) * 1000;
+      const msPerToken = 1000 / s.outputTokensPerSec;
+      const decodeMs = opts.expectedOutputTokens * msPerToken;
       const fit = s.ttftByInput;
       if (fit && opts.useInputFit !== false && opts.inputTokens !== undefined && fit.sampleCount >= opts.minSamples) {
         const x = Math.min(fit.maxInputTokens, Math.max(fit.minInputTokens, opts.inputTokens));
         const inputTermMs = fit.perInputTokenMs * x;
-        return done(fit.interceptMs + inputTermMs + decodeMs, "historical", s.sampleCount, inputTermMs);
+        return done(fit.interceptMs + inputTermMs + decodeMs, "historical", s.sampleCount, inputTermMs, { msPerToken, ttftMs: fit.interceptMs + inputTermMs });
       }
-      return done(s.ttftP50Ms + decodeMs, "historical", s.sampleCount);
+      return done(s.ttftP50Ms + decodeMs, "historical", s.sampleCount, undefined, { msPerToken, ttftMs: s.ttftP50Ms });
     }
     if (s.latencyP50Ms !== undefined) return done(s.latencyP50Ms, "historical_p50", s.sampleCount);
   }

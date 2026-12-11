@@ -159,6 +159,18 @@ export interface LatencyEstimate {
    * and independent of this request's size. Absent without enough history.
    */
   typicalTurnMs?: number;
+  /**
+   * historical only: the model's decode time per output token (1000 / median tokens per
+   * second), without the health penalty. Lets a turn's time be judged against its output size,
+   * and two models be compared at the same output length (R-53).
+   */
+  decodeMsPerToken?: number;
+  /**
+   * historical only: the time-to-first-token part of this estimate (the prompt-size fit at this
+   * request's size, else the median), without the health penalty: the time a turn takes
+   * besides decoding its output (R-53).
+   */
+  ttftMs?: number;
 }
 
 export interface QualityEstimate {
