@@ -211,6 +211,32 @@ describe.skipIf(!url)("routing telemetry persistence and analytics (PostgreSQL)"
     await stats.stop();
   });
 
+  it("uses the served attempt's own timing, and timed-out fallback attempts are latency samples of their model (R-47)", async () => {
+    await db.sql`truncate table inference_requests, routing_decisions`;
+    // Five requests served by laguna after minimax timed out at 120 s: the client waited ~122 s,
+    // laguna itself took 1.7 s (0.5 s to first token).
+    for (let i = 0; i < 5; i++) {
+      await db.sql`
+        insert into inference_requests (request_id, requested_model, resolved_model, provider_id, streaming, status, http_status,
+                                        usage_source, input_tokens, output_tokens, latency_ms, ttft_ms, generation_ms, attempt_ttft_ms,
+                                        cost_status, started_at)
+        values (${`r47-${i}`}, 'auto', 'laguna', 'nim', true, 'success', 200, 'provider', ${1_000 + i * 1_000}, 300, 121700, 120500, 1700, 500,
+                'unknown', now())`;
+      await db.sql`
+        insert into routing_decisions (decision_id, request_id, mode, strategy, inference_status, fallback_occurred, fallback_chain)
+        values (${`rd-r47-${i}`}, ${`r47-${i}`}, 'intelligent', 'balanced', 'success', true,
+                ${JSON.stringify([{ fromModel: "minimax", toModel: "laguna", errorCode: "provider_timeout", errorKind: "timeout", latencyMs: 120_000 }])}::jsonb)`;
+    }
+    const stats = new PostgresRoutingStats(db, pino({ level: "silent" }), { windowHours: 1, refreshMs: 60_000 });
+    await stats.refresh();
+    const laguna = stats.snapshot().models.get("laguna")!;
+    expect(laguna).toMatchObject({ sampleCount: 5, successRate: 1, latencyP50Ms: 1700, ttftP50Ms: 500 });
+    expect(laguna.outputTokensPerSec).toBeCloseTo(250, 3); // 300 tokens in the 1.2 s after its own first token
+    const minimax = stats.snapshot().models.get("minimax")!;
+    expect(minimax).toMatchObject({ sampleCount: 5, successRate: 0, latencyP50Ms: 120_000 });
+    await stats.stop();
+  });
+
   it("computes cut-off rates from telemetry, including replies discarded by the truncation fallback (issue #2)", async () => {
     await db.sql`truncate table inference_requests, routing_decisions`;
     const tools = [{ type: "function", function: { name: "read_file", parameters: { type: "object", properties: {} } } }];
