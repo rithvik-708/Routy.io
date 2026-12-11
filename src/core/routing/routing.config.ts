@@ -93,9 +93,9 @@ const sessionConfigSchema = z
      * Client headers accepted as a session id after routing.session_id and
      * X-Routy-Session-ID, in order. Lower-case names. Only headers known to carry a
      * stable per-conversation id belong here:
-     * - x-opencode-session-id: OpenCode 2.x;
-     * - x-session-affinity, x-session-id: OpenCode 1.x sends its session id in both to a
-     *   provider that is not its own (checked with OpenCode 1.18.18). OpenCode fills them with
+     * - x-opencode-session-id: OpenCode 2.x and 1.19.x (checked with 2.2.6, 2.4.5, 1.19.6);
+     * - x-session-affinity, x-session-id: OpenCode 1.18.x sends its session id only in these
+     *   two to a provider that is not its own (checked with 1.18.18). OpenCode fills them with
      *   parentID ?? fork.sessionID ?? id, so a subagent shares its parent's session there.
      */
     clientHeaders: z
