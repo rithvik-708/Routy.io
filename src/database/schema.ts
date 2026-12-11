@@ -38,6 +38,8 @@ export const inferenceRequests = pgTable(
     errorType: text("error_type"),
     finishReason: text("finish_reason"),
     toolCallCount: integer("tool_call_count").notNull().default(0),
+    /** An agent turn whose tool call came back as text, not as a structured call (R-54). */
+    toolCallAsText: boolean("tool_call_as_text").notNull().default(false),
     clientDisconnected: boolean("client_disconnected").notNull().default(false),
     /** The request carried tool definitions (an agent turn). NULL on rows written before it was recorded. */
     requestHadTools: boolean("request_had_tools"),

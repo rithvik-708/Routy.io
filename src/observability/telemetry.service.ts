@@ -31,6 +31,11 @@ export interface RequestTelemetry {
   apiFormat?: "chat_completions" | "responses" | "messages";
   finishReason: FinishReason | null;
   toolCallCount: number;
+  /**
+   * An agent turn that returned no structured tool call but tool-call markup in its text (R-54):
+   * the client takes the markup as the final answer. Optional: absent on records built before.
+   */
+  toolCallAsText?: boolean;
   clientDisconnected: boolean;
   /** The request carried tool definitions (an agent turn). Used to tell cut-off replies from short side requests. */
   requestHadTools: boolean;
@@ -150,6 +155,7 @@ export class PostgresTelemetrySink implements TelemetrySink {
       errorType: t.errorType,
       finishReason: t.finishReason,
       toolCallCount: t.toolCallCount,
+      toolCallAsText: t.toolCallAsText ?? false,
       clientDisconnected: t.clientDisconnected,
       requestHadTools: t.requestHadTools,
       retries: t.retries,
@@ -220,6 +226,7 @@ export class TelemetryService {
         status: t.status,
         httpStatus: t.httpStatus,
         errorCode: t.errorCode,
+        ...(t.toolCallAsText ? { toolCallAsText: true } : {}),
         latencyMs: t.latencyMs,
         ttftMs: t.timeToFirstTokenMs,
         generationMs: t.generationMs,

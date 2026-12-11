@@ -185,6 +185,7 @@ export class InferenceService {
         const first = res.choices[0];
         tracker.finishReason = first?.finishReason ?? null;
         tracker.toolCallCount = first?.message.toolCalls?.length ?? 0;
+        tracker.setContent(first?.message.content);
         return res;
       } catch (err) {
         if (!(err instanceof ProviderError)) throw err;
@@ -230,6 +231,9 @@ export class InferenceService {
             tracker.upstreamStatus = ev.upstreamStatus;
             break;
           case "content_delta":
+            tracker.markFirstToken();
+            if (ev.choiceIndex === 0) tracker.noteContent(ev.text);
+            break;
           case "reasoning_delta":
             tracker.markFirstToken();
             break;

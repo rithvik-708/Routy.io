@@ -2,7 +2,8 @@ import type { ModelConfig } from "../models/model.types.js";
 import { estimateCost } from "../../pricing/cost-calculator.js";
 import type { RequestTelemetry, TelemetryService } from "../../observability/telemetry.service.js";
 import { ProviderError, type RoutyError } from "../../utils/errors.js";
-import { UNAVAILABLE_USAGE, type FinishReason, type TokenUsage } from "./inference.types.js";
+import { UNAVAILABLE_USAGE, type FinishReason, type MessageContent, type TokenUsage } from "./inference.types.js";
+import { ContentScanner, isToolCallAsText } from "./text-tool-call.js";
 
 /** Per-attempt tracker state, kept aside while another model is tried. */
 export interface AttemptSnapshot {
@@ -17,6 +18,7 @@ export interface AttemptSnapshot {
   maxUpstreamGapMs: number | null;
   /** How long the attempt ran: its upstream start to when it was taken (null if it never reached the upstream). */
   elapsedMs: number | null;
+  content: ContentScanner;
 }
 
 /**
@@ -29,6 +31,8 @@ export class InferenceTracker {
   private upstreamStart: number | null = null;
   private upstreamEnd: number | null = null;
   private firstToken: number | null = null;
+  /** The attempt's reply text (bounded), checked for a tool call written as text (R-54). */
+  private content = new ContentScanner();
   private finished = false;
   private readonly finishListeners: Array<(t: RequestTelemetry) => void> = [];
 
@@ -68,6 +72,16 @@ export class InferenceTracker {
   markFirstToken() {
     this.firstToken ??= performance.now();
   }
+  /** Streaming: a content delta of the first choice. */
+  noteContent(delta: string) {
+    this.content.feed(delta);
+  }
+  /** Non-streaming: the first choice's reply content. */
+  setContent(content: MessageContent | null | undefined) {
+    this.content = new ContentScanner();
+    if (typeof content === "string") this.content.feed(content);
+    else if (content) for (const p of content) if (p.type === "text") this.content.feed(p.text);
+  }
   noteUpstreamGap(ms: number) {
     const v = Math.round(ms);
     if (this.maxUpstreamGapMs === null || v > this.maxUpstreamGapMs) this.maxUpstreamGapMs = v;
@@ -93,7 +107,9 @@ export class InferenceTracker {
       finishReason: this.finishReason,
       toolCallCount: this.toolCallCount,
       maxUpstreamGapMs: this.maxUpstreamGapMs,
+      content: this.content,
     };
+    this.content = new ContentScanner();
     this.maxUpstreamGapMs = null;
     this.upstreamStart = null;
     this.upstreamEnd = null;
@@ -115,6 +131,7 @@ export class InferenceTracker {
     this.finishReason = snap.finishReason;
     this.toolCallCount = snap.toolCallCount;
     this.maxUpstreamGapMs = snap.maxUpstreamGapMs;
+    this.content = snap.content;
   }
 
   /** Called once with the final telemetry record (routing telemetry, stats). Errors are contained. */
@@ -157,6 +174,8 @@ export class InferenceTracker {
       apiFormat: this.apiFormat,
       finishReason: this.finishReason,
       toolCallCount: this.toolCallCount,
+      // R-54: an agent turn that returned its tool call as text, not as a structured call.
+      toolCallAsText: status === "success" && !clientDisconnected && isToolCallAsText({ requestHadTools: this.requestHadTools, toolCallCount: this.toolCallCount, content: this.content.content }),
       clientDisconnected,
       requestHadTools: this.requestHadTools,
       retries: this.retries,
