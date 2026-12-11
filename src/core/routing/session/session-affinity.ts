@@ -202,6 +202,27 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
     );
   }
 
+  // R-48: the preferred model answered 429 for this model with a Retry-After that is not over.
+  // Calling it again would only be refused, so this turn goes to another model; the preferred
+  // model is kept (no commit) and used again once the hold ends. Strict too, like a fallback.
+  const held = cfg.switching.avoidFailedModels ? (ctx.heldModels ?? {}) : {};
+  const heldUntil = held[cur];
+  if (heldUntil !== undefined) {
+    const target = ranking.find((r) => r.modelId !== cur && held[r.modelId] === undefined && !midStreamFailed.has(r.modelId) && !truncatedModels.has(r.modelId));
+    if (target) {
+      return out(
+        {
+          action: "forced_switch",
+          selectedModel: target.modelId,
+          reasonCode: "preferred_rate_limited",
+          explanation: `${cur} is rate-limited (per model) for about ${Math.max(1, Math.ceil((heldUntil - Date.now()) / 1000))} s more (Retry-After); this turn goes to ${target.modelId}, and ${cur} stays the preferred model`,
+          commit: false,
+        },
+        moveToFront(ranking, target.modelId),
+      );
+    }
+  }
+
   if (ctx.affinity === "strict") {
     return out(
       { action: "retain", selectedModel: cur, reasonCode: "strict_affinity", explanation: `strict affinity: keeping ${cur} (eligible)${top.modelId !== cur ? `; strategy preferred ${top.modelId}` : ""}`, commit: false },
@@ -212,25 +233,31 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
   // ---- adaptive ----
   const sw = cfg.switching;
   // A model that failed mid-stream in this session is no switch target for any reason.
-  const alternatives = ranking.filter((r) => r.modelId !== cur && !midStreamFailed.has(r.modelId));
-  const bestAlt = alternatives[0];
-  if (!bestAlt) {
+  const switchable = ranking.filter((r) => r.modelId !== cur && !midStreamFailed.has(r.modelId));
+  // R-48: nor, for an adaptive switch, is a model that failed before responding (or is held) in
+  // the recent window: switching back to it is what made sessions oscillate.
+  const failedModels = new Set(sw.avoidFailedModels ? [...(ctx.failedModels ?? []), ...Object.keys(held)] : []);
+  const alternatives = switchable.filter((r) => !failedModels.has(r.modelId));
+  if (switchable.length === 0) {
     return out({ action: "retain", selectedModel: cur, reasonCode: "no_alternative", explanation: `keeping ${cur}: no other eligible model`, commit: false }, retained);
   }
   const cands = new Map(input.candidates.map((c) => [c.modelId, c]));
 
   if (ctx.consecutiveFailuresCurrent >= sw.maxConsecutiveFailures) {
+    // The current model keeps failing: leave it, preferably for a model that has not failed too.
+    const target = alternatives[0] ?? switchable[0]!;
     return out(
       {
         action: "switch",
-        selectedModel: bestAlt.modelId,
+        selectedModel: target.modelId,
         reasonCode: "repeated_failures",
-        explanation: `${cur} failed ${ctx.consecutiveFailuresCurrent} consecutive turns in this session (limit ${sw.maxConsecutiveFailures}); switched to ${bestAlt.modelId}`,
+        explanation: `${cur} failed ${ctx.consecutiveFailuresCurrent} consecutive turns in this session (limit ${sw.maxConsecutiveFailures}); switched to ${target.modelId}`,
         commit: true,
       },
-      moveToFront(ranking, bestAlt.modelId),
+      moveToFront(ranking, target.modelId),
     );
   }
+  const bestAlt = alternatives[0];
 
   // Absolute limit (request, then session config); otherwise a multiple of the current
   // model's typical turn latency from its own history, so a session does not stay on a model
@@ -248,7 +275,7 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
   const latencyLimit = absoluteLimit ?? relativeLimit;
   if (latencyLimit !== undefined && ctx.recentLatenciesCurrentMs.length >= sw.latencyBreachTurns) {
     const lastN = ctx.recentLatenciesCurrentMs.slice(-sw.latencyBreachTurns);
-    const altEst = cands.get(bestAlt.modelId)?.latency.expectedMs;
+    const altEst = bestAlt ? cands.get(bestAlt.modelId)?.latency.expectedMs : undefined;
     const curEst = cands.get(cur)?.latency.expectedMs;
     const fasterAlt = alternatives.find((a) => {
       const e = cands.get(a.modelId)?.latency.expectedMs;
@@ -286,6 +313,7 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
   const blockedBy: string[] = [];
   if (cfg.switching.switchOnTruncation && truncatedModels.has(top.modelId)) blockedBy.push(`${top.modelId} was cut off at max_tokens earlier in this session`);
   if (midStreamFailed.has(top.modelId)) blockedBy.push(`${top.modelId} failed mid-stream earlier in this session`);
+  else if (failedModels.has(top.modelId)) blockedBy.push(`${top.modelId} failed before responding earlier in this session (recent window)`);
   if (advantage === null) blockedBy.push("advantage not comparable for this strategy");
   else if (advantage <= threshold) blockedBy.push(`advantage ${advantage} <= margin ${threshold}`);
   if (ctx.turnsOnCurrentModel < sw.minDwellTurns) blockedBy.push(`dwell ${ctx.turnsOnCurrentModel} < ${sw.minDwellTurns} turns`);

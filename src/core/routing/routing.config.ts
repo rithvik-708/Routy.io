@@ -171,6 +171,16 @@ const sessionConfigSchema = z
          * inside the response, so this is what makes the client's retry land elsewhere.
          */
         switchOnMidStreamFailure: z.boolean().default(true),
+        /**
+         * Remember pre-response failures in the session (R-48). A model that failed before
+         * responding (first-byte timeout, 5xx, network error, per-model 429) in the recent
+         * window is no adaptive switch target (latency_exceeded, quality_advantage), the same
+         * rule cut-off and mid-stream-failed models follow. A model held by a per-model 429's
+         * Retry-After is not routed to until the hold ends, even when it is the preferred
+         * model: that turn goes to another model and the preferred model is kept. Boolean on
+         * purpose: no tuned threshold.
+         */
+        avoidFailedModels: z.boolean().default(true),
         /** Consecutive turns above the latency limit that justify switching (adaptive). */
         latencyBreachTurns: z.number().int().positive().default(2),
         /** Session-level per-turn latency limit; the request's max_latency_ms takes precedence. */
