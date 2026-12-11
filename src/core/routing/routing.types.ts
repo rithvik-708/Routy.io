@@ -232,8 +232,19 @@ export interface ModelCandidate {
   cost: CostEstimate;
   latency: LatencyEstimate;
   quality?: QualityEstimate;
-  /** Share of recent calls that did not fail for provider reasons; undefined without data. */
+  /**
+   * Share of recent calls that did not fail for provider reasons. With fewer than
+   * stats.minSamples calls it is imputed (R-49, see successRateSource); undefined only when no
+   * eligible candidate has enough history to impute from.
+   */
   successRate?: number;
+  /**
+   * Where successRate comes from: the model's own calls (observed, at least stats.minSamples),
+   * its few calls blended with the reference rate (shrunk), or the reference rate alone
+   * (imputed: no calls). The reference is the lowest observed rate among the eligible
+   * candidates, so a model without history never ranks as more reliable than a measured one.
+   */
+  successRateSource?: "observed" | "shrunk" | "imputed";
   /**
    * Operator-declared relative cost (routing config `models.<id>.relativeCost`), when set:
    * `units` = relativeCost x (estimated input + expected output tokens). A proxy, not money.
@@ -286,6 +297,9 @@ export interface CandidateEvaluation {
   truncationRate?: number;
   truncationSampleCount?: number;
   truncationScope?: "category" | "model";
+  /** Success rate used for ranking and where it came from (see ModelCandidate.successRateSource). */
+  successRate?: number;
+  successRateSource?: ModelCandidate["successRateSource"];
   /** Declared relative cost and the proxy cost units for this request (never money). */
   relativeCost?: number;
   costProxyUnits?: number;
