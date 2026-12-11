@@ -203,6 +203,15 @@ const sessionConfigSchema = z
          * more than 2x on their own, and that noise must not switch models.
          */
         relativeTurnLatencyFloorMs: z.number().int().nonnegative().default(10_000),
+        /**
+         * The session's first anchor is provisional for this many requests (R-50). It is taken
+         * on turn 1 from the prompt's wording, before the agent has read the workspace; if the
+         * task's complexity level has risen above the anchor's by then (a spec read, a large
+         * conversation), the session re-anchors once on the strategy's choice, with no dwell
+         * or margin (action switch, reason provisional_anchor). Only before the session's
+         * first switch. 0 disables.
+         */
+        provisionalAnchorTurns: z.number().int().nonnegative().default(3),
         /** A complexity change of at least this many levels counts as a task change. */
         complexityJumpLevels: z.number().int().positive().default(2),
         /** Margin multiplier when the task phase or complexity changes meaningfully. */

@@ -287,6 +287,32 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
     );
   }
 
+  // R-50: the anchor was taken from the prompt's wording on turn 1. If, within the first agent
+  // turns and before any switch, the task turned out harder than that (its complexity level
+  // rose, e.g. once the agent read the spec the prompt points at), follow the strategy's
+  // choice now, without dwell or margin: once anchored, switching back up needs the margin.
+  const level = input.request.analysis.complexity.level;
+  if (
+    sw.provisionalAnchorTurns > 0 &&
+    ctx.turnsSinceSwitch === null &&
+    ctx.turnsOnCurrentModel <= sw.provisionalAnchorTurns &&
+    ctx.anchorComplexity !== null &&
+    levelIndex(level) > levelIndex(ctx.anchorComplexity) &&
+    top.modelId !== cur &&
+    alternatives.some((a) => a.modelId === top.modelId)
+  ) {
+    return out(
+      {
+        action: "switch",
+        selectedModel: top.modelId,
+        reasonCode: "provisional_anchor",
+        explanation: `the anchor on ${cur} was provisional (turn ${ctx.turnsOnCurrentModel} of ${sw.provisionalAnchorTurns}); complexity rose ${ctx.anchorComplexity} -> ${level}, so the session re-anchors on the strategy's choice ${top.modelId}`,
+        commit: true,
+      },
+      ranking,
+    );
+  }
+
   // Absolute limit (request, then session config); otherwise a multiple of the current
   // model's own history, so a session does not stay on a model that has become much slower
   // than usual without the client having to set a limit.
