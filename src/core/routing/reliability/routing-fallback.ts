@@ -5,8 +5,11 @@ export interface FallbackStep {
   fromModel: string;
   toModel: string;
   errorCode: string;
-  /** A provider error kind, or "length" for a reply discarded because it was cut off. */
-  errorKind: ProviderErrorKind | "length";
+  /**
+   * A provider error kind, "length" for a reply discarded because it was cut off, or
+   * "tool_call_as_text" for one that wrote its tool call as text (R-54).
+   */
+  errorKind: ProviderErrorKind | "length" | "tool_call_as_text";
   /** Provider-reported tokens of a discarded reply (spent, but not part of the served response). */
   discardedInputTokens?: number | null;
   discardedOutputTokens?: number | null;
@@ -24,7 +27,7 @@ export interface FallbackStep {
 /** Why a successful attempt's result must not be served when another model can still try. */
 export interface ResultRejection {
   errorCode: string;
-  errorKind: "length";
+  errorKind: "length" | "tool_call_as_text";
   discardedInputTokens?: number | null;
   discardedOutputTokens?: number | null;
 }

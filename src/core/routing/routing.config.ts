@@ -326,6 +326,15 @@ export const routingConfigSchema = z
          * once, as before (no hold, no cap).
          */
         reasoningHoldMs: z.number().int().nonnegative().default(120_000),
+        /**
+         * Automatic routing, agent turns (R-54): a reply that writes its tool call as text (tool-call
+         * markup in the content, no structured tool call) is discarded and the next ranked model
+         * tried, within maxAttempts, while nothing has reached the client: a non-streaming reply,
+         * or a streamed one while its start is still held (reasoningHoldMs > 0: content that
+         * starts with tool-call markup is held to the end of the reply). Otherwise it is served
+         * and recorded as a failed turn.
+         */
+        onTextToolCall: z.boolean().default(true),
       })
       .strict()
       .prefault({}),
