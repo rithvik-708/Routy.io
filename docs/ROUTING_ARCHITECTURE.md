@@ -67,6 +67,13 @@ The optional research predictor is the only async step.
      run the tests", "verify", "make sure they pass", "report the result", or a list item that
      is one). Agents are always told to do these, so they say nothing about the amount of work
      (R-41)
+   - a list item is a subtask only when it starts with a verb that adds work ("Add tests",
+     "2. implement the parser", "reproduce the race"). Requirement bullets ("point is [x, y]",
+     "Don't mutate the inputs", "Must be O(1)") describe the same work (R-50: five of them made
+     a medium prompt very_high)
+   - `TypeError` / `ReferenceError` / `SyntaxError` signal a bug report only when they are not
+     what the code is to throw, raise or reject with: "throws a TypeError when text is not a
+     string" is a requirement, "crashes with TypeError" a symptom (R-50)
    - a bare continuation from the user ("continue", "go on", "ok") has no task of its own: the
      task signals are read from the first user message (`taskFromFirstUserMessage`)
 
@@ -103,14 +110,22 @@ The optional research predictor is the only async step.
      maths): only the strongest counts
    - **working context** (code in the request, file references, tools offered): only the
      strongest counts, because an agent in a repository always has all three
-   - everything else (advanced topic, subtasks, prior tool calls, structured output,
-     conversation size: `conversationTokens` over 2k / 8k / 32k) adds up
+   - everything else (advanced topic, subtasks, structured output, conversation size:
+     `conversationTokens` over 2k / 8k / 32k) adds up. Prior tool calls weigh 0 by default
+     (`complexity.weights.priorToolCalls`): every agent turn after the first has them, and at
+     0.5 they took the field-test prompts (3.0) to exactly the high threshold on turn 2 (R-50)
    - **what the agent reads** (R-41): a spec or long file the agent reads counts through the
      conversation size, and failing tests in the latest tool results (node:test/TAP, jest,
      vitest, mocha, spec reporters, assertion errors) add `toolOutputFailingTests` (0.75).
      A task whose difficulty is in a README is otherwise indistinguishable from an easy one on
      its first turn. In the 2026-12-10 field test the easy task scored highest because its
      prompt listed "add…, add tests…, then run".
+   - **the spec the prompt points at** (R-50): when the instruction names a document
+     (`README.md`, `SPEC.md`, `docs/x.rst`, …) and the conversation holds the result of a tool
+     call whose arguments name it, that text counts for the advanced-topic signal as if it had
+     been pasted into the prompt. On the field-test fixtures, once the agent has read its spec,
+     the hard task (concurrency, retries, backoff) goes from medium 3.0 to high 4.5, and the
+     easy and medium tasks stay at 3.0. Other tool output never counts this way.
 
    `pnpm bench:classifier` compares the classifier with the benchmark authors' labels offline
    (see [BENCHMARKING.md](BENCHMARKING.md#classifier-evaluation)).
