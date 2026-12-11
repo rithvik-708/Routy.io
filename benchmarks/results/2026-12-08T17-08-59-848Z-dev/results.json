@@ -1,0 +1,193 @@
+{
+  "meta": {
+    "datasetVersion": "v2",
+    "split": "dev (subset: d01-repo-inventory)",
+    "runs": 1,
+    "startedAt": "2026-12-08T17:08:59.913Z",
+    "finishedAt": "2026-12-08T17:09:19.890Z",
+    "gitSha": "6428d59c08f8e2ee083bee575b54a2eb7a5572fa",
+    "gitDirty": true,
+    "configHashes": {
+      "routing.json": "518a14e023f41e4ebc3a7352029d92869044d121d9a6ac72bfc923b69c0b307b",
+      "models.json": "0f85eeec966938ac849625d1d1a7ea6a721e285fea58aa5b7bf590a51ef50e4d",
+      "quality-scores.json": "017967e13e940165bf50a4e9fc29808f230c778c13d46a42a5e5683374f6029d",
+      "dataset": "5b757f529f32ff7f4e8f363b17adabd2e9c752e460dfd318059dca0f9fb09f45"
+    },
+    "qualityScores": {
+      "present": true,
+      "datasetVersion": "v1+v2",
+      "gitSha": "381c71eae938205a87e2645cadccb28d65661a7e",
+      "sources": {
+        "nim-laguna-xs": "benchmark_dev_overall",
+        "nim-nemotron-lightning": "benchmark_dev_overall",
+        "nim-minimax-m3.1-flash": "benchmark_dev_overall",
+        "nim-nemotron-ultra": "benchmark_dev_overall"
+      }
+    },
+    "servableModels": [
+      {
+        "id": "nim-laguna-xs",
+        "providerModelId": "poolside/laguna-xs-2.1",
+        "pricing": "known"
+      },
+      {
+        "id": "nim-nemotron-lightning",
+        "providerModelId": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "pricing": "known"
+      },
+      {
+        "id": "nim-minimax-m3.1-flash",
+        "providerModelId": "minimaxai/minimax-m3.1-flash",
+        "pricing": "known"
+      },
+      {
+        "id": "nim-nemotron-ultra",
+        "providerModelId": "nvidia/nemotron-3-ultra-550b-a55b",
+        "pricing": "known"
+      }
+    ],
+    "strategies": [
+      "fixed:nim-laguna-xs"
+    ],
+    "skipped": [],
+    "temperature": 0,
+    "baseUrl": "http://127.0.0.1:4000",
+    "node": "v24.22.3",
+    "notes": [
+      "Small sample: 1 tasks × 1 run(s) per strategy. One task is 100.0 percentage points; differences of one or two tasks are not evidence of improvement.",
+      "This is the DEVELOPMENT split. Quality scores are derived from it, so routed strategies evaluated here are not an unbiased test.",
+      "Routy's classifier disagreed with the author's label on 1/1 tasks (d01-repo-inventory: code_generation).",
+      "Model-written code ran in a temporary directory under Node's permission model (no reads/writes outside the workspace, no child processes) with a scrubbed environment and a hard timeout.",
+      "Run order: interleaved (seed 20261206): for each run and task, all strategies in a seeded shuffle. This spreads time-of-day latency drift and stats refreshes across strategies, but fixed-model traffic now runs alongside routed traffic and feeds the gateway's rolling latency/health statistics.",
+      "A reply cut off at max_tokens with no tool calls ends the session as incomplete_length (--on-truncation end, the default).",
+      "Every v2 run is its own Routy session (fresh X-Routy-Session-ID per strategy, task, run and attempt). auto:* runs send session_affinity=disabled, i.e. request-level routing on every turn; session:* runs use affinity. The primary comparison (fixed before any run) is session:adaptive and session:strict, each paired against auto:balanced.",
+      "Session transcripts and final workspaces are in `sessions/` (--artifacts all; not committed to git; local paths redacted). Read one with `pnpm bench:show <file>`."
+    ],
+    "limits": {
+      "requestTimeoutMs": 600000,
+      "clientRetries": 4,
+      "timeoutsRetried": false,
+      "slowRequestThresholdMs": 300000,
+      "sessionBudget": "each task's timeoutMs, checked before every turn (a session can exceed it by at most one request)"
+    }
+  },
+  "summaries": [
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "runs": 1,
+      "passed": 1,
+      "failed": 0,
+      "invalid": 0,
+      "incomplete": 0,
+      "error": 0,
+      "completionRate": 1,
+      "passRate": 1,
+      "costAvgUsd": 0.0009626400000000001,
+      "costMedianUsd": 0.0009626400000000001,
+      "unknownCostRuns": 0,
+      "costPerSuccessUsd": 0.0009626400000000001,
+      "costPerSuccessNote": "total inference cost / successful tasks",
+      "tokensPerSuccess": 15155,
+      "tokensPerSuccessPartial": false,
+      "latencyP50Ms": 19763.1387,
+      "latencyP95Ms": 19763.1387,
+      "latencyAvgMs": 19763.1387,
+      "ttftAvgMs": 1221.5399,
+      "ttftP50Ms": 1221.5399,
+      "avgInputTokens": 14266,
+      "avgOutputTokens": 889,
+      "avgToolCalls": 10,
+      "avgToolCallsAgentTasks": 10,
+      "retryFrequency": 0,
+      "runsWithRetry": 0,
+      "fallbacks": null,
+      "passRateByRun": [
+        1
+      ],
+      "passRateStdDev": null,
+      "modelDistribution": {
+        "nim-laguna-xs": 1
+      }
+    }
+  ],
+  "oracle": null,
+  "records": [
+    {
+      "strategy": "fixed:nim-laguna-xs",
+      "taskId": "d01-repo-inventory",
+      "split": "dev",
+      "category": "tool_orchestration",
+      "routedCategory": "code_generation",
+      "routedComplexity": "very_high",
+      "run": 1,
+      "startedAt": "2026-12-08T17:08:59.914Z",
+      "taskType": "repository_exploration",
+      "complexity": "moderate",
+      "sessionId": "bench-44d08dad-fixed:nim-laguna-xs-d01-repo-inventory-r1-a1",
+      "modelPerTurn": [
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs",
+        "nim-laguna-xs"
+      ],
+      "decisionIds": [],
+      "requestIds": [
+        "req_0ad52f34fc8b42e48b44556714be8c3c",
+        "req_9d692e68c50b48dc812d8fec0bb3c595",
+        "req_672033e3ad8141b2a169485eaca4c2f7",
+        "req_ac7163e468584c1bae00ca53b0d539db",
+        "req_66303ee4996a45c29d15d0a38b8e8838",
+        "req_92291853e938477f88ccad8f9fa77e97",
+        "req_b7bff22bb49748a6b31d3b41e8a1e147",
+        "req_c06622dfe3d14d9bab88082bb9f2c7f9",
+        "req_02a6187e063748ed997daa75d31885e6",
+        "req_a8ab865c83834cb4afc7fd216247e4d3",
+        "req_26f8f5c152894d3fa8e0d33a518449f3"
+      ],
+      "turns": 11,
+      "toolCalls": 10,
+      "retries": 0,
+      "ttftMs": 1221.5399,
+      "latencyMs": 19763.1387,
+      "inputTokens": 14266,
+      "outputTokens": 889,
+      "reasoningTokens": 0,
+      "tokenCoverage": {
+        "turnsWithUsage": 11,
+        "turns": 11
+      },
+      "maxTurnLatencyMs": 8482,
+      "costUsd": 0.0009626400000000001,
+      "costKnown": true,
+      "finishReason": "stop",
+      "wallMs": 19822.290699999998,
+      "toolMs": 56.6459000000018,
+      "modelSwitches": 0,
+      "sessionActions": [
+        "no_affinity",
+        "no_affinity",
+        "no_affinity",
+        "no_affinity",
+        "no_affinity",
+        "no_affinity",
+        "no_affinity",
+        "no_affinity",
+        "no_affinity",
+        "no_affinity",
+        "no_affinity"
+      ],
+      "lengthTruncations": 0,
+      "endedBy": "final_answer",
+      "status": "passed",
+      "detail": "answers.json: all fields match; ended by final_answer after 11 turns",
+      "artifact": "sessions/fixed_nim-laguna-xs__d01-repo-inventory__r1-a1.json.gz"
+    }
+  ]
+}
