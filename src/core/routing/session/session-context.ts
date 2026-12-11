@@ -27,6 +27,13 @@ export interface SessionRoutingContext {
   consecutiveFailuresCurrent: number;
   /** Latencies (ms) of the most recent finished turns on the current model, oldest first. */
   recentLatenciesCurrentMs: number[];
+  /**
+   * The current model's successful turns since it became the preferred model (requestNumber
+   * >= currentModelSince), oldest first: each turn's own time and output tokens (R-53). A
+   * latency breach counts only turns since the switch, and is judged against the output the
+   * turn wrote. Absent in contexts built before it existed.
+   */
+  recentTurnsCurrent?: Array<{ latencyMs: number; outputTokens: number | null }>;
   recentLatencyP50Ms: number | null;
   avgOutputTokens: number | null;
   /** Recent turns with provider-reported output tokens (the sample behind avgOutputTokens). */
@@ -110,6 +117,10 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
   // Successful turns only: a slow failure (a timeout) is a failure, counted by
   // consecutiveFailuresCurrent, not evidence that the model's answers are slow.
   const latencies = recent.filter((t) => t.model === current && !t.disconnected && t.ok && current !== null).map((t) => t.latencyMs);
+  const since = s.currentModelSince ?? Number.POSITIVE_INFINITY;
+  const recentTurnsCurrent = recent
+    .filter((t) => current !== null && t.model === current && !t.disconnected && t.ok && t.requestNumber >= since)
+    .map((t) => ({ latencyMs: t.latencyMs, outputTokens: t.outputTokens }));
   // The output prior describes what the current model writes for this agent: its own
   // auto-routed turns, completed and not cut off at max_tokens (that length is the client's
   // cap, not the model's). Side requests on fixed models and other models' turns are left out.
@@ -142,6 +153,7 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
     turnsSinceSwitch: s.affinity.lastSwitchAt === null ? null : Math.max(0, lease.requestNumber - s.affinity.lastSwitchAt),
     consecutiveFailuresCurrent: consecutive,
     recentLatenciesCurrentMs: latencies,
+    recentTurnsCurrent,
     recentLatencyP50Ms: median(latencies),
     avgOutputTokens: outs.length ? Math.round(outs.reduce((a, b) => a + b, 0) / outs.length) : null,
     outputSamples: outs.length,
