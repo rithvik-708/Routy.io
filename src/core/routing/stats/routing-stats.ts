@@ -38,8 +38,17 @@ export interface ModelStats {
 export interface TruncationStats {
   sampleCount: number;
   truncatedCount: number;
+  /** Cut-off rate: truncatedCount / sampleCount. */
   rate: number;
+  /**
+   * Agent turns whose tool call came back as text (R-54), served or discarded by the fallback.
+   * Like a cut-off, not a usable answer. Absent when there were none.
+   */
+  textToolCallCount?: number;
 }
+
+/** Share of agent turns that were not a usable answer: cut off, or a tool call written as text (R-54). */
+export const unusableRate = (t: TruncationStats): number => (t.sampleCount > 0 ? (t.truncatedCount + (t.textToolCallCount ?? 0)) / t.sampleCount : 0);
 
 export interface OutputTokenStats {
   sampleCount: number;
@@ -84,6 +93,8 @@ export interface StatsObservation {
   agentTurn?: boolean;
   /** The reply was cut off at the token limit (isCutOffReply). */
   truncated?: boolean;
+  /** The agent turn's tool call came back as text (R-54): counted like a cut-off. */
+  toolCallAsText?: boolean;
   /**
    * A cut-off reply that the pre-response truncation fallback discarded. It counts
    * towards the cut-off rate only: it has no telemetry row of its own, and it is
@@ -203,8 +214,10 @@ export const EMPTY_STATS: RoutingStatsSnapshot = {
   truncationByCategory: new Map(),
 };
 
-export function truncationStats(sampleCount: number, truncatedCount: number): TruncationStats | undefined {
-  return sampleCount > 0 ? { sampleCount, truncatedCount, rate: truncatedCount / sampleCount } : undefined;
+export function truncationStats(sampleCount: number, truncatedCount: number, textToolCallCount = 0): TruncationStats | undefined {
+  return sampleCount > 0
+    ? { sampleCount, truncatedCount, rate: truncatedCount / sampleCount, ...(textToolCallCount > 0 ? { textToolCallCount } : {}) }
+    : undefined;
 }
 
 /** An unchanged in-memory snapshot is rebuilt after this long, so old observations leave the window. */
@@ -259,7 +272,7 @@ export class InMemoryRoutingStats implements RoutingStatsSource {
   observe(o: StatsObservation): void {
     if (!o.success && !o.providerFailure) return; // client errors say nothing about the model
     if (o.success && o.agentTurn) {
-      const sample = { truncated: o.truncated === true, timestamp: o.timestamp };
+      const sample = { truncated: o.truncated === true, textToolCall: o.toolCallAsText === true, timestamp: o.timestamp };
       push(this.cutOffsByModel, o.modelId, sample, this.windowSize);
       if (o.category) push(this.cutOffsByCategory, outputKey(o.modelId, o.category), sample, this.windowSize);
     }
@@ -307,7 +320,7 @@ export class InMemoryRoutingStats implements RoutingStatsSource {
     }
     const rate = (samples: CutOffSample[]) => {
       const s = samples.filter((x) => x.timestamp >= cutoff);
-      return truncationStats(s.length, s.filter((x) => x.truncated).length);
+      return truncationStats(s.length, s.filter((x) => x.truncated).length, s.filter((x) => x.textToolCall).length);
     };
     for (const [modelId, samples] of this.cutOffsByModel) {
       const t = rate(samples);
@@ -341,6 +354,7 @@ export class InMemoryRoutingStats implements RoutingStatsSource {
 
 interface CutOffSample {
   truncated: boolean;
+  textToolCall: boolean;
   timestamp: number;
 }
 

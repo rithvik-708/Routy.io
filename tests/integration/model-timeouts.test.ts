@@ -64,8 +64,10 @@ describe("per-model upstream timeouts through the gateway", () => {
     expect(Date.now() - started).toBeLessThan(2_000);
     await routingSettled(app, 1);
     expect(app.routingMemory!.records[0]!.fallbackChain).toEqual([
-      { fromModel: "nim-test", toModel: "oai-test", errorCode: "provider_timeout", errorKind: "timeout" },
+      { fromModel: "nim-test", toModel: "oai-test", errorCode: "provider_timeout", errorKind: "timeout", latencyMs: expect.any(Number) },
     ]);
+    // R-47: the step carries the time the timed-out model took (its ~1 s first-byte limit).
+    expect(app.routingMemory!.records[0]!.fallbackChain[0]!.latencyMs).toBeGreaterThanOrEqual(900);
   });
 
   it("non-streaming requests get at least the model's first-byte allowance", async () => {

@@ -112,7 +112,28 @@ export interface AnalyzedRoutingRequest extends RoutingRequest {
     requirements: CapabilityRequirements;
     /** Phase 3: agent task phase (heuristic) and its configured quality multiplier. */
     phase?: TaskPhaseResult & { qualityMultiplier: number };
+    /** What the session's task changed in this analysis (R-52); absent outside a session. */
+    sessionTask?: SessionTaskAdjustment;
   };
+}
+
+/**
+ * R-52: how the session's task shaped this request's analysis. An agent turn keeps the session's
+ * peak complexity when it alone scores lower, and after a context compaction keeps the session's
+ * category; every request in the session estimates quality for the session's category, so the
+ * quality source (category or overall) stays the same.
+ */
+export interface SessionTaskAdjustment {
+  /** The category quality is estimated for. */
+  qualityCategory: TaskCategory;
+  /** This request is the first after a context compaction (input dropped by more than half after a summarization turn). */
+  compactionDetected: boolean;
+  /** A compaction happened in this session, on this request or before. */
+  compacted: boolean;
+  /** The category the request alone was classified as, when the session's was kept. */
+  keptCategoryFrom?: TaskCategory;
+  /** The complexity the request alone scored, when the session's peak was kept. */
+  keptComplexityFrom?: { level: ComplexityLevel; score: number };
 }
 
 // ---- Candidates ------------------------------------------------------------------------
@@ -159,6 +180,18 @@ export interface LatencyEstimate {
    * and independent of this request's size. Absent without enough history.
    */
   typicalTurnMs?: number;
+  /**
+   * historical only: the model's decode time per output token (1000 / median tokens per
+   * second), without the health penalty. Lets a turn's time be judged against its output size,
+   * and two models be compared at the same output length (R-53).
+   */
+  decodeMsPerToken?: number;
+  /**
+   * historical only: the time-to-first-token part of this estimate (the prompt-size fit at this
+   * request's size, else the median), without the health penalty: the time a turn takes
+   * besides decoding its output (R-53).
+   */
+  ttftMs?: number;
 }
 
 export interface QualityEstimate {
@@ -320,6 +353,8 @@ export interface RoutingDecision {
   /** Phase 3: agent task phase (heuristic, not calibrated). */
   taskPhase?: TaskPhaseResult;
   /** Phase 3: what session affinity did (absent for request-level routing). */
+  /** How the session's task shaped the analysis (R-52). */
+  sessionTask?: SessionTaskAdjustment;
   session?: SessionRoutingOutcome;
   /** Recovering models whose single half-open probe this decision claimed (executing decisions only). */
   probeClaims?: string[];

@@ -136,16 +136,16 @@ describe("session affinity: adaptive switching and hysteresis", () => {
     expect(outcome.explanation).toMatch(/cooldown/);
   });
 
-  it("a phase change halves the margin", () => {
-    const base = input(R(["b", 1.1], ["a", 1.0]));
+  it("a phase change that has held for two turns halves the margin (R-51)", () => {
+    const base = input(R(["b", 1.1], ["a", 1.0]), { ctx: ctx({ previousPhase: "implementation", recentPhases: ["planning", "planning", "implementation"] }) });
     expect(applySessionAffinity(base).outcome.action).toBe("retain");
-    const { outcome } = applySessionAffinity({ ...base, phase: { phase: "debugging", confidence: 0.7 } });
+    const { outcome } = applySessionAffinity({ ...base, phase: { phase: "implementation", confidence: 0.7 } });
     expect(outcome).toMatchObject({ action: "switch", threshold: 0.075 });
-    expect(outcome.explanation).toMatch(/phase implementation -> debugging/);
+    expect(outcome.explanation).toMatch(/phase planning -> implementation \(held 2 turns\)/);
   });
 
   it("a low-confidence phase change does not lower the margin", () => {
-    const { outcome } = applySessionAffinity({ ...input(R(["b", 1.1], ["a", 1.0])), phase: { phase: "debugging", confidence: 0.3 } });
+    const { outcome } = applySessionAffinity({ ...input(R(["b", 1.1], ["a", 1.0]), { ctx: ctx({ recentPhases: ["planning", "implementation"] }) }), phase: { phase: "implementation", confidence: 0.3 } });
     expect(outcome).toMatchObject({ action: "retain", threshold: 0.15 });
   });
 

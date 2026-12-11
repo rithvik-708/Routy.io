@@ -1,8 +1,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { InferenceTracker, type AttemptSnapshot } from "../../core/inference/inference.tracker.js";
 import type { InferenceRequest, InferenceService, PreparedInference } from "../../core/inference/inference.service.js";
-import type { FinishReason, NormalizedResponse, NormalizedStreamEvent, TokenUsage } from "../../core/inference/inference.types.js";
+import type { FinishReason, MessageContent, NormalizedResponse, NormalizedStreamEvent, TokenUsage } from "../../core/inference/inference.types.js";
 import { isCutOffReply, LENGTH_TRUNCATION_CODE } from "../../core/inference/truncation.js";
+import { classifyContentStart, isToolCallAsText, TOOL_CALL_AS_TEXT_CODE } from "../../core/inference/text-tool-call.js";
 import type { ModelConfig } from "../../core/models/model.types.js";
 import { executeWithFallback, type FallbackStep, type ResultRejection } from "../../core/routing/reliability/routing-fallback.js";
 import type { IntelligentPlan, RequestSession, ResolvedRouting, RoutingInput, RoutingService } from "../../core/routing/routing.service.js";
@@ -122,8 +123,15 @@ interface HeldStream {
  * - Once reasoning is being held, the bound is `holdReasoningMs` from the start of the
  *   attempt instead; past it, `reasoningTimedOut` is set and the caller abandons the attempt.
  */
-async function untilCommit(ev: AsyncGenerator<NormalizedStreamEvent>, holdMs: number, holdReasoningMs: number | null): Promise<HeldStream> {
+async function untilCommit(
+  ev: AsyncGenerator<NormalizedStreamEvent>,
+  holdMs: number,
+  holdReasoningMs: number | null,
+  /** R-54: also hold content that starts like tool-call markup (needs holdReasoningMs). */
+  holdMarkup = false,
+): Promise<HeldStream> {
   const buffered: NormalizedStreamEvent[] = [];
+  let content = "";
   const started = Date.now();
   const firstDataDeadline = started + holdMs;
   let reasoningDeadline: number | null = null;
@@ -145,24 +153,38 @@ async function untilCommit(ev: AsyncGenerator<NormalizedStreamEvent>, holdMs: nu
       reasoningDeadline ??= started + holdReasoningMs;
       continue;
     }
-    // A reply ending while only reasoning was held: read on to the end (usage), still unsent.
+    // R-54: content that starts with (or may still become) tool-call markup is held too, read to
+    // the end if it is markup, so a tool call written as text can still fall back. Same bound.
+    if (holdReasoningMs !== null && holdMarkup && type === "content_delta" && r.value.choiceIndex === 0) {
+      content += r.value.text;
+      if (classifyContentStart(content) !== "text") {
+        reasoningDeadline ??= started + holdReasoningMs;
+        continue;
+      }
+    }
+    // A reply ending while only reasoning (or markup) was held: read on to the end (usage), still unsent.
     if (reasoningDeadline !== null && type === "finish") continue;
     return { buffered, done: false };
   }
 }
 
-/** Finish reason, tool calls and usage of a stream that ended before anything was sent. */
-function heldReplySummary(events: readonly NormalizedStreamEvent[]): { finishReason: FinishReason | null; toolCalls: number; usage: TokenUsage | null } {
+/** Finish reason, tool calls, content and usage of a stream that ended before anything was sent. */
+function heldReplySummary(events: readonly NormalizedStreamEvent[]): { finishReason: FinishReason | null; toolCalls: number; content: string; usage: TokenUsage | null } {
   let finishReason: FinishReason | null = null;
   let usage: TokenUsage | null = null;
+  let content = "";
   const toolCalls = new Set<number>();
   for (const ev of events) {
     if (ev.type === "finish" && ev.choiceIndex === 0) finishReason = ev.finishReason;
     else if (ev.type === "usage") usage = ev.usage;
     else if (ev.type === "tool_call_delta" && ev.choiceIndex === 0) toolCalls.add(ev.index);
+    else if (ev.type === "content_delta" && ev.choiceIndex === 0) content += ev.text;
   }
-  return { finishReason, toolCalls: toolCalls.size, usage };
+  return { finishReason, toolCalls: toolCalls.size, content, usage };
 }
+
+const contentText = (c: MessageContent | null | undefined): string =>
+  typeof c === "string" ? c : c ? c.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n") : "";
 
 /**
  * One inference endpoint: `adapter` parses its wire format into the normalized request and
@@ -212,6 +234,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
             })
           : null;
         if (ref) session = await deps.routing.beginSession(tracker, ref, routing, routingInput, parsed.routing?.session_metadata);
+        if (session) session.chain = () => chain;
       } else if (parsed.routing !== undefined) {
         // Never silently ignore controls the gateway cannot honour.
         throw unsupportedParameter("routing", "routing is not enabled on this gateway");
@@ -269,26 +292,54 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
     const id = adapter.newId();
     const created = Math.floor(Date.now() / 1000);
 
-    // Non-streaming automatic routing: a cut-off agent reply has not reached the client
-    // yet, so it can be discarded in favour of the next ranked model (never max_tokens).
+    // Non-streaming automatic routing: an unusable agent reply has not reached the client yet,
+    // so it can be discarded in favour of the next ranked model (never changing max_tokens):
+    // one cut off at the token limit, or one that wrote its tool call as text (R-54).
     // Not for an explicit model's opt-in fallback_models: those fall back on provider failures only.
-    const truncationFallback =
-      routing?.mode === "intelligent" && fallbackEnabled && deps.routing!.config.fallback.onTruncation && tracker.requestHadTools;
+    const fallbackCfg = deps.routing?.config.fallback;
+    const replyFallback = routing?.mode === "intelligent" && fallbackEnabled && tracker.requestHadTools;
+    const onCutOff = replyFallback && fallbackCfg!.onTruncation;
+    const onTextToolCall = replyFallback && fallbackCfg!.onTextToolCall;
+    const textToolCallRejection = (discardedInputTokens: number | null, discardedOutputTokens: number | null): ResultRejection => ({
+      errorCode: TOOL_CALL_AS_TEXT_CODE,
+      errorKind: "tool_call_as_text",
+      discardedInputTokens,
+      discardedOutputTokens,
+    });
     const rejectCutOff = (r: { res: NormalizedResponse; snap?: AttemptSnapshot }): ResultRejection | null => {
       const { res } = r;
       const choice = res.choices[0];
-      const cutOff = isCutOffReply({
-        status: "success",
-        finishReason: choice?.finishReason ?? null,
-        toolCallCount: choice?.message.toolCalls?.length ?? 0,
-        clientDisconnected: client.signal.aborted,
-        requestHadTools: tracker.requestHadTools,
-      });
+      const toolCallCount = choice?.message.toolCalls?.length ?? 0;
+      if (onTextToolCall && isToolCallAsText({ requestHadTools: tracker.requestHadTools, toolCallCount, content: contentText(choice?.message.content) })) {
+        r.snap = tracker.takeAttempt();
+        return textToolCallRejection(res.usage.inputTokens, res.usage.outputTokens);
+      }
+      const cutOff =
+        onCutOff &&
+        isCutOffReply({
+          status: "success",
+          finishReason: choice?.finishReason ?? null,
+          toolCallCount,
+          clientDisconnected: client.signal.aborted,
+          requestHadTools: tracker.requestHadTools,
+        });
       if (!cutOff) return null;
       // Discarded: measure the next attempt on its own, but keep this one's state in case
       // every later attempt fails and this reply is served after all.
       r.snap = tracker.takeAttempt();
       return { errorCode: LENGTH_TRUNCATION_CODE, errorKind: "length", discardedInputTokens: res.usage.inputTokens, discardedOutputTokens: res.usage.outputTokens };
+    };
+
+    // The last attempt that failed, and its own numbers (R-47): taken off the tracker so the
+    // next attempt is timed from its own start, and restored if its error ends the request
+    // (no later attempt ran), so the failure is reported with its model, status and timing.
+    const lastFailure: { value: { err: unknown; snap: AttemptSnapshot } | null } = { value: null };
+    const takeFailedAttempt = (err: unknown) => {
+      lastFailure.value = { err, snap: tracker.takeAttempt() };
+    };
+    const restoreFailedAttempt = (err: unknown) => {
+      const f = lastFailure.value;
+      if (f && f.err === err) tracker.restoreAttempt(f.snap);
     };
 
     if (!tracker.streaming) {
@@ -297,14 +348,19 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
           attemptModels,
           async (model, i) => {
             const p = prepareAttempt(model, i);
-            const res = await deps.inference.complete(p, tracker, work);
-            return { p, res } as { p: PreparedInference; res: NormalizedResponse; snap?: AttemptSnapshot };
+            try {
+              const res = await deps.inference.complete(p, tracker, work);
+              return { p, res } as { p: PreparedInference; res: NormalizedResponse; snap?: AttemptSnapshot };
+            } catch (err) {
+              takeFailedAttempt(err);
+              throw err;
+            }
           },
           {
             signal: work,
             enabled: fallbackEnabled,
             onFallback: (s) => (chain.push(s), onFallback(s)),
-            ...(truncationFallback ? { rejectResult: rejectCutOff } : {}),
+            ...(onCutOff || onTextToolCall ? { rejectResult: rejectCutOff } : {}),
           },
         );
         // A discarded reply served after all later attempts failed: report its own numbers.
@@ -314,6 +370,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
         void reply.headers(routyHeaders(request.id, result.p, routing, session));
         return adapter.respond(result.res, parsed, { id, created, model: result.p.model.id });
       } catch (err) {
+        restoreFailedAttempt(err);
         const e = asRoutyError(err);
         tracker.fail(e, { clientDisconnected: client.signal.aborted });
         throw e;
@@ -333,9 +390,16 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
     const holdReasoningFor = (i: number) => (fallbackEnabled && tracker.requestHadTools && reasoningHoldMs > 0 && i < attemptModels.length - 1 ? reasoningHoldMs : null);
     type StreamAttempt = HeldStream & { p: PreparedInference; ev: AsyncGenerator<NormalizedStreamEvent>; snap?: AttemptSnapshot };
     const rejectHeldCutOff = (r: StreamAttempt): ResultRejection | null => {
-      // Only a reply that ended while nothing had been sent (reasoning held, no content).
-      if (!r.done || r.buffered.some((e) => e.type === "content_delta")) return null;
+      // Only a reply that ended while nothing had been sent.
+      if (!r.done) return null;
       const held = heldReplySummary(r.buffered);
+      // Its content was held because it started with tool-call markup (R-54).
+      if (onTextToolCall && isToolCallAsText({ requestHadTools: tracker.requestHadTools, toolCallCount: held.toolCalls, content: held.content })) {
+        r.snap = tracker.takeAttempt();
+        return textToolCallRejection(held.usage?.inputTokens ?? null, held.usage?.outputTokens ?? null);
+      }
+      // A cut-off: reasoning held, no content.
+      if (!onCutOff || r.buffered.some((e) => e.type === "content_delta")) return null;
       const cutOff = isCutOffReply({
         status: "success",
         finishReason: held.finishReason,
@@ -347,9 +411,6 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       r.snap = tracker.takeAttempt();
       return { errorCode: LENGTH_TRUNCATION_CODE, errorKind: "length", discardedInputTokens: held.usage?.inputTokens ?? null, discardedOutputTokens: held.usage?.outputTokens ?? null };
     };
-    // The last held attempt that failed, and its own numbers: restored if its error ends the
-    // request (no later attempt ran), so the failure is reported with its upstream status.
-    const heldFailure: { last: { err: unknown; snap: AttemptSnapshot } | null } = { last: null };
     try {
       // Commit to a 200 SSE response only once the upstream has produced its first data
       // event (on an agent turn that can fall back: its first content or tool call), not
@@ -364,7 +425,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
           const attempt = new AbortController();
           const ev = deps.inference.stream(p, tracker, holdReasoningMs === null ? work : AbortSignal.any([work, attempt.signal]));
           try {
-            const held = await untilCommit(ev, deps.firstDataHoldMs ?? DEFAULT_FIRST_DATA_HOLD_MS, holdReasoningMs);
+            const held = await untilCommit(ev, deps.firstDataHoldMs ?? DEFAULT_FIRST_DATA_HOLD_MS, holdReasoningMs, onTextToolCall);
             if (held.reasoningTimedOut) {
               // Nothing was sent: abandon this reply and let the next model try.
               attempt.abort(new Error("reasoning hold exceeded"));
@@ -376,9 +437,9 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
             }
             return { p, ev, ...held };
           } catch (err) {
-            // A held attempt may already have streamed reasoning: its first-token time and
-            // status must not be reported as the next attempt's.
-            if (holdReasoningMs !== null) heldFailure.last = { err, snap: tracker.takeAttempt() };
+            // Its timing, first-token time (a held attempt may already have streamed
+            // reasoning) and status must not be reported as the next attempt's.
+            takeFailedAttempt(err);
             throw err;
           }
         },
@@ -386,7 +447,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
           signal: work,
           enabled: fallbackEnabled,
           onFallback: (s) => (chain.push(s), onFallback(s)),
-          ...(truncationFallback ? { rejectResult: rejectHeldCutOff } : {}),
+          ...(onCutOff || onTextToolCall ? { rejectResult: rejectHeldCutOff } : {}),
         },
       );
       // A discarded cut-off served after all later attempts failed: report its own numbers.
@@ -398,8 +459,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       pending = result.pending;
       if (plan && routing) deps.routing!.noteFallbackForHeaders(session, routing, plan, chain, prepared.model.id);
     } catch (err) {
-      const held = heldFailure.last;
-      if (held && held.err === err) tracker.restoreAttempt(held.snap);
+      restoreFailedAttempt(err);
       const e = asRoutyError(err);
       tracker.fail(e, { clientDisconnected: client.signal.aborted });
       throw e;

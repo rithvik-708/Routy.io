@@ -67,6 +67,13 @@ The optional research predictor is the only async step.
      run the tests", "verify", "make sure they pass", "report the result", or a list item that
      is one). Agents are always told to do these, so they say nothing about the amount of work
      (R-41)
+   - a list item is a subtask only when it starts with a verb that adds work ("Add tests",
+     "2. implement the parser", "reproduce the race"). Requirement bullets ("point is [x, y]",
+     "Don't mutate the inputs", "Must be O(1)") describe the same work (R-50: five of them made
+     a medium prompt very_high)
+   - `TypeError` / `ReferenceError` / `SyntaxError` signal a bug report only when they are not
+     what the code is to throw, raise or reject with: "throws a TypeError when text is not a
+     string" is a requirement, "crashes with TypeError" a symptom (R-50)
    - a bare continuation from the user ("continue", "go on", "ok") has no task of its own: the
      task signals are read from the first user message (`taskFromFirstUserMessage`)
 
@@ -103,14 +110,22 @@ The optional research predictor is the only async step.
      maths): only the strongest counts
    - **working context** (code in the request, file references, tools offered): only the
      strongest counts, because an agent in a repository always has all three
-   - everything else (advanced topic, subtasks, prior tool calls, structured output,
-     conversation size: `conversationTokens` over 2k / 8k / 32k) adds up
+   - everything else (advanced topic, subtasks, structured output, conversation size:
+     `conversationTokens` over 2k / 8k / 32k) adds up. Prior tool calls weigh 0 by default
+     (`complexity.weights.priorToolCalls`): every agent turn after the first has them, and at
+     0.5 they took the field-test prompts (3.0) to exactly the high threshold on turn 2 (R-50)
    - **what the agent reads** (R-41): a spec or long file the agent reads counts through the
      conversation size, and failing tests in the latest tool results (node:test/TAP, jest,
      vitest, mocha, spec reporters, assertion errors) add `toolOutputFailingTests` (0.75).
      A task whose difficulty is in a README is otherwise indistinguishable from an easy one on
      its first turn. In the 2026-12-10 field test the easy task scored highest because its
      prompt listed "add…, add tests…, then run".
+   - **the spec the prompt points at** (R-50): when the instruction names a document
+     (`README.md`, `SPEC.md`, `docs/x.rst`, …) and the conversation holds the result of a tool
+     call whose arguments name it, that text counts for the advanced-topic signal as if it had
+     been pasted into the prompt. On the field-test fixtures, once the agent has read its spec,
+     the hard task (concurrency, retries, backoff) goes from medium 3.0 to high 4.5, and the
+     easy and medium tasks stay at 3.0. Other tool output never counts this way.
 
    `pnpm bench:classifier` compares the classifier with the benchmark authors' labels offline
    (see [BENCHMARKING.md](BENCHMARKING.md#classifier-evaluation)).
@@ -145,6 +160,7 @@ The optional research predictor is the only async step.
   - Retried error kinds: unavailable, timeout, network, model_not_found, bad_response; auth when the next model is on another provider (credentials are per API key); and rate_limit when the next model is on another provider **or** the 429 is per model (see *Rate limits* below).
   - A 429 is backpressure, not a model failure: it changes neither model nor provider health, and it is not counted against a model's success rate in routing stats.
   - Fallback never happens after the first SSE byte, and never for invalid requests or cancellations.
+  - **Each attempt is timed on its own (R-47).** A failed attempt's wait belongs to the model that failed. Each fallback step records `latencyMs`, the time the failed (or discarded) attempt took, in `routing_decisions.fallback_chain`. The served attempt's generation time (`generation_ms`) and time to first token (`attempt_ttft_ms`) start at its own upstream call. `latency_ms` and `ttft_ms` stay what the client waited, failed attempts included. Session turns and routing stats use the served attempt's own time. Before this, a 120 s first-byte timeout followed by a 2 s fallback reply was recorded as a 122 s turn of the fallback model, and `latency_exceeded` then switched straight back to the model that had timed out.
   - Streams commit at the upstream's **first data event**, not at its response headers: the attempt reads past the upstream's `start` until content, reasoning, a tool call or a finish arrives (a usage report alone does not commit: some upstreams report usage on every chunk), and only then are headers and the buffered events sent to the client. A stall or failure before that is a pre-response failure and is fallback-eligible. Keep-alives (SSE comments, role-only or empty chunks) reset the idle timeout but are not data, so the wait is capped at twice `REQUEST_TIMEOUT_MS`: past it, the headers are sent and the stream goes on without fallback, so a client is never left without headers indefinitely.
   - **Held reasoning (R-40).** On a streaming request that carries tools, an attempt that still has a next model to fall back to does **not** commit at a reasoning delta: reasoning is buffered until the first content or tool-call delta, then replayed in order. Until then nothing has reached the client, so:
     - a stall or upstream error during the reasoning phase falls back;
@@ -155,6 +171,7 @@ The optional research predictor is the only async step.
   - **Upstream gaps.** `inference_requests.metadata.stream.maxUpstreamGapMs` records each stream's longest wait for an upstream event after its first data event, excluding time spent waiting on a slow client. That's what a per-model `idleMs` limits, so its tail per model can be read from telemetry. `nim-minimax-m3.1-flash` and `nim-nemotron-ultra` set `idleMs` to 60 s, the value they used to get from `REQUEST_TIMEOUT_MS`; tighten it once the gap tail is known.
   - After output has started, a stall is ended by the idle timeout and reported in-band. Recovery is on the next request: the stall counts against the model's health, and a session forces its next turn onto another model ([SESSION_ROUTING.md](SESSION_ROUTING.md)). The inference row's `metadata.stream.outputStarted` marks requests whose output had started.
   - **Cut-off replies** (non-streaming, and streaming replies that ended while reasoning was held; `fallback.onTruncation`, default `true`): an agent turn whose reply stopped at the token limit with no tool calls has not reached the client yet, so it is discarded and the next-ranked model is tried, within the same `maxAttempts`. The step is recorded with `errorCode: "length_truncation"`, `errorKind: "length"` and the discarded reply's provider-reported tokens (`discardedInputTokens`, `discardedOutputTokens`): they were spent but are not in the served request's usage or cost. If the last model is also cut off, its reply is served as is. A streaming reply whose text or tool call already reached the client is never replaced. The client's `max_tokens` is never changed: raising it turned cut-offs into timeouts in the h04 probe (commit `112f4dc`).
+  - **Tool calls written as text (R-54)** (`fallback.onTextToolCall`, default `true`): some models emit their native tool-call markup in the reply's text when the provider does not parse it (`<tool_call>edit<arg_key>path</arg_key>…`, `<|tool_call…|>`, `[TOOL_CALLS]`, `<function=name>`, `<invoke name=`), with `finish_reason: stop` and no structured tool call. A coding agent takes that text as the final answer and ends the task with nothing done: in the 2026-12-11 field test a medium-task run ended 0/11 that way while Routy recorded a successful turn. An agent turn with such markup outside code (fenced blocks and inline code) and no structured tool call is discarded and the next-ranked model tried, within `maxAttempts` (step `errorCode`/`errorKind` `tool_call_as_text`): a non-streaming reply, or a streamed reply while its start is still held (an attempt with a next model, `reasoningHoldMs` > 0). Streamed content that starts with tool-call markup, or may still become it, is held like reasoning and read to its end; content that can't be markup is sent at once, as before. A reply that is served anyway (no model left, or the markup came after text that was already sent) is recorded with `inference_requests.tool_call_as_text` (migration `0010`) and as a failed session turn with error code `tool_call_as_text`.
   - The chain is recorded, and the request id stays the same.
 - **Per-model timeouts** (`timeouts` in `config/models.json`): a model can override `REQUEST_TIMEOUT_MS` with its own first-byte, idle-gap and non-streaming total limits. A first-byte timeout happens before any response bytes, so it is fallback-eligible like any `provider_timeout`: a shorter limit fails over sooner, a longer one waits longer before failing over. The first-byte and idle timers run only while Routy waits on the upstream: time spent waiting for a slow client to read (socket backpressure) never counts as an upstream stall.
 - **Per-model health**: a second health tracker keyed by model id.
@@ -196,9 +213,10 @@ Not done: a per-model request-rate limit in Routy's own limiter. `NVIDIA_NIM_MAX
 - **No prompt or response text is stored.**
 - Rows are written asynchronously when the request finishes. Telemetry failures are logged and never fail a request.
 - `PostgresRoutingStats` refreshes per-model aggregates on a timer (one SQL pass every `stats.refreshMs`), so routing never queries the database per request.
+  - Latency, TTFT, throughput and the prompt-size TTFT fit use the served attempt's own timing: `generation_ms` and `attempt_ttft_ms` (migration `0009`), or `latency_ms` / `ttft_ms` on rows written before (R-47). A fallback step that timed out is a latency sample of the model that timed out, with its `latencyMs`.
   - Throughput is decode throughput: `output_tokens / (latency − TTFT)`.
   - Failures recovered by fallback still count against the model that failed. Replies discarded because they were cut off do not: they count only towards that model's cut-off rate.
-  - **Cut-off rate** per model and per (model, task category): cut-off agent turns over successful agent turns, plus discarded cut-off replies from `fallback_chain`. It needs `inference_requests.request_had_tools` (migration `0004`); rows written before it are `NULL` and are not counted. The in-memory source (no database) computes the same rates.
+  - **Cut-off rate** per model and per (model, task category): cut-off agent turns over successful agent turns, plus discarded cut-off replies from `fallback_chain`. Tool calls written as text, served or discarded, are counted alongside (`textToolCallCount`; R-54), and the quality adjustment scales quality by (1 − the share of agent turns that were either). Neither is a provider failure: the success rate is unchanged. It needs `inference_requests.request_had_tools` (migration `0004`); rows written before it are `NULL` and are not counted. The in-memory source (no database) computes the same rates.
 - Analytics (`GET /v1/analytics/routing/{summary,models,decisions}`) need the admin key. They report:
   - mode, model, category and complexity distributions
   - fallback rate, unknown-pricing rate, decision-latency percentiles

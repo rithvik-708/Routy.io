@@ -84,6 +84,8 @@ export function registerRoutingInfoRoutes(app: FastifyInstance, deps: RoutingRou
             rate: s?.truncation?.rate ?? null,
             agent_turns: s?.truncation?.sampleCount ?? 0,
             cut_off: s?.truncation?.truncatedCount ?? 0,
+            // Tool calls written as text (R-54): counted with cut-offs in the quality adjustment.
+            tool_call_as_text: s?.truncation?.textToolCallCount ?? 0,
             applied_to_quality: cfg.quality.truncationAdjustment.enabled && (s?.truncation?.sampleCount ?? 0) >= cfg.stats.minSamples,
           },
           health: deps.modelHealth.get(m.id)?.status ?? "unknown",

@@ -1,0 +1,1 @@
+ALTER TABLE "inference_requests" ADD COLUMN "tool_call_as_text" boolean DEFAULT false NOT NULL;

@@ -64,6 +64,20 @@
       "when": 1796917260551,
       "tag": "0008_api_format",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797015808642,
+      "tag": "0009_attempt_ttft",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797017353460,
+      "tag": "0010_tool_call_as_text",
+      "breakpoints": true
     }
   ]
 }

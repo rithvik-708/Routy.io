@@ -31,6 +31,11 @@ export interface RequestTelemetry {
   apiFormat?: "chat_completions" | "responses" | "messages";
   finishReason: FinishReason | null;
   toolCallCount: number;
+  /**
+   * An agent turn that returned no structured tool call but tool-call markup in its text (R-54):
+   * the client takes the markup as the final answer. Optional: absent on records built before.
+   */
+  toolCallAsText?: boolean;
   clientDisconnected: boolean;
   /** The request carried tool definitions (an agent turn). Used to tell cut-off replies from short side requests. */
   requestHadTools: boolean;
@@ -38,11 +43,24 @@ export interface RequestTelemetry {
 
   usage: TokenUsage;
 
-  /** Request start to completion (last byte for streams). */
+  /**
+   * Request start to completion (last byte for streams): what the client waited, attempts
+   * that failed before a fallback included.
+   */
   latencyMs: number;
-  /** Streaming only: request start to first content/tool-call delta sent. */
+  /** Streaming only: request start to first content/tool-call delta sent (client-visible). */
   timeToFirstTokenMs: number | null;
-  /** Upstream call start to last upstream byte. */
+  /**
+   * Streaming only: the served attempt's upstream call start to its first content, reasoning
+   * or tool-call delta. Unlike timeToFirstTokenMs, it excludes attempts that failed before it
+   * (R-47): it is the model's own time to first token. Optional: absent on records built
+   * before it existed.
+   */
+  attemptTtftMs?: number | null;
+  /**
+   * The served (or last) attempt's upstream call start to its last upstream byte: the model's
+   * own turn time. Attempts that failed before a fallback are not included (R-47).
+   */
   generationMs: number | null;
 
   estimatedCostUsd: number | null;
@@ -137,6 +155,7 @@ export class PostgresTelemetrySink implements TelemetrySink {
       errorType: t.errorType,
       finishReason: t.finishReason,
       toolCallCount: t.toolCallCount,
+      toolCallAsText: t.toolCallAsText ?? false,
       clientDisconnected: t.clientDisconnected,
       requestHadTools: t.requestHadTools,
       retries: t.retries,
@@ -149,6 +168,7 @@ export class PostgresTelemetrySink implements TelemetrySink {
       latencyMs: t.latencyMs,
       timeToFirstTokenMs: t.timeToFirstTokenMs,
       generationMs: t.generationMs,
+      attemptTtftMs: t.attemptTtftMs ?? null,
       estimatedCostUsd: t.estimatedCostUsd,
       costStatus: t.costStatus,
       pricingVersion: t.pricingSnapshot?.version ?? null,
@@ -206,8 +226,10 @@ export class TelemetryService {
         status: t.status,
         httpStatus: t.httpStatus,
         errorCode: t.errorCode,
+        ...(t.toolCallAsText ? { toolCallAsText: true } : {}),
         latencyMs: t.latencyMs,
         ttftMs: t.timeToFirstTokenMs,
+        generationMs: t.generationMs,
         inputTokens: t.usage.inputTokens,
         outputTokens: t.usage.outputTokens,
         usageSource: t.usage.source,

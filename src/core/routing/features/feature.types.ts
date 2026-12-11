@@ -81,6 +81,13 @@ export interface RequestFeatures {
    */
   toolOutputFailingTests: boolean;
   /**
+   * The instruction names a document (README.md, SPEC.md, ...) and a tool result of a call
+   * naming it is in the conversation: the agent has read the spec the prompt points at (R-50).
+   */
+  referencedSpecRead: boolean;
+  /** That spec mentions advanced engineering topics (the advancedTopic signal, read from the spec). */
+  referencedSpecAdvancedTopic: boolean;
+  /**
    * The latest user message was a bare continuation ("continue"), so the task signals were
    * read from the first user message instead (R-41).
    */

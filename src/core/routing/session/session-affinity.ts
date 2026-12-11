@@ -43,6 +43,35 @@ export interface AffinityInput {
 
 const levelIndex = (l: string | null) => (l === null ? -1 : (COMPLEXITY_LEVELS as readonly string[]).indexOf(l));
 
+/** The agent loop: reading, editing, testing and fixing code. Moves inside it are not task changes (R-51). */
+const AGENT_LOOP_PHASES: ReadonlySet<TaskPhase> = new Set(["code_analysis", "implementation", "testing", "debugging"]);
+
+/**
+ * The phase change that reduces the switching margin on this request, or null (R-51). The
+ * request's phase must be known, confident enough, and have held for phaseChangeMinTurns turns
+ * in a row (this request and the previous finished turns); the phase before that run is the
+ * one it changed from. With ignoreAgentLoopPhaseChanges, a move between two agent-loop phases
+ * does not count. So a change reduces the margin on one turn, once it has persisted, not on
+ * every turn the label flickers.
+ */
+export function persistentPhaseChange(
+  phase: { phase: TaskPhase; confidence: number } | undefined,
+  ctx: Pick<SessionRoutingContext, "previousPhase" | "recentPhases">,
+  sw: Pick<SessionConfig["switching"], "phaseChangeMinConfidence" | "phaseChangeMinTurns" | "ignoreAgentLoopPhaseChanges">,
+): { from: TaskPhase; to: TaskPhase } | null {
+  if (!phase || phase.phase === "unknown" || phase.confidence < sw.phaseChangeMinConfidence) return null;
+  // Phases of the finished turns, newest last; a context without the list has only the last one.
+  const history = ctx.recentPhases ?? (ctx.previousPhase && ctx.previousPhase !== "unknown" ? [ctx.previousPhase] : []);
+  const held = sw.phaseChangeMinTurns - 1; // previous turns that must already be in the new phase
+  if (history.length < held + 1) return null;
+  const run = history.slice(history.length - held);
+  if (!run.every((p) => p === phase.phase)) return null;
+  const from = history[history.length - held - 1]!;
+  if (from === phase.phase) return null;
+  if (sw.ignoreAgentLoopPhaseChanges && AGENT_LOOP_PHASES.has(from) && AGENT_LOOP_PHASES.has(phase.phase)) return null;
+  return { from, to: phase.phase };
+}
+
 /**
  * Strategy-specific advantage of `alt` over `cur`, in the strategy's own units:
  * balanced/research use their utility; quality_first the quality estimate;
@@ -202,6 +231,27 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
     );
   }
 
+  // R-48: the preferred model answered 429 for this model with a Retry-After that is not over.
+  // Calling it again would only be refused, so this turn goes to another model; the preferred
+  // model is kept (no commit) and used again once the hold ends. Strict too, like a fallback.
+  const held = cfg.switching.avoidFailedModels ? (ctx.heldModels ?? {}) : {};
+  const heldUntil = held[cur];
+  if (heldUntil !== undefined) {
+    const target = ranking.find((r) => r.modelId !== cur && held[r.modelId] === undefined && !midStreamFailed.has(r.modelId) && !truncatedModels.has(r.modelId));
+    if (target) {
+      return out(
+        {
+          action: "forced_switch",
+          selectedModel: target.modelId,
+          reasonCode: "preferred_rate_limited",
+          explanation: `${cur} is rate-limited (per model) for about ${Math.max(1, Math.ceil((heldUntil - Date.now()) / 1000))} s more (Retry-After); this turn goes to ${target.modelId}, and ${cur} stays the preferred model`,
+          commit: false,
+        },
+        moveToFront(ranking, target.modelId),
+      );
+    }
+  }
+
   if (ctx.affinity === "strict") {
     return out(
       { action: "retain", selectedModel: cur, reasonCode: "strict_affinity", explanation: `strict affinity: keeping ${cur} (eligible)${top.modelId !== cur ? `; strategy preferred ${top.modelId}` : ""}`, commit: false },
@@ -212,55 +262,120 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
   // ---- adaptive ----
   const sw = cfg.switching;
   // A model that failed mid-stream in this session is no switch target for any reason.
-  const alternatives = ranking.filter((r) => r.modelId !== cur && !midStreamFailed.has(r.modelId));
-  const bestAlt = alternatives[0];
-  if (!bestAlt) {
+  const switchable = ranking.filter((r) => r.modelId !== cur && !midStreamFailed.has(r.modelId));
+  // R-48: nor, for an adaptive switch, is a model that failed before responding (or is held) in
+  // the recent window: switching back to it is what made sessions oscillate.
+  const failedModels = new Set(sw.avoidFailedModels ? [...(ctx.failedModels ?? []), ...Object.keys(held)] : []);
+  const alternatives = switchable.filter((r) => !failedModels.has(r.modelId));
+  if (switchable.length === 0) {
     return out({ action: "retain", selectedModel: cur, reasonCode: "no_alternative", explanation: `keeping ${cur}: no other eligible model`, commit: false }, retained);
   }
   const cands = new Map(input.candidates.map((c) => [c.modelId, c]));
 
   if (ctx.consecutiveFailuresCurrent >= sw.maxConsecutiveFailures) {
+    // The current model keeps failing: leave it, preferably for a model that has not failed too.
+    const target = alternatives[0] ?? switchable[0]!;
     return out(
       {
         action: "switch",
-        selectedModel: bestAlt.modelId,
+        selectedModel: target.modelId,
         reasonCode: "repeated_failures",
-        explanation: `${cur} failed ${ctx.consecutiveFailuresCurrent} consecutive turns in this session (limit ${sw.maxConsecutiveFailures}); switched to ${bestAlt.modelId}`,
+        explanation: `${cur} failed ${ctx.consecutiveFailuresCurrent} consecutive turns in this session (limit ${sw.maxConsecutiveFailures}); switched to ${target.modelId}`,
         commit: true,
       },
-      moveToFront(ranking, bestAlt.modelId),
+      moveToFront(ranking, target.modelId),
+    );
+  }
+
+  // R-50: the anchor was taken from the prompt's wording on turn 1. If, within the first agent
+  // turns and before any switch, the task turned out harder than that (its complexity level
+  // rose, e.g. once the agent read the spec the prompt points at), follow the strategy's
+  // choice now, without dwell or margin: once anchored, switching back up needs the margin.
+  const level = input.request.analysis.complexity.level;
+  if (
+    sw.provisionalAnchorTurns > 0 &&
+    ctx.turnsSinceSwitch === null &&
+    ctx.turnsOnCurrentModel <= sw.provisionalAnchorTurns &&
+    ctx.anchorComplexity !== null &&
+    levelIndex(level) > levelIndex(ctx.anchorComplexity) &&
+    top.modelId !== cur &&
+    alternatives.some((a) => a.modelId === top.modelId)
+  ) {
+    return out(
+      {
+        action: "switch",
+        selectedModel: top.modelId,
+        reasonCode: "provisional_anchor",
+        explanation: `the anchor on ${cur} was provisional (turn ${ctx.turnsOnCurrentModel} of ${sw.provisionalAnchorTurns}); complexity rose ${ctx.anchorComplexity} -> ${level}, so the session re-anchors on the strategy's choice ${top.modelId}`,
+        commit: true,
+      },
+      ranking,
     );
   }
 
   // Absolute limit (request, then session config); otherwise a multiple of the current
-  // model's typical turn latency from its own history, so a session does not stay on a model
-  // that has become much slower than usual without the client having to set a limit. The
-  // base is the model's median turn, not this request's estimate: a small max_tokens on the
-  // next request must not shrink the limit the earlier turns are judged against.
+  // model's own history, so a session does not stay on a model that has become much slower
+  // than usual without the client having to set a limit.
+  //
+  // R-53: the relative limit judges what a turn's time says about the model, not how much it
+  // wrote. In an agent session, writing a file is the slow turn by nature: 2,094 tokens at the
+  // model's usual 51 tokens/s take 40 s, and that is not slowness. So, when the model has a
+  // measured decode rate and every judged turn reported its output tokens, a turn's time
+  // beyond decoding its output at that rate (time to first token, plus any slowdown) is
+  // compared with the factor x the model's own time to first token (at least the floor).
+  // Without that data, the whole turn is compared with the factor x its typical turn, as
+  // before. The base is never this request's estimate: a small max_tokens on the next
+  // request must not shrink the limit the earlier turns are judged against. An absolute
+  // limit is a limit on the whole turn, as the client set it.
+  //
+  // Only turns since the model became current count (not its turns before a switch away and
+  // back, nor the turn on which it was switched to and judged immediately).
   const absoluteLimit = input.request.constraints.maxLatencyMs ?? ctx.maxTurnLatencyMs ?? sw.maxTurnLatencyMs;
-  const curLatency = cands.get(cur)?.latency;
-  const relativeBase =
-    curLatency && curLatency.source !== "config_fallback" ? (curLatency.typicalTurnMs ?? curLatency.expectedMs / (curLatency.healthPenaltyFactor || 1)) : undefined;
+  const curCand = cands.get(cur);
+  const curLatency = curCand?.latency;
+  const turns = ctx.recentTurnsCurrent ?? ctx.recentLatenciesCurrentMs.map((latencyMs) => ({ latencyMs, outputTokens: null as number | null }));
+  const lastTurns = turns.slice(-sw.latencyBreachTurns);
+  const decode = curLatency?.source === "historical" ? curLatency.decodeMsPerToken : undefined;
+  const byOutput =
+    absoluteLimit === undefined && decode !== undefined && curLatency?.ttftMs !== undefined && lastTurns.length > 0 && lastTurns.every((t) => t.outputTokens !== null);
+  const relativeBase = byOutput
+    ? curLatency!.ttftMs!
+    : curLatency && curLatency.source !== "config_fallback"
+      ? (curLatency.typicalTurnMs ?? curLatency.expectedMs / (curLatency.healthPenaltyFactor || 1))
+      : undefined;
   const scaledLimit = relativeBase !== undefined ? Math.round(relativeBase * sw.relativeTurnLatencyFactor) : undefined;
   const relativeLimit =
     absoluteLimit === undefined && sw.relativeTurnLatencyFactor > 0 && scaledLimit !== undefined ? Math.max(sw.relativeTurnLatencyFloorMs, scaledLimit) : undefined;
   const limitIsFloor = relativeLimit !== undefined && scaledLimit !== undefined && scaledLimit < sw.relativeTurnLatencyFloorMs;
   const latencyLimit = absoluteLimit ?? relativeLimit;
-  if (latencyLimit !== undefined && ctx.recentLatenciesCurrentMs.length >= sw.latencyBreachTurns) {
-    const lastN = ctx.recentLatenciesCurrentMs.slice(-sw.latencyBreachTurns);
-    const altEst = cands.get(bestAlt.modelId)?.latency.expectedMs;
-    const curEst = cands.get(cur)?.latency.expectedMs;
+  if (latencyLimit !== undefined && turns.length >= sw.latencyBreachTurns) {
+    const judged = lastTurns.map((t) => (byOutput ? Math.max(0, Math.round(t.latencyMs - t.outputTokens! * decode!)) : t.latencyMs));
+    // The alternative must be faster on the same expected output as the current model's (its
+    // own estimate may be for a much shorter reply, e.g. the category default).
+    const curOut = curCand?.estimatedOutputTokens;
+    const estAtCurOutput = (id: string): number | undefined => {
+      const c = cands.get(id);
+      if (!c) return undefined;
+      const l = c.latency;
+      if (curOut === undefined || c.estimatedOutputTokens === undefined || l.decodeMsPerToken === undefined) return l.expectedMs;
+      return Math.round(l.expectedMs + (curOut - c.estimatedOutputTokens) * l.decodeMsPerToken * (l.healthPenaltyFactor || 1));
+    };
+    const curEst = curLatency?.expectedMs;
     const fasterAlt = alternatives.find((a) => {
-      const e = cands.get(a.modelId)?.latency.expectedMs;
+      const e = estAtCurOutput(a.modelId);
       return e !== undefined && curEst !== undefined && e < curEst;
     });
-    if (lastN.every((l) => l > latencyLimit) && fasterAlt) {
+    if (judged.every((l) => l > latencyLimit) && fasterAlt) {
+      const what = absoluteLimit !== undefined ? "" : limitIsFloor ? " (the relative limit's floor)" : byOutput ? ` (${sw.relativeTurnLatencyFactor}x its time to first token)` : ` (${sw.relativeTurnLatencyFactor}x its typical turn latency)`;
+      const measured = byOutput
+        ? `beyond decoding their output at its usual rate (${judged.join(", ")} ms of ${lastTurns.map((t) => t.latencyMs).join(", ")} ms for ${lastTurns.map((t) => t.outputTokens).join(", ")} output tokens)`
+        : `(${judged.join(", ")} ms)`;
       return out(
         {
           action: "switch",
           selectedModel: fasterAlt.modelId,
           reasonCode: "latency_exceeded",
-          explanation: `${cur} exceeded the ${latencyLimit} ms turn latency limit${absoluteLimit === undefined ? (limitIsFloor ? " (the relative limit's floor)" : ` (${sw.relativeTurnLatencyFactor}x its typical turn latency)`) : ""} on its last ${sw.latencyBreachTurns} turns (${lastN.join(", ")} ms); switched to ${fasterAlt.modelId} (estimated ${cands.get(fasterAlt.modelId)?.latency.expectedMs} ms vs ${curEst ?? altEst} ms)`,
+          explanation: `${cur} exceeded the ${latencyLimit} ms turn latency limit${what} on its last ${sw.latencyBreachTurns} turns ${measured}; switched to ${fasterAlt.modelId} (estimated ${estAtCurOutput(fasterAlt.modelId)} ms vs ${curEst} ms${curOut !== undefined ? ` for ${curOut} output tokens` : ""})`,
           commit: true,
         },
         moveToFront(ranking, fasterAlt.modelId),
@@ -275,10 +390,8 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
   const advantage = strategyAdvantage(input.strategy, top, curRanked, cands);
   let threshold = sw.margins[input.strategy as keyof typeof sw.margins] ?? sw.margins.balanced;
   const adjust: string[] = [];
-  const ph = input.phase;
-  if (ph && ctx.previousPhase && ph.phase !== "unknown" && ctx.previousPhase !== "unknown" && ph.phase !== ctx.previousPhase && ph.confidence >= sw.phaseChangeMinConfidence) {
-    adjust.push(`phase ${ctx.previousPhase} -> ${ph.phase}`);
-  }
+  const change = persistentPhaseChange(input.phase, ctx, sw);
+  if (change) adjust.push(`phase ${change.from} -> ${change.to}${sw.phaseChangeMinTurns > 1 ? ` (held ${sw.phaseChangeMinTurns} turns)` : ""}`);
   const jump = ctx.anchorComplexity === null ? 0 : Math.abs(levelIndex(input.request.analysis.complexity.level) - levelIndex(ctx.anchorComplexity));
   if (jump >= sw.complexityJumpLevels) adjust.push(`complexity ${ctx.anchorComplexity} -> ${input.request.analysis.complexity.level}`);
   if (adjust.length) threshold = round(threshold * sw.phaseChangeMarginFactor);
@@ -286,6 +399,7 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
   const blockedBy: string[] = [];
   if (cfg.switching.switchOnTruncation && truncatedModels.has(top.modelId)) blockedBy.push(`${top.modelId} was cut off at max_tokens earlier in this session`);
   if (midStreamFailed.has(top.modelId)) blockedBy.push(`${top.modelId} failed mid-stream earlier in this session`);
+  else if (failedModels.has(top.modelId)) blockedBy.push(`${top.modelId} failed before responding earlier in this session (recent window)`);
   if (advantage === null) blockedBy.push("advantage not comparable for this strategy");
   else if (advantage <= threshold) blockedBy.push(`advantage ${advantage} <= margin ${threshold}`);
   if (ctx.turnsOnCurrentModel < sw.minDwellTurns) blockedBy.push(`dwell ${ctx.turnsOnCurrentModel} < ${sw.minDwellTurns} turns`);

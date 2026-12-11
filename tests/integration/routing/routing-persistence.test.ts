@@ -88,7 +88,7 @@ describe.skipIf(!url)("routing telemetry persistence and analytics (PostgreSQL)"
 
     expect(s).toMatchObject({ mode: "shadow", executedModel: "oai-test", selectedModel: "nim-test", shadowAgreement: false });
     expect(f).toMatchObject({ fallbackOccurred: true, selectedModel: "nim-test", executedModel: "oai-test" });
-    expect(f!.fallbackChain).toEqual([{ fromModel: "nim-test", toModel: "oai-test", errorCode: "provider_unavailable", errorKind: "unavailable" }]);
+    expect(f!.fallbackChain).toEqual([{ fromModel: "nim-test", toModel: "oai-test", errorCode: "provider_unavailable", errorKind: "unavailable", latencyMs: expect.any(Number) }]);
     expect(n).toMatchObject({ inferenceStatus: "not_executed", routingError: "no_eligible_model", selectedModel: null, httpStatus: 400 });
 
     // Inference rows link back to their decision.
@@ -208,6 +208,53 @@ describe.skipIf(!url)("routing telemetry persistence and analytics (PostgreSQL)"
     await stats.refresh();
     expect(stats.snapshot().models.get("rare-model")).toMatchObject({ sampleCount: 20, successRate: 0 });
     expect(stats.snapshot().models.get("stepless-model")).toMatchObject({ sampleCount: 1, successRate: 0 });
+    await stats.stop();
+  });
+
+  it("uses the served attempt's own timing, and timed-out fallback attempts are latency samples of their model (R-47)", async () => {
+    await db.sql`truncate table inference_requests, routing_decisions`;
+    // Five requests served by laguna after minimax timed out at 120 s: the client waited ~122 s,
+    // laguna itself took 1.7 s (0.5 s to first token).
+    for (let i = 0; i < 5; i++) {
+      await db.sql`
+        insert into inference_requests (request_id, requested_model, resolved_model, provider_id, streaming, status, http_status,
+                                        usage_source, input_tokens, output_tokens, latency_ms, ttft_ms, generation_ms, attempt_ttft_ms,
+                                        cost_status, started_at)
+        values (${`r47-${i}`}, 'auto', 'laguna', 'nim', true, 'success', 200, 'provider', ${1_000 + i * 1_000}, 300, 121700, 120500, 1700, 500,
+                'unknown', now())`;
+      await db.sql`
+        insert into routing_decisions (decision_id, request_id, mode, strategy, inference_status, fallback_occurred, fallback_chain)
+        values (${`rd-r47-${i}`}, ${`r47-${i}`}, 'intelligent', 'balanced', 'success', true,
+                ${JSON.stringify([{ fromModel: "minimax", toModel: "laguna", errorCode: "provider_timeout", errorKind: "timeout", latencyMs: 120_000 }])}::jsonb)`;
+    }
+    const stats = new PostgresRoutingStats(db, pino({ level: "silent" }), { windowHours: 1, refreshMs: 60_000 });
+    await stats.refresh();
+    const laguna = stats.snapshot().models.get("laguna")!;
+    expect(laguna).toMatchObject({ sampleCount: 5, successRate: 1, latencyP50Ms: 1700, ttftP50Ms: 500 });
+    expect(laguna.outputTokensPerSec).toBeCloseTo(250, 3); // 300 tokens in the 1.2 s after its own first token
+    const minimax = stats.snapshot().models.get("minimax")!;
+    expect(minimax).toMatchObject({ sampleCount: 5, successRate: 0, latencyP50Ms: 120_000 });
+    await stats.stop();
+  });
+
+  it("counts tool calls written as text with cut-offs, served or discarded, and not as provider failures (R-54)", async () => {
+    await db.sql`truncate table inference_requests, routing_decisions`;
+    for (let i = 0; i < 4; i++) {
+      await db.sql`
+        insert into inference_requests (request_id, requested_model, resolved_model, provider_id, streaming, status, http_status,
+                                        usage_source, latency_ms, cost_status, started_at, request_had_tools, tool_call_as_text, finish_reason)
+        values (${`ttc-${i}`}, 'auto', 'laguna', 'nim', false, 'success', 200, 'unavailable', 1000, 'usage_unavailable', now(), true, ${i === 0}, 'stop')`;
+    }
+    await db.sql`
+      insert into routing_decisions (decision_id, request_id, mode, strategy, inference_status, fallback_occurred, fallback_chain, task_category)
+      values ('rd-ttc', 'ttc-1', 'intelligent', 'balanced', 'success', true,
+              ${JSON.stringify([{ fromModel: "laguna", toModel: "minimax", errorCode: "tool_call_as_text", errorKind: "tool_call_as_text" }])}::jsonb, 'code_generation')`;
+    const stats = new PostgresRoutingStats(db, pino({ level: "silent" }), { windowHours: 1, refreshMs: 60_000 });
+    await stats.refresh();
+    const laguna = stats.snapshot().models.get("laguna")!;
+    // 4 served agent turns + 1 discarded; 1 served and 1 discarded wrote the tool call as text.
+    expect(laguna.truncation).toEqual({ sampleCount: 5, truncatedCount: 0, rate: 0, textToolCallCount: 2 });
+    expect(laguna.successRate).toBe(1);
     await stats.stop();
   });
 

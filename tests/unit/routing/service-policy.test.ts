@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { pino } from "pino";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ModelRegistry } from "../../../src/core/models/model-registry.js";
 import type { ModelConfig } from "../../../src/core/models/model.types.js";
 import { DisabledResearchPredictor, HttpResearchPredictor } from "../../../src/core/routing/prediction/research-model.adapter.js";
@@ -268,7 +268,37 @@ describe("pre-response fallback", () => {
     );
     expect(out.result).toBe("ok");
     expect(calls).toEqual(["a", "b"]);
-    expect(out.chain).toEqual([{ fromModel: "a", toModel: "b", errorCode: "provider_timeout", errorKind: "timeout" }]);
+    expect(out.chain).toEqual([{ fromModel: "a", toModel: "b", errorCode: "provider_timeout", errorKind: "timeout", latencyMs: expect.any(Number) }]);
+  });
+
+  it("dates a per-model 429's hold from the failure, not from when a slow fallback finishes (R-48)", async () => {
+    const t0 = 1_800_000_000_000;
+    let now = t0;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const out = await executeWithFallback(
+        [m("a"), m("b")],
+        async (model) => {
+          if (model.id === "a") throw new ProviderError({ kind: "rate_limit", providerId: "p1", rateLimitScope: "model", retryAfterSeconds: 30 });
+          now += 100_000; // the fallback's reply takes 100 s
+          return "ok";
+        },
+        { signal: never, enabled: true },
+      );
+      expect(out.chain[0]).toMatchObject({ errorKind: "rate_limit", rateLimitScope: "model", retryAfterSeconds: 30, holdUntil: t0 + 30_000 });
+      // A key-wide 429 holds nothing in the session (the provider limiter covers it).
+      const key = await executeWithFallback(
+        [m("a"), m("b", "p2")],
+        async (model) => {
+          if (model.id === "a") throw new ProviderError({ kind: "rate_limit", providerId: "p1", retryAfterSeconds: 30 });
+          return "ok";
+        },
+        { signal: never, enabled: true },
+      );
+      expect(key.chain[0]!.holdUntil).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("does not fall back when disabled, when the client left, or after the last model", async () => {

@@ -38,6 +38,8 @@ export const inferenceRequests = pgTable(
     errorType: text("error_type"),
     finishReason: text("finish_reason"),
     toolCallCount: integer("tool_call_count").notNull().default(0),
+    /** An agent turn whose tool call came back as text, not as a structured call (R-54). */
+    toolCallAsText: boolean("tool_call_as_text").notNull().default(false),
     clientDisconnected: boolean("client_disconnected").notNull().default(false),
     /** The request carried tool definitions (an agent turn). NULL on rows written before it was recorded. */
     requestHadTools: boolean("request_had_tools"),
@@ -54,6 +56,12 @@ export const inferenceRequests = pgTable(
     latencyMs: integer("latency_ms").notNull(),
     timeToFirstTokenMs: integer("ttft_ms"),
     generationMs: integer("generation_ms"),
+    /**
+     * Streaming: the served attempt's own time to first token, from its upstream call (R-47).
+     * ttft_ms is what the client waited, attempts that failed before a fallback included.
+     * NULL on rows written before it was recorded.
+     */
+    attemptTtftMs: integer("attempt_ttft_ms"),
 
     /** Estimate from configured list prices, not the provider's billed amount. */
     estimatedCostUsd: numeric("estimated_cost_usd", { precision: 20, scale: 10, mode: "number" }),

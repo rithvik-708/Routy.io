@@ -11,7 +11,17 @@ import { applySessionAffinity } from "./session/session-affinity.js";
 import type { RoutingPredictor } from "./prediction/prediction.types.js";
 import type { QualityStore } from "./quality/quality-store.js";
 import type { RoutingConfig } from "./routing.config.js";
-import type { AnalyzedRoutingRequest, CandidateEvaluation, RoutingDecision, RoutingMode, RoutingRequest } from "./routing.types.js";
+import {
+  COMPLEXITY_LEVELS,
+  type AnalyzedRoutingRequest,
+  type CandidateEvaluation,
+  type ClassificationResult,
+  type ComplexityResult,
+  type RoutingDecision,
+  type RoutingMode,
+  type RoutingRequest,
+  type SessionTaskAdjustment,
+} from "./routing.types.js";
 import { BalancedStrategy } from "./strategies/balanced.strategy.js";
 import { CheapestEligibleStrategy } from "./strategies/cheapest.strategy.js";
 import { FixedModelStrategy } from "./strategies/fixed.strategy.js";
@@ -113,8 +123,9 @@ export class RoutingEngine {
   /** Feature extraction, classification and complexity. Synchronous and bounded. */
   analyze(request: RoutingRequest): AnalyzedRoutingRequest {
     const features = extractFeatures(request, this.deps.config.features);
-    const classification = classifyTask(features);
-    const complexity = estimateComplexity(features, this.deps.config.complexity);
+    const task = applySessionTask(request, features.estimatedInputTokens.value, classifyTask(features), estimateComplexity(features, this.deps.config.complexity));
+    const { classification, complexity } = task;
+    const sessionTask = task.adjustment;
     const requirements = requiredCapabilities({
       stream: request.stream,
       tools: request.tools,
@@ -122,14 +133,15 @@ export class RoutingEngine {
       params: request.responseFormat ? { responseFormat: { type: request.responseFormat } as never } : {},
     });
     const lc = this.deps.config.lifecycle;
-    if (!lc.enabled) return { ...request, analysis: { features, classification, complexity, requirements } };
+    const st = sessionTask ? { sessionTask } : {};
+    if (!lc.enabled) return { ...request, analysis: { features, classification, complexity, requirements, ...st } };
     const phase = classifyTaskPhase(request.messages, {
       cfg: lc,
       hasTools: (request.tools?.length ?? 0) > 0,
       previousPhase: request.session?.previousPhase ?? null,
     });
     const qualityMultiplier = lc.phaseQualityMultiplier[phase.phase] ?? 1;
-    return { ...request, analysis: { features, classification, complexity, requirements, phase: { ...phase, qualityMultiplier } } };
+    return { ...request, analysis: { features, classification, complexity, requirements, phase: { ...phase, qualityMultiplier }, ...st } };
   }
 
   /**
@@ -215,6 +227,57 @@ export class RoutingEngine {
       ...(sessionOutcome ? { session: sessionOutcome } : {}),
     });
   }
+}
+
+/** An agent's request input dropped below this share of the session's recent peak, after a summarization turn: a compaction (R-52). */
+const COMPACTION_INPUT_SHARE = 0.5;
+const rank = (l: string) => (COMPLEXITY_LEVELS as readonly string[]).indexOf(l);
+
+/**
+ * R-52: a session is one task. In a session with affinity:
+ * - every request estimates quality for the session's category (from its first agent turn), so
+ *   the quality source (benchmark category or overall) does not change with each prompt;
+ * - an agent turn that scores lower than the session's peak complexity keeps the peak: the task
+ *   did not get easier because the conversation was compacted or the agent moved on to tests;
+ * - an agent turn after a context compaction (input below half the recent peak, after a
+ *   summarization turn) keeps the session's category: the summary prompt is not a new task.
+ */
+function applySessionTask(
+  request: RoutingRequest,
+  inputTokens: number,
+  classification: ClassificationResult,
+  complexity: ComplexityResult,
+): { classification: ClassificationResult; complexity: ComplexityResult; adjustment?: SessionTaskAdjustment } {
+  const ctx = request.session;
+  const task = ctx?.task;
+  if (!ctx || !task || ctx.affinity === "disabled") return { classification, complexity };
+  const agent = (request.tools?.length ?? 0) > 0;
+  const compactionDetected =
+    agent && !task.compacted && task.summarizedSincePeak && task.peakInputTokens !== null && inputTokens < task.peakInputTokens * COMPACTION_INPUT_SHARE;
+  const compacted = task.compacted || compactionDetected;
+  const adjustment: SessionTaskAdjustment = { qualityCategory: task.category ?? classification.primaryCategory, compactionDetected, compacted };
+  let cls = classification;
+  if (agent && compacted && task.category && task.category !== classification.primaryCategory) {
+    adjustment.keptCategoryFrom = classification.primaryCategory;
+    cls = {
+      ...classification,
+      primaryCategory: task.category,
+      secondaryCategories: [classification.primaryCategory, ...classification.secondaryCategories.filter((c) => c !== task.category)],
+      signals: [...classification.signals, "session_category_after_compaction"],
+    };
+  }
+  let cx = complexity;
+  const peak = task.peakComplexity;
+  if (agent && peak && rank(peak.level) > rank(complexity.level)) {
+    adjustment.keptComplexityFrom = { level: complexity.level, score: complexity.score };
+    cx = {
+      ...complexity,
+      level: peak.level,
+      score: peak.score,
+      reasons: [...complexity.reasons, `session: kept the task's peak complexity ${peak.level} (${peak.score}); this request alone scores ${complexity.level} (${complexity.score})`],
+    };
+  }
+  return { classification: cls, complexity: cx, adjustment };
 }
 
 function stripMultiplier<T extends { qualityMultiplier: number }>(p: T): Omit<T, "qualityMultiplier"> {

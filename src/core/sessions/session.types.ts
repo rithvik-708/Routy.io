@@ -4,7 +4,7 @@
  * completions or tool arguments.
  */
 import type { SessionAffinityMode, TaskPhase } from "../routing/routing.config.js";
-import type { ComplexityLevel } from "../routing/routing.types.js";
+import type { ComplexityLevel, TaskCategory } from "../routing/routing.types.js";
 
 export type { SessionAffinityMode } from "../routing/routing.config.js";
 
@@ -32,6 +32,28 @@ export interface SessionRef {
  */
 export type SessionAction = "initial" | "retain" | "switch" | "forced_switch" | "no_affinity" | "no_anchor" | "unavailable";
 
+/**
+ * An attempt of a turn that failed before responding, after which a fallback model was
+ * tried (R-47). Ids and codes only. Cut-off replies discarded by the truncation fallback are
+ * not listed here (see SessionTurn.cutOffDiscarded).
+ */
+export interface FailedAttempt {
+  model: string;
+  /** Routy error code, e.g. provider_timeout, provider_rate_limited, provider_unavailable. */
+  errorCode: string;
+  /** Provider error kind, e.g. timeout, rate_limit, unavailable. */
+  errorKind: string;
+  /** How long the attempt took before it failed (ms). Absent when it was not timed. */
+  latencyMs?: number;
+  /** A 429 only: what it limited. A key-wide 429 says nothing about the model (R-43). */
+  rateLimitScope?: "key" | "model";
+  /**
+   * A per-model 429 with Retry-After: until when (epoch ms) the model is held, i.e. not
+   * routed to by this session (R-48).
+   */
+  holdUntil?: number;
+}
+
 export interface SessionTurn {
   requestNumber: number;
   mode: "fixed" | "intelligent" | "shadow";
@@ -46,6 +68,12 @@ export interface SessionTurn {
    * 429 is a failure of that model. Optional: absent in rows written before this field existed.
    */
   keyRateLimited?: boolean;
+  /**
+   * The served (or last) attempt's own turn time: its upstream call's start to its end (R-47).
+   * Attempts that failed before a fallback are not included: their time is the failed
+   * model's (failedAttempts), not this turn's model's. Rows written before R-47 hold the
+   * whole request time.
+   */
   latencyMs: number;
   outputTokens: number | null;
   toolCalls: number;
@@ -66,6 +94,15 @@ export interface SessionTurn {
    * pre-response truncation fallback). Optional: absent when there were none.
    */
   cutOffDiscarded?: string[];
+  /**
+   * Attempts of this turn that failed before responding, before the model in `model` served it
+   * (R-47). Optional: absent when there were none, and in rows written before it existed.
+   */
+  failedAttempts?: FailedAttempt[];
+  /** Provider-reported input tokens of the turn (compaction detection, R-52). Optional: absent in older rows. */
+  inputTokens?: number | null;
+  /** The turn's task category as classified (R-52: a summarization turn marks a compaction). Optional. */
+  category?: TaskCategory;
 }
 
 export interface ModelSegment {
@@ -83,6 +120,16 @@ export interface AffinityState {
   anchorComplexity: ComplexityLevel | null;
   /** Request number of the last switch (any kind). */
   lastSwitchAt: number | null;
+  /**
+   * The session's task category, from its first agent turn (R-52). The session's quality
+   * estimates use it on every request, and after a compaction its agent turns keep it.
+   * Optional: absent in rows written before it existed.
+   */
+  taskCategory?: TaskCategory | null;
+  /** The highest complexity the session's agent turns have reached (R-52). Optional. */
+  peakComplexity?: { level: ComplexityLevel; score: number } | null;
+  /** Request number at which a context compaction was detected (R-52). Optional. */
+  compactedAt?: number | null;
 }
 
 export interface InitialRouting {

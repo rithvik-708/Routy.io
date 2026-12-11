@@ -33,7 +33,14 @@ const complexityWeightsSchema = z
     perExtraSubtask: z.number().default(0.75),
     maxSubtaskContribution: z.number().default(3.0),
     toolsAvailable: z.number().default(1.0),
-    priorToolCalls: z.number().default(0.5),
+    /**
+     * Every agent turn after the first has prior tool calls, so this said nothing about the
+     * task: at 0.5 it took the field test's 3.0 tasks to exactly the high threshold on turn 2,
+     * and an easy task moved to the reasoning model on a signal every agent turn has (R-50).
+     * 0 by default; what the agent reads (conversation size, failing tests, a referenced spec)
+     * carries the task's difficulty instead.
+     */
+    priorToolCalls: z.number().default(0),
     structuredOutput: z.number().default(0.5),
     fileReferences: z.number().default(0.75),
     /** The latest tool results report failing tests (R-41). */
@@ -171,6 +178,16 @@ const sessionConfigSchema = z
          * inside the response, so this is what makes the client's retry land elsewhere.
          */
         switchOnMidStreamFailure: z.boolean().default(true),
+        /**
+         * Remember pre-response failures in the session (R-48). A model that failed before
+         * responding (first-byte timeout, 5xx, network error, per-model 429) in the recent
+         * window is no adaptive switch target (latency_exceeded, quality_advantage), the same
+         * rule cut-off and mid-stream-failed models follow. A model held by a per-model 429's
+         * Retry-After is not routed to until the hold ends, even when it is the preferred
+         * model: that turn goes to another model and the preferred model is kept. Boolean on
+         * purpose: no tuned threshold.
+         */
+        avoidFailedModels: z.boolean().default(true),
         /** Consecutive turns above the latency limit that justify switching (adaptive). */
         latencyBreachTurns: z.number().int().positive().default(2),
         /** Session-level per-turn latency limit; the request's max_latency_ms takes precedence. */
@@ -186,12 +203,34 @@ const sessionConfigSchema = z
          * more than 2x on their own, and that noise must not switch models.
          */
         relativeTurnLatencyFloorMs: z.number().int().nonnegative().default(10_000),
+        /**
+         * The session's first anchor is provisional for this many requests (R-50). It is taken
+         * on turn 1 from the prompt's wording, before the agent has read the workspace; if the
+         * task's complexity level has risen above the anchor's by then (a spec read, a large
+         * conversation), the session re-anchors once on the strategy's choice, with no dwell
+         * or margin (action switch, reason provisional_anchor). Only before the session's
+         * first switch. 0 disables.
+         */
+        provisionalAnchorTurns: z.number().int().nonnegative().default(3),
         /** A complexity change of at least this many levels counts as a task change. */
         complexityJumpLevels: z.number().int().positive().default(2),
         /** Margin multiplier when the task phase or complexity changes meaningfully. */
         phaseChangeMarginFactor: z.number().min(0).max(1).default(0.5),
         /** Minimum heuristic phase confidence for a phase change to count. */
         phaseChangeMinConfidence: z.number().min(0).max(1).default(0.5),
+        /**
+         * A phase change counts (reduces the margin) only once the new phase has held for this
+         * many turns in a row, this request included (R-51): the phase label changed on 70% of
+         * agent turns, so without it the margin was halved most of the time. 1 = any change.
+         */
+        phaseChangeMinTurns: z.number().int().min(1).max(8).default(2),
+        /**
+         * Moves between the agent loop's phases (code_analysis, implementation, testing,
+         * debugging) are not task changes: an agent reads, edits, tests and fixes in a loop.
+         * Only transitions in or out of the loop (planning -> implementation, testing ->
+         * completion, review ...) reduce the margin (R-51).
+         */
+        ignoreAgentLoopPhaseChanges: z.boolean().default(true),
       })
       .strict()
       .prefault({}),
@@ -287,6 +326,15 @@ export const routingConfigSchema = z
          * once, as before (no hold, no cap).
          */
         reasoningHoldMs: z.number().int().nonnegative().default(120_000),
+        /**
+         * Automatic routing, agent turns (R-54): a reply that writes its tool call as text (tool-call
+         * markup in the content, no structured tool call) is discarded and the next ranked model
+         * tried, within maxAttempts, while nothing has reached the client: a non-streaming reply,
+         * or a streamed one while its start is still held (reasoningHoldMs > 0: content that
+         * starts with tool-call markup is held to the end of the reply). Otherwise it is served
+         * and recorded as a failed turn.
+         */
+        onTextToolCall: z.boolean().default(true),
       })
       .strict()
       .prefault({}),

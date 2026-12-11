@@ -6,6 +6,7 @@ import { newDecisionId } from "../../utils/ids.js";
 import type { InferenceTracker } from "../inference/inference.tracker.js";
 import { isMidStreamFailure } from "../inference/stream-failure.js";
 import { isCutOffReply, LENGTH_TRUNCATION_CODE } from "../inference/truncation.js";
+import { TOOL_CALL_AS_TEXT_CODE } from "../inference/text-tool-call.js";
 import type { ChatMessage, ToolChoice, ToolDefinition } from "../inference/inference.types.js";
 import { missingCapabilities, requiredCapabilities } from "../models/capabilities.js";
 import type { ModelRegistry } from "../models/model-registry.js";
@@ -21,7 +22,7 @@ import { PROVIDER_FAILURE_CODES, type RoutingStatsSource } from "./stats/routing
 import type { SessionLease, SessionManager, SessionUnavailableReason } from "../sessions/session-manager.js";
 import type { SessionAction, SessionRef } from "../sessions/session.types.js";
 import type { SessionAffinityMode, TaskPhase } from "./routing.config.js";
-import { buildSessionContext, summarizeContext, type SessionRoutingContext } from "./session/session-context.js";
+import { buildSessionContext, preResponseFailures, summarizeContext, type SessionRoutingContext } from "./session/session-context.js";
 
 /** Protocol-independent input for routing, built by the API layer from a validated request. */
 export interface RoutingInput {
@@ -67,6 +68,10 @@ export interface RequestSession {
   reason: string | null;
   context: SessionRoutingContext | null;
   phase: TaskPhase | null;
+  /** The request's fallback steps so far (set by the API layer); read when the request finishes. */
+  chain?: () => readonly FallbackStep[];
+  /** The task category routing classified the request as (R-52); recorded on the turn. */
+  category?: TaskCategory | null;
 }
 
 export interface IntelligentPlan {
@@ -168,16 +173,31 @@ export class RoutingService {
       // Only agent turns count as cut off (see isCutOffReply): a side request with a
       // small max_tokens (e.g. title generation) must not move the session.
       const truncated = isCutOffReply(t);
+      const own = attemptTiming(t);
+      // Attempts that failed before responding (R-47): their time belongs to the model that failed.
+      const failedAttempts = (rs.chain?.() ?? [])
+        .filter((s) => s.errorKind !== "length")
+        .map((s) => ({
+          model: s.fromModel,
+          errorCode: s.errorCode,
+          errorKind: s.errorKind,
+          ...(s.latencyMs !== undefined ? { latencyMs: s.latencyMs } : {}),
+          ...(s.rateLimitScope ? { rateLimitScope: s.rateLimitScope } : {}),
+          // A per-model 429 with Retry-After holds that model for this session (R-48), from when it failed.
+          ...(s.holdUntil !== undefined ? { holdUntil: s.holdUntil } : {}),
+        }));
       mgr.recordTurn(rs.lease, {
         mode: resolved.mode,
         model: t.resolvedModel,
         provider: t.providerId,
-        ok: t.status === "success",
-        errorCode: t.errorCode,
+        // R-54: a tool call written as text is a failed turn with its own code, though the reply was delivered.
+        ok: t.status === "success" && !t.toolCallAsText,
+        errorCode: t.toolCallAsText ? TOOL_CALL_AS_TEXT_CODE : t.errorCode,
         disconnected: t.clientDisconnected,
         // A key-wide 429 is not a failure of the model (R-43); a per-model one is.
         keyRateLimited: t.errorCode === "provider_rate_limited" && t.rateLimitScope !== "model",
-        latencyMs: t.latencyMs,
+        latencyMs: own.latencyMs,
+        elapsedMs: t.latencyMs,
         inputTokens: t.usage.inputTokens,
         outputTokens: t.usage.outputTokens,
         reasoningTokens: t.usage.reasoningTokens ?? null,
@@ -188,6 +208,8 @@ export class RoutingService {
         truncated,
         midStreamFailure: isMidStreamFailure(t),
         ...(routingMeta?.cutOffModels?.length ? { cutOffDiscarded: routingMeta.cutOffModels } : {}),
+        ...(failedAttempts.length ? { failedAttempts } : {}),
+        ...(rs.category ? { category: rs.category } : {}),
       });
     });
     return rs;
@@ -354,6 +376,15 @@ export class RoutingService {
         claimProbes: true,
       });
       if (session && decision.taskPhase) session.phase = decision.taskPhase.phase;
+      if (session) session.category = decision.taskCategory;
+      // R-52: an agent turn tells the session about its task (category, peak complexity, compaction).
+      if (lease && this.deps.sessions && (input.tools?.length ?? 0) > 0 && resolved.affinity !== "disabled") {
+        this.deps.sessions.noteTask(lease, {
+          category: decision.taskCategory,
+          complexity: { level: decision.complexityDetail.level, score: decision.complexityDetail.score },
+          compactionDetected: decision.sessionTask?.compactionDetected === true,
+        });
+      }
       if (session && decision.session) {
         session.action = decision.session.action;
         session.reason = `${decision.session.reasonCode}: ${decision.session.explanation}`.slice(0, 300);
@@ -399,8 +430,16 @@ export class RoutingService {
 
   /**
    * The session outcome implied by a pre-response fallback, or null. Pure: reads session state and
-   * changes nothing. A fallback that executed a model other than the session's preferred one is a
-   * forced switch (the executed model is adopted when the request finishes).
+   * changes nothing. When the session's preferred model failed in this request and another model
+   * served it, that is a forced switch, and `adopt` says whether the executed model becomes the
+   * preferred one when the request finishes:
+   * - a single transient failure, a per-model 429 with no other pre-response failure of the
+   *   preferred model in the recent window, keeps the preferred model (R-48): one 429 must not
+   *   cause two model changes (to the fallback, and back once the cooldown allows);
+   * - any other failure, or a repeated one, adopts the executed model, as before.
+   * When the preferred model did not fail in this request (it was held, so the decision sent the
+   * turn elsewhere without committing), nothing changes. The reason also names the switch the
+   * fallback overrode, if the decision had just made one.
    */
   fallbackSessionOutcome(
     session: RequestSession | null | undefined,
@@ -408,16 +447,32 @@ export class RoutingService {
     plan: IntelligentPlan,
     steps: readonly FallbackStep[],
     executedModel: string | null | undefined,
-  ): { action: "forced_switch"; reason: string } | null {
+  ): { action: "forced_switch"; reason: string; adopt: boolean } | null {
     if (!session?.lease || !this.deps.sessions || steps.length === 0 || !executedModel) return null;
     if (resolved.affinity === "disabled" || plan.decision?.session?.action === "no_anchor") return null;
     const current = session.lease.state.currentModel;
     if (current === null || current === executedModel) return null;
-    const last = steps[steps.length - 1]!;
+    const own = steps.filter((s) => s.fromModel === current);
+    if (own.length === 0) return null;
+    const last = own[own.length - 1]!;
+    const d = plan.decision?.session;
+    const overrode = d && d.commit && (d.action === "switch" || d.action === "forced_switch") ? `; overrode ${d.action} (${d.reasonCode}) ${d.previousModel ?? "none"} -> ${d.selectedModel}` : "";
+    const transient = own.every((s) => s.errorKind === "rate_limit" && s.rateLimitScope === "model");
+    // Earlier turns only: when the request finishes, its own turn (this failure) is already recorded.
+    const earlier = session.lease.state.recent.filter((t) => t.requestNumber !== session.lease!.requestNumber);
+    if (transient && this.config.session.switching.avoidFailedModels && !preResponseFailures(earlier, Date.now()).failedModels.includes(current)) {
+      const hold = last.retryAfterSeconds ? `, held for ${last.retryAfterSeconds} s (Retry-After)` : "";
+      return {
+        action: "forced_switch",
+        reason: `fallback:${last.errorCode}: preferred model ${current} was rate-limited (per model) before responding; ${executedModel} served this turn; ${current} stays preferred (first failure in the recent window${hold})${overrode}`,
+        adopt: false,
+      };
+    }
     const what = last.errorCode === LENGTH_TRUNCATION_CODE ? "reply was cut off at the token limit and discarded" : "failed before responding";
     return {
       action: "forced_switch",
-      reason: `fallback:${last.errorCode}: preferred model ${what}; ${executedModel} served the request and is now preferred`,
+      reason: `fallback:${last.errorCode}: preferred model ${what}; ${executedModel} served the request and is now preferred${overrode}`,
+      adopt: true,
     };
   }
 
@@ -454,9 +509,9 @@ export class RoutingService {
       // Fallback served the request with another model: it becomes the session's preferred model.
       const outcome = this.fallbackSessionOutcome(session, resolved, plan, steps, t.resolvedModel);
       if (outcome && session?.lease && this.deps.sessions && t.resolvedModel) {
-        this.deps.sessions.adoptExecutedModel(session.lease, t.resolvedModel, t.providerId);
+        if (outcome.adopt) this.deps.sessions.adoptExecutedModel(session.lease, t.resolvedModel, t.providerId);
         session.action = outcome.action;
-        session.reason = outcome.reason;
+        session.reason = outcome.reason.slice(0, 300);
       }
       this.observeFallbackFailures(steps, plan.decision?.taskCategory);
       this.deps.telemetry.track(
@@ -538,45 +593,55 @@ export class RoutingService {
   /**
    * Attempts recovered by fallback have no telemetry row of their own: count them as
    * provider failures, except a discarded cut-off reply, which was a successful call that
-   * is only evidence of truncation.
+   * is only evidence of truncation. A timed-out attempt is also a latency sample of the
+   * model that timed out, with the time it took (R-47): that wait is its, not the latency of
+   * the model that then served the request.
    */
   private observeFallbackFailures(steps: readonly FallbackStep[], category?: TaskCategory): void {
     for (const s of steps) {
       // A 429 of either scope is capacity, not reply reliability: success rates and health
       // never count it (R-16). Per-model 429s act through fallback and the session (R-43).
       if (s.errorKind === "rate_limit") continue;
-      const cutOff = s.errorCode === LENGTH_TRUNCATION_CODE;
+      // A discarded reply that was cut off or wrote its tool call as text: a successful call that
+      // is only evidence about the reply's quality (R-54), like a cut-off.
+      const textToolCall = s.errorCode === TOOL_CALL_AS_TEXT_CODE;
+      const cutOff = s.errorCode === LENGTH_TRUNCATION_CODE || textToolCall;
+      const timedOut = s.errorCode === "provider_timeout" && s.latencyMs !== undefined;
       this.deps.stats.observe({
         modelId: s.fromModel,
         ...(cutOff && category ? { category } : {}),
         success: cutOff,
         providerFailure: !cutOff,
-        latencyMs: 0,
+        ...(timedOut ? { timedOut: true } : {}),
+        latencyMs: timedOut ? s.latencyMs! : 0,
         ttftMs: null,
         generationMs: null,
         outputTokens: null,
         timestamp: Date.now(),
-        ...(cutOff ? { agentTurn: true, truncated: true, truncationOnly: true } : {}),
+        ...(cutOff ? { agentTurn: true, truncated: !textToolCall, truncationOnly: true, ...(textToolCall ? { toolCallAsText: true } : {}) } : {}),
       });
     }
   }
 
   private observe(t: RequestTelemetry, category: TaskCategory | undefined): void {
     if (!t.resolvedModel || t.clientDisconnected) return;
+    const own = attemptTiming(t);
     this.deps.stats.observe({
       modelId: t.resolvedModel,
       ...(category ? { category } : {}),
       success: t.status === "success",
       providerFailure: t.errorCode !== null && PROVIDER_FAILURE_CODES.has(t.errorCode),
       timedOut: t.errorCode === "provider_timeout",
-      latencyMs: t.latencyMs,
-      ttftMs: t.timeToFirstTokenMs,
+      // The served attempt's own time (R-47): attempts that failed before it are not this model's.
+      latencyMs: own.latencyMs,
+      ttftMs: own.ttftMs,
       generationMs: t.generationMs,
       inputTokens: t.usage.inputTokens,
       outputTokens: t.usage.outputTokens,
       timestamp: Date.now(),
       agentTurn: t.requestHadTools,
       truncated: isCutOffReply(t),
+      ...(t.toolCallAsText ? { toolCallAsText: true } : {}),
     });
   }
 
@@ -725,6 +790,18 @@ export class RoutingService {
       createdAt: new Date(),
     };
   }
+}
+
+/**
+ * The model's own timing for a finished request (R-47): the served attempt's generation time
+ * and time to first token, not the client-visible totals, which include attempts that failed
+ * before a fallback. Falls back to the totals when the attempt was never timed.
+ */
+export function attemptTiming(t: Pick<RequestTelemetry, "latencyMs" | "generationMs" | "timeToFirstTokenMs" | "attemptTtftMs">): {
+  latencyMs: number;
+  ttftMs: number | null;
+} {
+  return { latencyMs: t.generationMs ?? t.latencyMs, ttftMs: t.attemptTtftMs !== undefined ? t.attemptTtftMs : t.timeToFirstTokenMs };
 }
 
 const round10 = (n: number) => Math.round(n * 1e10) / 1e10;

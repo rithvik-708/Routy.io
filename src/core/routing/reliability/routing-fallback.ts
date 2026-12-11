@@ -1,21 +1,39 @@
 import type { ModelConfig } from "../../models/model.types.js";
-import { ProviderError, type ProviderErrorKind } from "../../../utils/errors.js";
+import { ProviderError, type ProviderErrorKind, type RateLimitScope } from "../../../utils/errors.js";
 
 export interface FallbackStep {
   fromModel: string;
   toModel: string;
   errorCode: string;
-  /** A provider error kind, or "length" for a reply discarded because it was cut off. */
-  errorKind: ProviderErrorKind | "length";
+  /**
+   * A provider error kind, "length" for a reply discarded because it was cut off, or
+   * "tool_call_as_text" for one that wrote its tool call as text (R-54).
+   */
+  errorKind: ProviderErrorKind | "length" | "tool_call_as_text";
   /** Provider-reported tokens of a discarded reply (spent, but not part of the served response). */
   discardedInputTokens?: number | null;
   discardedOutputTokens?: number | null;
+  /**
+   * How long the attempt took, from its start to its failure or rejection (R-47). A failed
+   * attempt's wait belongs to the model that failed, not to the model that served the request.
+   * Optional: absent on steps recorded before it existed.
+   */
+  latencyMs?: number;
+  /** A 429 only: what it limited (the whole API key, or this model), and its Retry-After (R-48). */
+  rateLimitScope?: RateLimitScope;
+  retryAfterSeconds?: number;
+  /**
+   * A per-model 429 with Retry-After: until when (epoch ms) the model is held, counted from
+   * when the attempt failed, not from when the request finished (the fallback may take
+   * minutes, and the hold must not outlast the Retry-After by that long).
+   */
+  holdUntil?: number;
 }
 
 /** Why a successful attempt's result must not be served when another model can still try. */
 export interface ResultRejection {
   errorCode: string;
-  errorKind: "length";
+  errorKind: "length" | "tool_call_as_text";
   discardedInputTokens?: number | null;
   discardedOutputTokens?: number | null;
 }
@@ -79,6 +97,8 @@ export async function executeWithFallback<T>(
   let rejected: { result: T; model: ModelConfig } | null = null;
   for (let i = 0; ; i++) {
     const model = models[i]!;
+    const startedAt = performance.now();
+    const took = () => Math.round(performance.now() - startedAt);
     let result: T;
     try {
       result = await attempt(model, i);
@@ -88,7 +108,16 @@ export async function executeWithFallback<T>(
         if (rejected && !opts.signal.aborted) return { ...rejected, chain };
         throw err;
       }
-      const step: FallbackStep = { fromModel: model.id, toModel: next.id, errorCode: err.code, errorKind: err.kind };
+      const step: FallbackStep = {
+        fromModel: model.id,
+        toModel: next.id,
+        errorCode: err.code,
+        errorKind: err.kind,
+        latencyMs: took(),
+        ...(err.rateLimitScope ? { rateLimitScope: err.rateLimitScope } : {}),
+        ...(err.retryAfterSeconds !== null ? { retryAfterSeconds: err.retryAfterSeconds } : {}),
+        ...(err.rateLimitScope === "model" && err.retryAfterSeconds ? { holdUntil: Date.now() + err.retryAfterSeconds * 1000 } : {}),
+      };
       chain.push(step);
       opts.onFallback?.(step);
       continue;
@@ -97,7 +126,7 @@ export async function executeWithFallback<T>(
     const rejection = opts.enabled && next && !opts.signal.aborted ? (opts.rejectResult?.(result, model) ?? null) : null;
     if (!rejection || !next) return { result, model, chain };
     rejected = { result, model };
-    const step: FallbackStep = { fromModel: model.id, toModel: next.id, ...rejection };
+    const step: FallbackStep = { fromModel: model.id, toModel: next.id, ...rejection, latencyMs: took() };
     chain.push(step);
     opts.onFallback?.(step);
   }

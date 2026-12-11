@@ -52,7 +52,10 @@ export function estimateComplexity(f: RequestFeatures, cfg: RoutingConfig["compl
     [f.toolsAvailable, w.toolsAvailable, `${f.toolDefinitionCount} tools available`],
   ]);
   if (f.advancedTopic) add(w.advancedTopic, "advanced engineering topic");
+  // The same signal from the spec the prompt points at, once the agent has read it (R-50).
+  else if (f.referencedSpecAdvancedTopic) add(w.advancedTopic, "advanced engineering topic (in the referenced spec the agent read)");
   if (f.subtaskCount > 1) add(Math.min(w.maxSubtaskContribution, (f.subtaskCount - 1) * w.perExtraSubtask), `${f.subtaskCount} subtasks`);
+  // Off by default (weight 0, R-50): every agent turn after the first has prior tool calls.
   if (f.priorToolCalls > 0) add(w.priorToolCalls, `${f.priorToolCalls} prior tool calls`);
   // What the agent reads, not how the request is worded: a spec counts through the
   // conversation size below, a failing test run here (R-41).
