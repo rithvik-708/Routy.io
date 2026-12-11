@@ -62,7 +62,7 @@ Affinity runs **after** hard constraints and the strategy ranking, and only re-o
 
 | Trigger | Condition (defaults) |
 |---|---|
-| `repeated_failures` | ≥ 2 consecutive failed requests of the current model **in this session**. Client disconnects aren't failures, and neither is a 429 that limits the provider's whole key (`rateLimitScope: key`). A per-model 429 counts (see ROUTING_ARCHITECTURE, *Rate limits*). |
+| `repeated_failures` | ≥ 2 consecutive failed requests of the current model **in this session**. The target is preferably a model that has not failed before responding in the recent window (see *Failures before responding*). Client disconnects aren't failures, and neither is a 429 that limits the provider's whole key (`rateLimitScope: key`). A per-model 429 counts (see ROUTING_ARCHITECTURE, *Rate limits*). |
 | `latency_exceeded` | ≥ 2 turns above the limit, **and** an eligible alternative is estimated faster. The limit is `max_latency_ms` (request), else `session.switching.maxTurnLatencyMs`, else `relativeTurnLatencyFactor` (2) × the current model's expected latency from its own history, but at least `relativeTurnLatencyFloorMs` (10 s) so short noisy turns never trigger it (none while it only has the config fallback; `0` disables) |
 | `quality_advantage` | The strategy's best alternative beats the current model by more than the margin, after ≥ 2 turns on the current model and ≥ 3 turns since the last switch |
 
@@ -107,6 +107,17 @@ A streamed turn can fail after output has reached the client: the upstream stall
 - If there is no such model, the current model is kept (`retain`, reason `mid_stream_failure_no_alternative`).
 - In adaptive mode, a model that failed mid-stream within the recent window is never a `quality_advantage` target.
 - The rule is a boolean (`session.switching.switchOnMidStreamFailure`, default `true`).
+
+### Failures before responding (R-48)
+
+A model can also fail **before** responding: a first-byte timeout, a 5xx, a network error, or a 429 that limits only that model. Fallback serves the turn from the next-ranked model, and the session remembers what happened. Before R-48 it didn't: in the 2026-12-11 field test, a hard session switched back to a model within 2–5 requests of each of its seven 429s, changing models 20 times in 121 requests.
+
+- **Recorded on the turn.** The turn lists its `failedAttempts` (model, error code and kind, `latencyMs`, the 429's scope). A turn that failed outright before responding counts too. Client disconnects, key-wide 429s (`rateLimitScope: key`) and mid-stream failures are not counted here.
+- **No switch back for the window.** In adaptive mode, a model with such a failure in the recent window (`recentWindow`, 8 turns) is never a `latency_exceeded` or `quality_advantage` target, the same rule that applies to cut-off and mid-stream-failed models. `repeated_failures` still leaves a failing current model, preferring a target that has not failed too.
+- **A single 429 keeps the preferred model.** When the preferred model's only failure in a request is a per-model 429, and it has no other pre-response failure in the recent window, the fallback serves the turn but does not become preferred: `forced_switch`, reason `fallback:provider_rate_limited: … stays preferred (first failure in the recent window)`. A repeated failure, or any other kind (a timeout, a 5xx), makes the executed model preferred, as before. So one 429 causes at most one model change.
+- **Retry-After holds the model.** A per-model 429 with `Retry-After` holds that model until it ends. While the preferred model is held, each turn goes to the best other model without calling it: `forced_switch`, reason `preferred_rate_limited`, not committed. The preferred model is used again once the hold ends. This applies in strict mode too.
+- **The overridden switch stays visible.** When a fallback overrides a switch the decision had just made, `session_reason` names it (`overrode switch (quality_advantage) a -> b`).
+- The rule is a boolean (`session.switching.avoidFailedModels`, default `true`). `false` restores the earlier behaviour.
 
 ### Interaction with fallback
 
