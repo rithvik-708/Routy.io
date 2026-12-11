@@ -117,6 +117,22 @@ const SUMMARIZE = /\b(?:summari[sz]e|summary|tl;?dr|key points|condense|main poi
 const EXTRACT = /\b(?:extract|parse|pull out|list all|find all|identify (?:all|the|every)|which (?:names|dates|emails|entities)|from (?:this|the following) (?:text|document|log))\b/i;
 const ADVANCED =
   /\b(?:concurren\w*|distributed|thread-safe|lock-free|race conditions?|deadlocks?|scal(?:able|ability|ing)|architect\w*|optimi[sz]\w*|performance|asynchronous|parallel\w*|transactions?|consensus|fault[- ]toleran\w*|multi-file|end-to-end|retries|backoff|caching strategy|security)\b/i;
+/** Advanced-topic terms in a text (the same signal as TaskTextSignals.advancedTopic). */
+export const mentionsAdvancedTopic = (text: string): boolean => ADVANCED.test(text);
+
+/**
+ * Documents an instruction points at ("according to the specification in README.md", "see
+ * docs/SPEC.md"): their lower-cased base names. Bounded.
+ */
+const DOC_REF = /(?:^|[\s`'"(\[])((?:[\w.-]+\/)*[\w.-]+\.(?:md|markdown|txt|rst|adoc))\b/gi;
+export function referencedDocuments(text: string): string[] {
+  const out = new Set<string>();
+  DOC_REF.lastIndex = 0;
+  for (let m = DOC_REF.exec(text), n = 0; m !== null && n < 16; m = DOC_REF.exec(text), n++) out.add(m[1]!.split("/").pop()!.toLowerCase());
+  DOC_REF.lastIndex = 0;
+  return [...out];
+}
+
 const QUESTION_START = /^[ \t]*(?:what|who|when|where|which|how|is|are|does|do|can|could|should|why)\b/i;
 
 function countMatches(re: RegExp, text: string, cap = 1_000): number {
