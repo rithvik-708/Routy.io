@@ -311,11 +311,13 @@ function imputeSuccessRates(
     const s = stats.models.get(c.modelId);
     const n = s && s.successRate !== undefined ? Math.min(s.sampleCount, minSamples) : 0;
     const rate = n > 0 ? (s!.successRate! * n + reference * (minSamples - n)) / minSamples : reference;
-    c.successRate = Math.round(rate * 1e4) / 1e4;
+    // Not rounded: rounding up would rank the imputed model above the measured one it equals.
+    c.successRate = rate;
     c.successRateSource = n > 0 ? "shrunk" : "imputed";
     const ev = evOf(c.modelId);
     if (ev) Object.assign(ev, { successRate: c.successRate, successRateSource: c.successRateSource });
-    changed.push(n > 0 ? `${c.modelId} ${n} call(s) -> ${c.successRate}` : `${c.modelId} no calls -> ${c.successRate}`);
+    const shown = Math.round(rate * 1e4) / 1e4;
+    changed.push(n > 0 ? `${c.modelId} ${n} call(s) -> ${shown}` : `${c.modelId} no calls -> ${shown}`);
   }
   notes.push(
     `success rate with fewer than ${minSamples} recent calls taken toward the lowest measured eligible rate (${Math.round(reference * 1e4) / 1e4}), not 100%: ${changed.join(", ")}`,
