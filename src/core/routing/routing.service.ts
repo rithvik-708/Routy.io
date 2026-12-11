@@ -6,6 +6,7 @@ import { newDecisionId } from "../../utils/ids.js";
 import type { InferenceTracker } from "../inference/inference.tracker.js";
 import { isMidStreamFailure } from "../inference/stream-failure.js";
 import { isCutOffReply, LENGTH_TRUNCATION_CODE } from "../inference/truncation.js";
+import { TOOL_CALL_AS_TEXT_CODE } from "../inference/text-tool-call.js";
 import type { ChatMessage, ToolChoice, ToolDefinition } from "../inference/inference.types.js";
 import { missingCapabilities, requiredCapabilities } from "../models/capabilities.js";
 import type { ModelRegistry } from "../models/model-registry.js";
@@ -190,8 +191,9 @@ export class RoutingService {
         mode: resolved.mode,
         model: t.resolvedModel,
         provider: t.providerId,
-        ok: t.status === "success",
-        errorCode: t.errorCode,
+        // R-54: a tool call written as text is a failed turn with its own code, though the reply was delivered.
+        ok: t.status === "success" && !t.toolCallAsText,
+        errorCode: t.toolCallAsText ? TOOL_CALL_AS_TEXT_CODE : t.errorCode,
         disconnected: t.clientDisconnected,
         // A key-wide 429 is not a failure of the model (R-43); a per-model one is.
         keyRateLimited: t.errorCode === "provider_rate_limited" && t.rateLimitScope !== "model",
@@ -601,7 +603,10 @@ export class RoutingService {
       // A 429 of either scope is capacity, not reply reliability: success rates and health
       // never count it (R-16). Per-model 429s act through fallback and the session (R-43).
       if (s.errorKind === "rate_limit") continue;
-      const cutOff = s.errorCode === LENGTH_TRUNCATION_CODE;
+      // A discarded reply that was cut off or wrote its tool call as text: a successful call that
+      // is only evidence about the reply's quality (R-54), like a cut-off.
+      const textToolCall = s.errorCode === TOOL_CALL_AS_TEXT_CODE;
+      const cutOff = s.errorCode === LENGTH_TRUNCATION_CODE || textToolCall;
       const timedOut = s.errorCode === "provider_timeout" && s.latencyMs !== undefined;
       this.deps.stats.observe({
         modelId: s.fromModel,
@@ -614,7 +619,7 @@ export class RoutingService {
         generationMs: null,
         outputTokens: null,
         timestamp: Date.now(),
-        ...(cutOff ? { agentTurn: true, truncated: true, truncationOnly: true } : {}),
+        ...(cutOff ? { agentTurn: true, truncated: !textToolCall, truncationOnly: true, ...(textToolCall ? { toolCallAsText: true } : {}) } : {}),
       });
     }
   }
@@ -637,6 +642,7 @@ export class RoutingService {
       timestamp: Date.now(),
       agentTurn: t.requestHadTools,
       truncated: isCutOffReply(t),
+      ...(t.toolCallAsText ? { toolCallAsText: true } : {}),
     });
   }
 

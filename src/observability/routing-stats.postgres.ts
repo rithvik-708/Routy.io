@@ -1,3 +1,4 @@
+import { TOOL_CALL_AS_TEXT_CODE } from "../core/inference/text-tool-call.js";
 import { LENGTH_TRUNCATION_CODE } from "../core/inference/truncation.js";
 import {
   EMPTY_STATS,
@@ -16,6 +17,12 @@ import type { Logger } from "./logger.js";
 
 const failureCodes = [...PROVIDER_FAILURE_CODES];
 
+type Discarded = { cut: number; text: number };
+const addDiscarded = (m: Map<string, Discarded>, k: string, cut: number, text: number) => {
+  const d = m.get(k) ?? { cut: 0, text: 0 };
+  m.set(k, { cut: d.cut + cut, text: d.text + text });
+};
+
 type ModelRecentRow = { model: string; n: number; ok: number; avg_lat: number | null; p50: number | null; p95: number | null; ttft: number | null; tps: number | null; ttft_a: number | null; ttft_b: number | null; ttft_n: number; ttft_min: number | null; ttft_max: number | null; ttft_o: number | null };
 
 /**
@@ -25,8 +32,9 @@ type ModelRecentRow = { model: string; n: number; ok: number; avg_lat: number | 
 interface LongStats {
   modelRows: ModelRecentRow[];
   fallbackFailures: Map<string, number>;
-  cutOffByModel: Map<string, { agentOk: number; cutOff: number }>;
-  discardedByModel: Map<string, number>;
+  cutOffByModel: Map<string, { agentOk: number; cutOff: number; textToolCalls: number }>;
+  /** Unusable replies discarded by the pre-response fallback: cut off, or a tool call written as text (R-54). */
+  discardedByModel: Map<string, Discarded>;
   truncationByCategory: Map<string, TruncationStats>;
   outputTokens: Map<string, OutputTokenStats>;
 }
@@ -158,11 +166,13 @@ export class PostgresRoutingStats implements RoutingStatsSource {
     const [modelRows, fbRows, cutModelRows, outRows, cutRows, discardRows] = await Promise.all([
       this.modelRows(secs),
       this.fallbackFailureRows(secs),
-      sql<Array<{ model: string; agent_ok: number; cut_off: number }>>`
+      sql<Array<{ model: string; agent_ok: number; cut_off: number; text_tool: number }>>`
       select resolved_model as model,
              -- cut-off replies (isCutOffReply); rows written before request_had_tools existed are NULL and not counted
              count(*) filter (where request_had_tools)::int as agent_ok,
-             count(*) filter (where request_had_tools and finish_reason = 'length' and tool_call_count = 0)::int as cut_off
+             count(*) filter (where request_had_tools and finish_reason = 'length' and tool_call_count = 0)::int as cut_off,
+             -- tool calls written as text (R-54)
+             count(*) filter (where request_had_tools and tool_call_as_text)::int as text_tool
       from inference_requests
       where created_at > now() - make_interval(secs => ${secs})
         and resolved_model is not null and status = 'success' and not client_disconnected
@@ -177,46 +187,48 @@ export class PostgresRoutingStats implements RoutingStatsSource {
       where ir.created_at > now() - make_interval(secs => ${secs})
         and ir.status = 'success' and ir.output_tokens is not null and rd.task_category is not null
       group by ir.resolved_model, rd.task_category`,
-      sql<Array<{ model: string; category: string; n: number; cut_off: number }>>`
+      sql<Array<{ model: string; category: string; n: number; cut_off: number; text_tool: number }>>`
       select ir.resolved_model as model, rd.task_category as category,
              count(*)::int as n,
-             count(*) filter (where ir.finish_reason = 'length' and ir.tool_call_count = 0)::int as cut_off
+             count(*) filter (where ir.finish_reason = 'length' and ir.tool_call_count = 0)::int as cut_off,
+             count(*) filter (where ir.tool_call_as_text)::int as text_tool
       from inference_requests ir
       join routing_decisions rd on rd.request_id = ir.request_id
       where ir.created_at > now() - make_interval(secs => ${secs})
         and ir.status = 'success' and ir.request_had_tools and not ir.client_disconnected
         and ir.resolved_model is not null and rd.task_category is not null
       group by ir.resolved_model, rd.task_category`,
-      // Cut-off replies discarded by the truncation fallback have no inference row of their own.
-      sql<Array<{ model: string; category: string | null; n: number }>>`
-      select step->>'fromModel' as model, rd.task_category as category, count(*)::int as n
+      // Unusable replies discarded by the fallback (cut off, or a tool call written as text) have no inference row of their own.
+      sql<Array<{ model: string; category: string | null; cut: number; text: number }>>`
+      select step->>'fromModel' as model, rd.task_category as category,
+             count(*) filter (where (step->>'errorCode') = ${LENGTH_TRUNCATION_CODE})::int as cut,
+             count(*) filter (where (step->>'errorCode') = ${TOOL_CALL_AS_TEXT_CODE})::int as text
       from routing_decisions rd, jsonb_array_elements(rd.fallback_chain) as step
       where rd.created_at > now() - make_interval(secs => ${secs})
         and rd.fallback_occurred
-        and (step->>'errorCode') = ${LENGTH_TRUNCATION_CODE}
+        and (step->>'errorCode') in (${LENGTH_TRUNCATION_CODE}, ${TOOL_CALL_AS_TEXT_CODE})
       group by 1, 2`,
     ]);
-    const add = (m: Map<string, number>, k: string, n: number) => m.set(k, (m.get(k) ?? 0) + n);
-    const discardedByModel = new Map<string, number>();
-    const discardedByCategory = new Map<string, number>();
+    const discardedByModel = new Map<string, Discarded>();
+    const discardedByCategory = new Map<string, Discarded>();
     for (const r of discardRows) {
-      add(discardedByModel, r.model, r.n);
-      if (r.category !== null) add(discardedByCategory, outputKey(r.model, r.category), r.n);
+      addDiscarded(discardedByModel, r.model, r.cut, r.text);
+      if (r.category !== null) addDiscarded(discardedByCategory, outputKey(r.model, r.category), r.cut, r.text);
     }
     const truncationByCategory = new Map<string, TruncationStats>();
     for (const r of cutRows) {
       const key = outputKey(r.model, r.category);
-      const discarded = discardedByCategory.get(key) ?? 0;
+      const d = discardedByCategory.get(key) ?? { cut: 0, text: 0 };
       discardedByCategory.delete(key);
-      truncationByCategory.set(key, truncationStats(r.n + discarded, r.cut_off + discarded)!);
+      truncationByCategory.set(key, truncationStats(r.n + d.cut + d.text, r.cut_off + d.cut, r.text_tool + d.text)!);
     }
-    for (const [key, discarded] of discardedByCategory) truncationByCategory.set(key, truncationStats(discarded, discarded)!);
+    for (const [key, d] of discardedByCategory) truncationByCategory.set(key, truncationStats(d.cut + d.text, d.cut, d.text)!);
     const outputTokens = new Map<string, OutputTokenStats>();
     for (const r of outRows) outputTokens.set(outputKey(r.model, r.category), { sampleCount: r.n, p10: r.p10, p50: r.p50, p90: r.p90 });
     return {
       modelRows,
       fallbackFailures: new Map(fbRows.map((r) => [r.model, r.n])),
-      cutOffByModel: new Map(cutModelRows.map((r) => [r.model, { agentOk: r.agent_ok, cutOff: r.cut_off }])),
+      cutOffByModel: new Map(cutModelRows.map((r) => [r.model, { agentOk: r.agent_ok, cutOff: r.cut_off, textToolCalls: r.text_tool }])),
       discardedByModel,
       truncationByCategory,
       outputTokens,
@@ -286,6 +298,8 @@ export class PostgresRoutingStats implements RoutingStatsSource {
       where rd.created_at > now() - make_interval(secs => ${secs})
         and rd.fallback_occurred
         and (step->>'errorCode') is distinct from ${LENGTH_TRUNCATION_CODE}
+        -- a discarded tool call written as text is evidence about the reply's quality (R-54), not a provider failure
+        and (step->>'errorCode') is distinct from ${TOOL_CALL_AS_TEXT_CODE}
         -- a 429 is per API key, not evidence about the model
         and (step->>'errorKind') is distinct from 'rate_limit'
       group by 1`;
@@ -309,10 +323,10 @@ export class PostgresRoutingStats implements RoutingStatsSource {
     const fallbackFailures = new Map(fbRows.map((r) => [r.model, r.n]));
     const discarded = new Map(long.discardedByModel);
     const cutOffOf = (model: string) => {
-      const c = long.cutOffByModel.get(model) ?? { agentOk: 0, cutOff: 0 };
-      const d = discarded.get(model) ?? 0;
+      const c = long.cutOffByModel.get(model) ?? { agentOk: 0, cutOff: 0, textToolCalls: 0 };
+      const d = discarded.get(model) ?? { cut: 0, text: 0 };
       discarded.delete(model);
-      return truncationStats(c.agentOk + d, c.cutOff + d);
+      return truncationStats(c.agentOk + d.cut + d.text, c.cutOff + d.cut, c.textToolCalls + d.text);
     };
 
     const models = new Map<string, ModelStats>();
