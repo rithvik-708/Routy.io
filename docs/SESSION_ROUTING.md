@@ -114,6 +114,18 @@ A streamed turn can fail after output has reached the client: the upstream stall
 - In adaptive mode, a model that failed mid-stream within the recent window is never a `quality_advantage` target.
 - The rule is a boolean (`session.switching.switchOnMidStreamFailure`, default `true`).
 
+### A session is one task (R-52)
+
+Agents compact long conversations: OpenCode summarises the context and continues from the summary. Before R-52 the session was then classified as a different task. In the 2026-12-11 field test, after a compaction at 111,622 input tokens, the category changed from `code_generation` to `tool_orchestration` and complexity fell from very_high (6) to medium (3) for the remaining 60 requests. The quality source changed from `benchmark_dev_category` to `benchmark_dev_overall`, and that alone made a `quality_advantage` switch.
+
+The session keeps its task in `affinity_state` (no migration):
+
+- **Category:** taken from the session's first agent turn. Every request in the session estimates quality for this category, so the quality source (benchmark category or overall) stays the same for the whole session, side requests included.
+- **Peak complexity:** the highest complexity the session's agent turns have reached. An agent turn that alone scores lower keeps the peak, so a task does not get easier because the conversation was compacted or the agent moved on to running tests.
+- **Compaction:** an agent turn whose estimated input is below half the largest provider-reported input of the recent turns, after a summarization turn (the compaction call), is a compaction (`compactedAt`). From then on, agent turns keep the session's category.
+
+Decisions say what was kept (`sessionTask` and the reasons: "context compaction detected", "kept the task's category …", "kept the task's peak complexity …"). Nothing changes with affinity `disabled`.
+
 ### Failures before responding (R-48)
 
 A model can also fail **before** responding: a first-byte timeout, a 5xx, a network error, or a 429 that limits only that model. Fallback serves the turn from the next-ranked model, and the session remembers what happened. Before R-48 it didn't: in the 2026-12-11 field test, a hard session switched back to a model within 2–5 requests of each of its seven 429s, changing models 20 times in 121 requests.
