@@ -226,7 +226,7 @@ describe("session-aware routing through the gateway", () => {
   describe("x-routy-session-action reflects a pre-response fallback", () => {
     const rateLimited = (_r: unknown, res: Parameters<typeof sendJson>[0]) => sendJson(res, 429, { error: { message: "rate limited" } });
 
-    it("rate-limit fallback (non-streaming): header and decision row both say forced_switch; next turn retains the executed model", async () => {
+    it("rate-limit fallback (non-streaming): header and decision row both say forced_switch; one per-model 429 keeps the preferred model, a second adopts the fallback (R-48)", async () => {
       upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
       const r1 = await post(app, agentTurn(), TEST_KEY, undefined, sess("hdr-429"));
       const preferred = r1.headers.get("x-routy-model")!;
@@ -240,13 +240,27 @@ describe("session-aware routing through the gateway", () => {
       expect(r2.headers.get("x-routy-session-action")).toBe("forced_switch");
       await routingSettled(app, 2);
       expect(app.routingMemory!.records[1]).toMatchObject({ sessionAction: "forced_switch", fallbackOccurred: true, executedModel: executed });
-      expect(app.routingMemory!.records[1]!.sessionReason).toMatch(/^fallback:provider_rate_limited/);
-      expect(store.rows.get("hdr-429")).toMatchObject({ currentModel: executed, forcedSwitches: 1, fallbackCount: 1 });
+      expect(app.routingMemory!.records[1]!.sessionReason).toMatch(/^fallback:provider_rate_limited: .*stays preferred \(first failure in the recent window\)/);
+      // A single transient failure is no reason to change the session's model (R-48).
+      expect(store.rows.get("hdr-429")).toMatchObject({ currentModel: preferred, forcedSwitches: 0, modelSwitches: 0, fallbackCount: 1 });
 
       upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
       const r3 = await post(app, agentTurn(), TEST_KEY, undefined, sess("hdr-429"));
-      expect(r3.headers.get("x-routy-model")).toBe(executed);
+      expect(r3.headers.get("x-routy-model")).toBe(preferred);
       expect(r3.headers.get("x-routy-session-action")).toBe("retain");
+
+      // A second 429 of the preferred model in the window: the fallback is adopted (one change).
+      upstream.setHandlers(rateLimited, (_r, res) => sendJson(res, 200, completion({ content: "from fallback" })));
+      const r4 = await post(app, agentTurn(), TEST_KEY, undefined, sess("hdr-429"));
+      expect(r4.headers.get("x-routy-model")).toBe(executed);
+      await routingSettled(app, 4);
+      expect(app.routingMemory!.records[3]!.sessionReason).toMatch(/is now preferred/);
+      expect(store.rows.get("hdr-429")).toMatchObject({ currentModel: executed, forcedSwitches: 1, modelSwitches: 1, fallbackCount: 2 });
+
+      upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+      const r5 = await post(app, agentTurn(), TEST_KEY, undefined, sess("hdr-429"));
+      expect(r5.headers.get("x-routy-model")).toBe(executed);
+      expect(r5.headers.get("x-routy-session-action")).toBe("retain");
     });
 
     it("rate-limit fallback (streaming): SSE response headers say forced_switch", async () => {

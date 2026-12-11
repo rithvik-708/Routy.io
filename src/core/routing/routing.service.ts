@@ -21,7 +21,7 @@ import { PROVIDER_FAILURE_CODES, type RoutingStatsSource } from "./stats/routing
 import type { SessionLease, SessionManager, SessionUnavailableReason } from "../sessions/session-manager.js";
 import type { SessionAction, SessionRef } from "../sessions/session.types.js";
 import type { SessionAffinityMode, TaskPhase } from "./routing.config.js";
-import { buildSessionContext, summarizeContext, type SessionRoutingContext } from "./session/session-context.js";
+import { buildSessionContext, preResponseFailures, summarizeContext, type SessionRoutingContext } from "./session/session-context.js";
 
 /** Protocol-independent input for routing, built by the API layer from a validated request. */
 export interface RoutingInput {
@@ -417,8 +417,16 @@ export class RoutingService {
 
   /**
    * The session outcome implied by a pre-response fallback, or null. Pure: reads session state and
-   * changes nothing. A fallback that executed a model other than the session's preferred one is a
-   * forced switch (the executed model is adopted when the request finishes).
+   * changes nothing. When the session's preferred model failed in this request and another model
+   * served it, that is a forced switch, and `adopt` says whether the executed model becomes the
+   * preferred one when the request finishes:
+   * - a single transient failure, a per-model 429 with no other pre-response failure of the
+   *   preferred model in the recent window, keeps the preferred model (R-48): one 429 must not
+   *   cause two model changes (to the fallback, and back once the cooldown allows);
+   * - any other failure, or a repeated one, adopts the executed model, as before.
+   * When the preferred model did not fail in this request (it was held, so the decision sent the
+   * turn elsewhere without committing), nothing changes. The reason also names the switch the
+   * fallback overrode, if the decision had just made one.
    */
   fallbackSessionOutcome(
     session: RequestSession | null | undefined,
@@ -426,16 +434,32 @@ export class RoutingService {
     plan: IntelligentPlan,
     steps: readonly FallbackStep[],
     executedModel: string | null | undefined,
-  ): { action: "forced_switch"; reason: string } | null {
+  ): { action: "forced_switch"; reason: string; adopt: boolean } | null {
     if (!session?.lease || !this.deps.sessions || steps.length === 0 || !executedModel) return null;
     if (resolved.affinity === "disabled" || plan.decision?.session?.action === "no_anchor") return null;
     const current = session.lease.state.currentModel;
     if (current === null || current === executedModel) return null;
-    const last = steps[steps.length - 1]!;
+    const own = steps.filter((s) => s.fromModel === current);
+    if (own.length === 0) return null;
+    const last = own[own.length - 1]!;
+    const d = plan.decision?.session;
+    const overrode = d && d.commit && (d.action === "switch" || d.action === "forced_switch") ? `; overrode ${d.action} (${d.reasonCode}) ${d.previousModel ?? "none"} -> ${d.selectedModel}` : "";
+    const transient = own.every((s) => s.errorKind === "rate_limit" && s.rateLimitScope === "model");
+    // Earlier turns only: when the request finishes, its own turn (this failure) is already recorded.
+    const earlier = session.lease.state.recent.filter((t) => t.requestNumber !== session.lease!.requestNumber);
+    if (transient && this.config.session.switching.avoidFailedModels && !preResponseFailures(earlier, Date.now()).failedModels.includes(current)) {
+      const hold = last.retryAfterSeconds ? `, held for ${last.retryAfterSeconds} s (Retry-After)` : "";
+      return {
+        action: "forced_switch",
+        reason: `fallback:${last.errorCode}: preferred model ${current} was rate-limited (per model) before responding; ${executedModel} served this turn; ${current} stays preferred (first failure in the recent window${hold})${overrode}`,
+        adopt: false,
+      };
+    }
     const what = last.errorCode === LENGTH_TRUNCATION_CODE ? "reply was cut off at the token limit and discarded" : "failed before responding";
     return {
       action: "forced_switch",
-      reason: `fallback:${last.errorCode}: preferred model ${what}; ${executedModel} served the request and is now preferred`,
+      reason: `fallback:${last.errorCode}: preferred model ${what}; ${executedModel} served the request and is now preferred${overrode}`,
+      adopt: true,
     };
   }
 
@@ -472,9 +496,9 @@ export class RoutingService {
       // Fallback served the request with another model: it becomes the session's preferred model.
       const outcome = this.fallbackSessionOutcome(session, resolved, plan, steps, t.resolvedModel);
       if (outcome && session?.lease && this.deps.sessions && t.resolvedModel) {
-        this.deps.sessions.adoptExecutedModel(session.lease, t.resolvedModel, t.providerId);
+        if (outcome.adopt) this.deps.sessions.adoptExecutedModel(session.lease, t.resolvedModel, t.providerId);
         session.action = outcome.action;
-        session.reason = outcome.reason;
+        session.reason = outcome.reason.slice(0, 300);
       }
       this.observeFallbackFailures(steps, plan.decision?.taskCategory);
       this.deps.telemetry.track(
