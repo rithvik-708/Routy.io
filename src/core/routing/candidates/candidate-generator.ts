@@ -135,7 +135,7 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
       output,
       cost,
       latency,
-      ...(successRate !== undefined ? { successRate } : {}),
+      ...(successRate !== undefined ? { successRate, successRateSource: "observed" as const } : {}),
       ...(costProxy ? { costProxy } : {}),
     };
     const ev: CandidateEvaluation = {
@@ -222,6 +222,7 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
     notes.push("all otherwise-eligible models are marked down; kept them with a health penalty instead of failing");
   }
   imputeUnobservedLatency(eligible, evaluations, notes);
+  imputeSuccessRates(eligible, evaluations, notes, stats, cfg.stats.minSamples);
   return { candidates: eligible, evaluations, notes, probeClaims };
 }
 
@@ -266,6 +267,59 @@ function imputeUnobservedLatency(eligible: ModelCandidate[], evaluations: Candid
       `latency without history raised to the measured models' median (${Math.round(reference)} ms before health penalties, times the model's own) for ranking: ${raised.join(", ")}`,
     );
   }
+}
+
+/**
+ * R-49: a model with fewer than minSamples recent calls had no success rate, and the
+ * strategies read a missing rate as 1.0 (balanced: quality x 1 and no reliability penalty;
+ * quality_first: quality x 1; cheapest: cost per success at 100%). So the least-observed model
+ * won near-ties against measured ones, and anchors drifted from run to run as statistics
+ * filled in: the success-rate counterpart of R-39 (latency).
+ *
+ * Among the eligible candidates only, the reference rate is the LOWEST observed rate of the
+ * candidates with at least minSamples calls (as unknown quality is imputed as the minimum
+ * and unknown latency is raised to the measured median). A pooled mean is not used: it lets
+ * an unobserved model beat a measured model whose rate is below the mean on reliability
+ * alone, which is exactly the case R-49 reports. Then:
+ *   - no calls:                      the reference rate (imputed);
+ *   - n < minSamples calls (rate r):  (r x n + reference x (minSamples - n)) / minSamples
+ *                                     (shrunk), which reaches the observed rate exactly at
+ *                                     minSamples, so there is no jump when the model gets there.
+ * No candidate with enough history: nothing to impute from; rates stay undefined for every
+ * candidate (all equal, as before). The success-rate floor (health.minSuccessRate) still
+ * applies to observed rates only. Ranking only.
+ */
+function imputeSuccessRates(
+  eligible: ModelCandidate[],
+  evaluations: CandidateEvaluation[],
+  notes: string[],
+  stats: RoutingStatsSnapshot,
+  minSamples: number,
+): void {
+  const observed = eligible.flatMap((c) => (c.successRateSource === "observed" && c.successRate !== undefined ? [c.successRate] : []));
+  const evOf = (id: string) => evaluations.find((e) => e.modelId === id);
+  for (const c of eligible) {
+    if (c.successRateSource !== "observed") continue;
+    const ev = evOf(c.modelId);
+    if (ev) Object.assign(ev, { successRate: c.successRate, successRateSource: "observed" });
+  }
+  if (observed.length === 0 || observed.length === eligible.length) return;
+  const reference = Math.min(...observed);
+  const changed: string[] = [];
+  for (const c of eligible) {
+    if (c.successRateSource === "observed") continue;
+    const s = stats.models.get(c.modelId);
+    const n = s && s.successRate !== undefined ? Math.min(s.sampleCount, minSamples) : 0;
+    const rate = n > 0 ? (s!.successRate! * n + reference * (minSamples - n)) / minSamples : reference;
+    c.successRate = Math.round(rate * 1e4) / 1e4;
+    c.successRateSource = n > 0 ? "shrunk" : "imputed";
+    const ev = evOf(c.modelId);
+    if (ev) Object.assign(ev, { successRate: c.successRate, successRateSource: c.successRateSource });
+    changed.push(n > 0 ? `${c.modelId} ${n} call(s) -> ${c.successRate}` : `${c.modelId} no calls -> ${c.successRate}`);
+  }
+  notes.push(
+    `success rate with fewer than ${minSamples} recent calls taken toward the lowest measured eligible rate (${Math.round(reference * 1e4) / 1e4}), not 100%: ${changed.join(", ")}`,
+  );
 }
 
 /** Cooldown after the model's latest trip: doubles with each failed probe, up to maxCooldownMs. */
