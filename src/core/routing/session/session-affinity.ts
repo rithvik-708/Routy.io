@@ -257,37 +257,70 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
       moveToFront(ranking, target.modelId),
     );
   }
-  const bestAlt = alternatives[0];
 
   // Absolute limit (request, then session config); otherwise a multiple of the current
-  // model's typical turn latency from its own history, so a session does not stay on a model
-  // that has become much slower than usual without the client having to set a limit. The
-  // base is the model's median turn, not this request's estimate: a small max_tokens on the
-  // next request must not shrink the limit the earlier turns are judged against.
+  // model's own history, so a session does not stay on a model that has become much slower
+  // than usual without the client having to set a limit.
+  //
+  // R-53: the relative limit judges what a turn's time says about the model, not how much it
+  // wrote. In an agent session, writing a file is the slow turn by nature: 2,094 tokens at the
+  // model's usual 51 tokens/s take 40 s, and that is not slowness. So, when the model has a
+  // measured decode rate and every judged turn reported its output tokens, a turn's time
+  // beyond decoding its output at that rate (time to first token, plus any slowdown) is
+  // compared with the factor x the model's own time to first token (at least the floor).
+  // Without that data, the whole turn is compared with the factor x its typical turn, as
+  // before. The base is never this request's estimate: a small max_tokens on the next
+  // request must not shrink the limit the earlier turns are judged against. An absolute
+  // limit is a limit on the whole turn, as the client set it.
+  //
+  // Only turns since the model became current count (not its turns before a switch away and
+  // back, nor the turn on which it was switched to and judged immediately).
   const absoluteLimit = input.request.constraints.maxLatencyMs ?? ctx.maxTurnLatencyMs ?? sw.maxTurnLatencyMs;
-  const curLatency = cands.get(cur)?.latency;
-  const relativeBase =
-    curLatency && curLatency.source !== "config_fallback" ? (curLatency.typicalTurnMs ?? curLatency.expectedMs / (curLatency.healthPenaltyFactor || 1)) : undefined;
+  const curCand = cands.get(cur);
+  const curLatency = curCand?.latency;
+  const turns = ctx.recentTurnsCurrent ?? ctx.recentLatenciesCurrentMs.map((latencyMs) => ({ latencyMs, outputTokens: null as number | null }));
+  const lastTurns = turns.slice(-sw.latencyBreachTurns);
+  const decode = curLatency?.source === "historical" ? curLatency.decodeMsPerToken : undefined;
+  const byOutput =
+    absoluteLimit === undefined && decode !== undefined && curLatency?.ttftMs !== undefined && lastTurns.length > 0 && lastTurns.every((t) => t.outputTokens !== null);
+  const relativeBase = byOutput
+    ? curLatency!.ttftMs!
+    : curLatency && curLatency.source !== "config_fallback"
+      ? (curLatency.typicalTurnMs ?? curLatency.expectedMs / (curLatency.healthPenaltyFactor || 1))
+      : undefined;
   const scaledLimit = relativeBase !== undefined ? Math.round(relativeBase * sw.relativeTurnLatencyFactor) : undefined;
   const relativeLimit =
     absoluteLimit === undefined && sw.relativeTurnLatencyFactor > 0 && scaledLimit !== undefined ? Math.max(sw.relativeTurnLatencyFloorMs, scaledLimit) : undefined;
   const limitIsFloor = relativeLimit !== undefined && scaledLimit !== undefined && scaledLimit < sw.relativeTurnLatencyFloorMs;
   const latencyLimit = absoluteLimit ?? relativeLimit;
-  if (latencyLimit !== undefined && ctx.recentLatenciesCurrentMs.length >= sw.latencyBreachTurns) {
-    const lastN = ctx.recentLatenciesCurrentMs.slice(-sw.latencyBreachTurns);
-    const altEst = bestAlt ? cands.get(bestAlt.modelId)?.latency.expectedMs : undefined;
-    const curEst = cands.get(cur)?.latency.expectedMs;
+  if (latencyLimit !== undefined && turns.length >= sw.latencyBreachTurns) {
+    const judged = lastTurns.map((t) => (byOutput ? Math.max(0, Math.round(t.latencyMs - t.outputTokens! * decode!)) : t.latencyMs));
+    // The alternative must be faster on the same expected output as the current model's (its
+    // own estimate may be for a much shorter reply, e.g. the category default).
+    const curOut = curCand?.estimatedOutputTokens;
+    const estAtCurOutput = (id: string): number | undefined => {
+      const c = cands.get(id);
+      if (!c) return undefined;
+      const l = c.latency;
+      if (curOut === undefined || c.estimatedOutputTokens === undefined || l.decodeMsPerToken === undefined) return l.expectedMs;
+      return Math.round(l.expectedMs + (curOut - c.estimatedOutputTokens) * l.decodeMsPerToken * (l.healthPenaltyFactor || 1));
+    };
+    const curEst = curLatency?.expectedMs;
     const fasterAlt = alternatives.find((a) => {
-      const e = cands.get(a.modelId)?.latency.expectedMs;
+      const e = estAtCurOutput(a.modelId);
       return e !== undefined && curEst !== undefined && e < curEst;
     });
-    if (lastN.every((l) => l > latencyLimit) && fasterAlt) {
+    if (judged.every((l) => l > latencyLimit) && fasterAlt) {
+      const what = absoluteLimit !== undefined ? "" : limitIsFloor ? " (the relative limit's floor)" : byOutput ? ` (${sw.relativeTurnLatencyFactor}x its time to first token)` : ` (${sw.relativeTurnLatencyFactor}x its typical turn latency)`;
+      const measured = byOutput
+        ? `beyond decoding their output at its usual rate (${judged.join(", ")} ms of ${lastTurns.map((t) => t.latencyMs).join(", ")} ms for ${lastTurns.map((t) => t.outputTokens).join(", ")} output tokens)`
+        : `(${judged.join(", ")} ms)`;
       return out(
         {
           action: "switch",
           selectedModel: fasterAlt.modelId,
           reasonCode: "latency_exceeded",
-          explanation: `${cur} exceeded the ${latencyLimit} ms turn latency limit${absoluteLimit === undefined ? (limitIsFloor ? " (the relative limit's floor)" : ` (${sw.relativeTurnLatencyFactor}x its typical turn latency)`) : ""} on its last ${sw.latencyBreachTurns} turns (${lastN.join(", ")} ms); switched to ${fasterAlt.modelId} (estimated ${cands.get(fasterAlt.modelId)?.latency.expectedMs} ms vs ${curEst ?? altEst} ms)`,
+          explanation: `${cur} exceeded the ${latencyLimit} ms turn latency limit${what} on its last ${sw.latencyBreachTurns} turns ${measured}; switched to ${fasterAlt.modelId} (estimated ${estAtCurOutput(fasterAlt.modelId)} ms vs ${curEst} ms${curOut !== undefined ? ` for ${curOut} output tokens` : ""})`,
           commit: true,
         },
         moveToFront(ranking, fasterAlt.modelId),
