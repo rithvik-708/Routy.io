@@ -33,7 +33,14 @@ const complexityWeightsSchema = z
     perExtraSubtask: z.number().default(0.75),
     maxSubtaskContribution: z.number().default(3.0),
     toolsAvailable: z.number().default(1.0),
-    priorToolCalls: z.number().default(0.5),
+    /**
+     * Every agent turn after the first has prior tool calls, so this said nothing about the
+     * task: at 0.5 it took the field test's 3.0 tasks to exactly the high threshold on turn 2,
+     * and an easy task moved to the reasoning model on a signal every agent turn has (R-50).
+     * 0 by default; what the agent reads (conversation size, failing tests, a referenced spec)
+     * carries the task's difficulty instead.
+     */
+    priorToolCalls: z.number().default(0),
     structuredOutput: z.number().default(0.5),
     fileReferences: z.number().default(0.75),
     /** The latest tool results report failing tests (R-41). */
