@@ -80,7 +80,12 @@ Hysteresis comes from three mechanisms:
 2. **Minimum dwell:** 2 turns on a model before a non-forced switch.
 3. **Cooldown:** 3 turns after a switch.
 
-The margin is halved (`phaseChangeMarginFactor` 0.5) when the task phase changes with heuristic confidence ≥ 0.5, or when complexity jumps by ≥ 2 levels against the complexity at which the model was chosen.
+The margin is halved (`phaseChangeMarginFactor` 0.5) when the task phase changes, or when complexity jumps by ≥ 2 levels against the complexity at which the model was chosen. A phase change counts only when (R-51):
+
+- the new phase has heuristic confidence ≥ 0.5 (`phaseChangeMinConfidence`) and has **held for 2 turns** in a row, this request included (`phaseChangeMinTurns`). It then reduces the margin on that one turn;
+- it is not a move **inside the agent loop** (`code_analysis`, `implementation`, `testing`, `debugging`), where an agent reads, edits, tests and fixes code (`ignoreAgentLoopPhaseChanges`, default `true`). Moves into or out of the loop (`planning → implementation`, `testing → completion`, into `review`) count.
+
+Before R-51, every confident change counted. In the 2026-12-11 field test the phase label changed on 70% of agent turns (138 of 198 in report B), so the margin was halved most of the time and switches passed at an advantage of 0.148 against a designed margin of 0.15. `phaseChangeMinTurns: 1` and `ignoreAgentLoopPhaseChanges: false` restore the earlier rule.
 
 These values were set from first principles before any v2 benchmark run, and were not tuned on holdout data:
 - In balanced utility units, 0.15 is about the gap between neighbouring tiers. Smaller gaps are within the noise of the rolling latency and quality estimates.
