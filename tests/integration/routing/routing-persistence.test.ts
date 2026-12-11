@@ -237,6 +237,27 @@ describe.skipIf(!url)("routing telemetry persistence and analytics (PostgreSQL)"
     await stats.stop();
   });
 
+  it("counts tool calls written as text with cut-offs, served or discarded, and not as provider failures (R-54)", async () => {
+    await db.sql`truncate table inference_requests, routing_decisions`;
+    for (let i = 0; i < 4; i++) {
+      await db.sql`
+        insert into inference_requests (request_id, requested_model, resolved_model, provider_id, streaming, status, http_status,
+                                        usage_source, latency_ms, cost_status, started_at, request_had_tools, tool_call_as_text, finish_reason)
+        values (${`ttc-${i}`}, 'auto', 'laguna', 'nim', false, 'success', 200, 'unavailable', 1000, 'usage_unavailable', now(), true, ${i === 0}, 'stop')`;
+    }
+    await db.sql`
+      insert into routing_decisions (decision_id, request_id, mode, strategy, inference_status, fallback_occurred, fallback_chain, task_category)
+      values ('rd-ttc', 'ttc-1', 'intelligent', 'balanced', 'success', true,
+              ${JSON.stringify([{ fromModel: "laguna", toModel: "minimax", errorCode: "tool_call_as_text", errorKind: "tool_call_as_text" }])}::jsonb, 'code_generation')`;
+    const stats = new PostgresRoutingStats(db, pino({ level: "silent" }), { windowHours: 1, refreshMs: 60_000 });
+    await stats.refresh();
+    const laguna = stats.snapshot().models.get("laguna")!;
+    // 4 served agent turns + 1 discarded; 1 served and 1 discarded wrote the tool call as text.
+    expect(laguna.truncation).toEqual({ sampleCount: 5, truncatedCount: 0, rate: 0, textToolCallCount: 2 });
+    expect(laguna.successRate).toBe(1);
+    await stats.stop();
+  });
+
   it("computes cut-off rates from telemetry, including replies discarded by the truncation fallback (issue #2)", async () => {
     await db.sql`truncate table inference_requests, routing_decisions`;
     const tools = [{ type: "function", function: { name: "read_file", parameters: { type: "object", properties: {} } } }];
