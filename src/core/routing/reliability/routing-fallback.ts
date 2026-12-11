@@ -19,6 +19,12 @@ export interface FallbackStep {
   /** A 429 only: what it limited (the whole API key, or this model), and its Retry-After (R-48). */
   rateLimitScope?: RateLimitScope;
   retryAfterSeconds?: number;
+  /**
+   * A per-model 429 with Retry-After: until when (epoch ms) the model is held, counted from
+   * when the attempt failed, not from when the request finished (the fallback may take
+   * minutes, and the hold must not outlast the Retry-After by that long).
+   */
+  holdUntil?: number;
 }
 
 /** Why a successful attempt's result must not be served when another model can still try. */
@@ -107,6 +113,7 @@ export async function executeWithFallback<T>(
         latencyMs: took(),
         ...(err.rateLimitScope ? { rateLimitScope: err.rateLimitScope } : {}),
         ...(err.retryAfterSeconds !== null ? { retryAfterSeconds: err.retryAfterSeconds } : {}),
+        ...(err.rateLimitScope === "model" && err.retryAfterSeconds ? { holdUntil: Date.now() + err.retryAfterSeconds * 1000 } : {}),
       };
       chain.push(step);
       opts.onFallback?.(step);
