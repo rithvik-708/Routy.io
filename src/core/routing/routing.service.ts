@@ -375,6 +375,15 @@ export class RoutingService {
         claimProbes: true,
       });
       if (session && decision.taskPhase) session.phase = decision.taskPhase.phase;
+      if (session) session.category = decision.taskCategory;
+      // R-52: an agent turn tells the session about its task (category, peak complexity, compaction).
+      if (lease && this.deps.sessions && (input.tools?.length ?? 0) > 0 && resolved.affinity !== "disabled") {
+        this.deps.sessions.noteTask(lease, {
+          category: decision.taskCategory,
+          complexity: { level: decision.complexityDetail.level, score: decision.complexityDetail.score },
+          compactionDetected: decision.sessionTask?.compactionDetected === true,
+        });
+      }
       if (session && decision.session) {
         session.action = decision.session.action;
         session.reason = `${decision.session.reasonCode}: ${decision.session.explanation}`.slice(0, 300);

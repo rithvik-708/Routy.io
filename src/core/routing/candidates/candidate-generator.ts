@@ -48,6 +48,8 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
   const { features, classification, complexity, requirements } = request.analysis;
   const now = input.now ?? Date.now();
   const inputTokens = features.estimatedInputTokens.value;
+  // R-52: one quality source per session: quality is estimated for the session's category.
+  const qualityCategory = request.analysis.sessionTask?.qualityCategory ?? classification.primaryCategory;
   const notes: string[] = [];
 
   const evaluations: CandidateEvaluation[] = [];
@@ -106,9 +108,9 @@ export function generateCandidates(input: CandidateGenerationInput): CandidateGe
       health,
       cfg,
     });
-    const quality = applyTruncationAdjustment(input.quality.estimate(model.id, classification.primaryCategory), {
+    const quality = applyTruncationAdjustment(input.quality.estimate(model.id, qualityCategory), {
       modelId: model.id,
-      category: classification.primaryCategory,
+      category: qualityCategory,
       stats,
       minSamples: cfg.stats.minSamples,
       enabled: cfg.quality.truncationAdjustment.enabled,
