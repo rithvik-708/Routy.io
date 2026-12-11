@@ -5,7 +5,7 @@ OpenCode talks to Routy as a custom OpenAI-compatible provider. Two config shape
 | OpenCode | Config keys | Session id header Routy uses | Section |
 |---|---|---|---|
 | **2.x** (checked with 2.2.6 and 2.4.5) | `providers`, `package`, `settings.baseURL` | `x-opencode-session-id` | [2a](#2a-opencode-2x) |
-| **1.x** (checked with 1.18.18) | `provider`, `npm`, `options.baseURL` | `x-session-affinity` / `X-Session-Id` | [2b](#2b-opencode-1x) |
+| **1.x** (checked with 1.18.18 and 1.19.6) | `provider`, `npm`, `options.baseURL` | 1.19.x: `x-opencode-session-id`; 1.18.x: `x-session-affinity` / `X-Session-Id` | [2b](#2b-opencode-1x) |
 
 The 2.x configuration was checked against the 2.x config schema (`https://opencode.ai/config.json`,
 referenced by the installed binary) and a real end-to-end run (see *Verification*). 2.x still
@@ -110,10 +110,17 @@ Notes:
   reasoning and returned no text or tool call. Routy now catches that before responding
   when another model can try (see *Mid-stream errors* below); a much smaller limit makes it
   more likely.
-- No session header is needed: OpenCode 1.x's `x-session-affinity` / `X-Session-Id` are
-  recognised by default (see *Sessions* below). Before Routy accepted them, a static
+- No session header is needed: OpenCode 1.19.x sends `x-opencode-session-id`, and 1.18.x
+  sends `x-session-affinity` / `X-Session-Id`. All three are recognised by default (see
+  *Sessions* below). Before Routy accepted them, a static
   `X-Routy-Session-ID` header was the workaround. Don't use that now: it would put every
   conversation in one session.
+- `"reasoning": true` on the model OpenCode uses for its title request (`small_model`, or
+  `model` when no `small_model` is set) makes 1.19.x send `reasoning_effort` with that
+  request. Routy accepts it and does not forward it (R-55, #112). A Routy from before that
+  fix answers `400 unsupported_parameter` instead and the session gets no title: on such a
+  Routy, leave `"reasoning"` off that entry. OpenCode 2.4.5 always sends `reasoning_effort:
+  "low"` on the title request and retries without it after a 400, so it only lost a round trip.
 
 ## 3. Check and use
 
@@ -146,11 +153,14 @@ opencode run -m routy/auto "Write a function that reverses a linked list"
 OpenCode sends its session id in request headers, and Routy uses it to route the
 conversation as a session:
 
-- **Which header.** OpenCode 2.x sends `x-opencode-session-id` (the session's own id) and
-  Routy uses it. OpenCode 1.x sends `x-session-affinity` and `X-Session-Id` to a provider
-  that isn't its own. Both are in Routy's default `session.clientHeaders`, so no
-  configuration is needed. OpenCode fills those two with the *parent* session's id for a
-  subagent, so on 1.x a subagent's turns join its parent's Routy session. On 2.x, every
+- **Which header.** OpenCode 2.x and 1.19.x send `x-opencode-session-id` (the session's
+  own id), and Routy uses it (`routing_sessions.source` =
+  `client_header:x-opencode-session-id`; checked with 2.2.6, 2.4.5 and 1.19.6). OpenCode
+  1.18.x sends no `x-opencode-session-id` to a provider that isn't its own, only
+  `x-session-affinity` and `X-Session-Id` (checked with 1.18.18). All three are in Routy's
+  default `session.clientHeaders`, so no configuration is needed. OpenCode fills the last
+  two with the *parent* session's id for a subagent, so on 1.18.x a subagent's turns join
+  its parent's Routy session. Where `x-opencode-session-id` is sent (2.x, 1.19.x), every
   subagent is a session of its own.
 - **Anchor.** The first request that carries tools chooses the session's model (`initial`).
   OpenCode's background title request has no tools and is routed on its own (`no_anchor`).
@@ -171,10 +181,17 @@ conversation as a session:
 
 ### Mid-stream errors
 
-**OpenCode doesn't retry a streamed reply that fails after it started.** It reports
-`UnknownError` and stops, and a headless `opencode run` ends the task. Routy's session
-recovery (a forced switch on the next turn) only helps if the client sends another turn.
-So Routy avoids committing a reply it may need to replace:
+**OpenCode doesn't retry a streamed reply that fails after it started.** What happens next
+depends on the version:
+
+- OpenCode 1.x reports `UnknownError` and stops, and a headless `opencode run` ends the
+  task (checked with 1.18.18).
+- OpenCode 2.4.5 carries on: in the 2026-12-11 field test, a headless `opencode run`
+  survived in-band stream errors and three 502s and sent the next turn, so Routy's session
+  recovery (a forced switch on that turn) took effect.
+
+Routy's session recovery only helps if the client sends another turn. So Routy avoids
+committing a reply it may need to replace:
 
 - A stream is sent only once the upstream has produced data. On an agent turn that can
   still fall back, **reasoning is held** until the first content or tool call. So a stall
@@ -182,8 +199,9 @@ So Routy avoids committing a reply it may need to replace:
   OpenCode sees anything. Reasoning then arrives in one burst just before the answer.
 - A reply that reasons for longer than `fallback.reasoningHoldMs` (120 s) without output is
   abandoned for the next model.
-- A failure after text or a tool call has reached OpenCode can't be undone. It ends that
-  `opencode run`; in the interactive TUI, sending the turn again lands on another model.
+- A failure after text or a tool call has reached OpenCode can't be undone. On 1.x it ends
+  that `opencode run`; on 2.4.5, and in the interactive TUI, the next turn lands on another
+  model.
 
 In Routy's logs every OpenCode turn appears as an `inference completed` entry. It also
 appears as a row in `inference_requests`:
