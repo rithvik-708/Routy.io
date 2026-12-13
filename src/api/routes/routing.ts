@@ -15,7 +15,7 @@ import {
   toToolChoice,
   toToolDefinitions,
 } from "../schemas/chat-completion.schema.js";
-import { toRoutingInput } from "./chat-completions.js";
+import { toRoutingInput } from "./inference-route.js";
 
 export interface RoutingRoutesDeps {
   routing: RoutingService;
@@ -73,6 +73,10 @@ export function registerRoutingInfoRoutes(app: FastifyInstance, deps: RoutingRou
             p50_ms: s?.latencyP50Ms ?? null,
             p95_ms: s?.latencyP95Ms ?? null,
             ttft_p50_ms: s?.ttftP50Ms ?? null,
+            // TTFT ~ intercept + per_input_token x prompt tokens, when fitted (used per request by routing).
+            ttft_by_input: s?.ttftByInput
+              ? { intercept_ms: s.ttftByInput.interceptMs, per_input_token_ms: s.ttftByInput.perInputTokenMs, samples: s.ttftByInput.sampleCount, min_input_tokens: s.ttftByInput.minInputTokens, max_input_tokens: s.ttftByInput.maxInputTokens }
+              : null,
             success_rate: s?.successRate ?? null,
           },
           // Agent turns cut off at the token limit in the stats window (scales routing quality).
@@ -80,6 +84,8 @@ export function registerRoutingInfoRoutes(app: FastifyInstance, deps: RoutingRou
             rate: s?.truncation?.rate ?? null,
             agent_turns: s?.truncation?.sampleCount ?? 0,
             cut_off: s?.truncation?.truncatedCount ?? 0,
+            // Tool calls written as text (R-54): counted with cut-offs in the quality adjustment.
+            tool_call_as_text: s?.truncation?.textToolCallCount ?? 0,
             applied_to_quality: cfg.quality.truncationAdjustment.enabled && (s?.truncation?.sampleCount ?? 0) >= cfg.stats.minSamples,
           },
           health: deps.modelHealth.get(m.id)?.status ?? "unknown",
@@ -105,7 +111,7 @@ export function registerRoutingExplainRoute(app: FastifyInstance, deps: RoutingR
       ...(body.tool_choice !== undefined ? { toolChoice: toToolChoice(body) } : {}),
       stream: body.stream === true,
     };
-    const input = toRoutingInput(request.id, { ...body, model: cfg.autoModelIds[0]! }, inferenceReq);
+    const input = toRoutingInput(request.id, cfg.autoModelIds[0]!, body.routing, inferenceReq);
     const resolved = deps.routing.resolve(input);
     try {
       const decision = await deps.routing.engine.decide(deps.routing.toRoutingRequest(input, resolved), {

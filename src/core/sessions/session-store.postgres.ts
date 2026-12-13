@@ -27,7 +27,13 @@ export function rowToState(r: Row): SessionState {
     currentProvider: (r["current_provider"] as string | null) ?? null,
     currentModelSince: r["current_model_since"] === null || r["current_model_since"] === undefined ? null : num(r["current_model_since"]),
     currentPhase: (r["current_phase"] as SessionState["currentPhase"]) ?? null,
-    affinity: { anchorComplexity: aff.anchorComplexity ?? null, lastSwitchAt: aff.lastSwitchAt ?? null },
+    affinity: {
+      anchorComplexity: aff.anchorComplexity ?? null,
+      lastSwitchAt: aff.lastSwitchAt ?? null,
+      taskCategory: aff.taskCategory ?? null,
+      peakComplexity: aff.peakComplexity ?? null,
+      compactedAt: aff.compactedAt ?? null,
+    },
     requestCount: num(r["request_count"]),
     completedCount: num(r["completed_count"]),
     autoRequestCount: num(r["auto_request_count"]),
@@ -47,26 +53,108 @@ export function rowToState(r: Row): SessionState {
   };
 }
 
+/** The session's JSONB columns, serialized as they are written. */
+export type SessionJson = Record<"initial_routing" | "affinity_state" | "model_history" | "recent" | "task_metadata", string | null>;
+
+export function sessionJson(s: SessionState): SessionJson {
+  const j = (v: unknown) => JSON.stringify(v);
+  return {
+    initial_routing: s.initialRouting ? j(s.initialRouting) : null,
+    affinity_state: j(s.affinity),
+    model_history: j(s.modelHistory),
+    recent: j(s.recent),
+    task_metadata: s.taskMetadata ? j(s.taskMetadata) : null,
+  };
+}
+
+/** Which JSONB columns differ from the last saved snapshot (all of them when there is none). */
+export function changedJson(prev: SessionJson | undefined, next: SessionJson): Record<keyof SessionJson, boolean> {
+  const ch = (k: keyof SessionJson) => !prev || prev[k] !== next[k];
+  return {
+    initial_routing: ch("initial_routing"),
+    affinity_state: ch("affinity_state"),
+    model_history: ch("model_history"),
+    recent: ch("recent"),
+    task_metadata: ch("task_metadata"),
+  };
+}
+
+/** Sessions whose last saved JSONB is remembered at most (beyond it the oldest are forgotten: their next save is a full upsert). */
+const MAX_REMEMBERED = 10_000;
+
 /**
- * PostgreSQL session store. Lookups use the unique index on session_id; saves are
- * single-statement upserts of the manager's snapshot (writes for one session are
- * serialized by the manager, so the latest snapshot always lands last).
+ * PostgreSQL session store. Lookups use the unique index on session_id. Writes for one
+ * session are serialized by the manager, so the latest snapshot always lands last.
+ *
+ * Write cost: the first save of a session (in this process) is a full upsert. Only a
+ * snapshot this process actually wrote is remembered: not one read by load() (jsonb comes
+ * back with its keys reordered, so it would never compare equal), and not one the version
+ * guard refused (the database does not hold it). Later saves
+ * are an UPDATE that rewrites a JSONB column only when it changed since the last save
+ * (model_history changes on a model switch, not every turn; affinity_state and
+ * initial_routing rarely): an unchanged column keeps its stored value as is, so large
+ * TOASTed values are not rewritten. Together with the index set (no index on
+ * last_activity_at) and fillfactor 80, most saves are HOT updates.
  */
 export class PostgresSessionStore implements SessionStore {
   readonly name = "postgres";
+  private readonly saved = new Map<string, SessionJson>();
   constructor(private readonly handle: DatabaseHandle) {}
 
   async load(sessionId: string): Promise<SessionState | null> {
     const rows = await this.handle.sql`select * from routing_sessions where session_id = ${sessionId} limit 1`;
-    return rows.length ? rowToState(rows[0] as Row) : null;
+    if (!rows.length) return null;
+    return rowToState(rows[0] as Row);
   }
 
   async save(s: SessionState): Promise<void> {
+    const json = sessionJson(s);
+    const prev = this.saved.get(s.sessionId);
+    if (prev && (await this.update(s, json, changedJson(prev, json)))) {
+      this.remember(s.sessionId, json);
+      return;
+    }
+    if (await this.upsert(s, json)) this.remember(s.sessionId, json);
+    // Refused: a newer version is stored. What it holds is unknown, so the next save is a full upsert.
+    else this.saved.delete(s.sessionId);
+  }
+
+  private remember(id: string, json: SessionJson): void {
+    this.saved.delete(id);
+    this.saved.set(id, json);
+    if (this.saved.size > MAX_REMEMBERED) this.saved.delete(this.saved.keys().next().value!);
+  }
+
+  /** In-place update of a row this process has seen. False when no row was updated (deleted, or a newer version is stored). */
+  private async update(s: SessionState, json: SessionJson, ch: Record<keyof SessionJson, boolean>): Promise<boolean> {
     const sql = this.handle.sql;
-    // postgres-js v4: bind jsonb as a JSON string with an explicit cast.
-    const j = (v: unknown) => JSON.stringify(v);
-    // postgres-js v4: pass timestamps as ISO strings with explicit casts.
-    await sql`
+    // postgres-js v4: jsonb as a JSON string with an explicit cast; timestamps as ISO strings.
+    const r = await sql`
+      update routing_sessions set
+        source = ${s.source}, status = ${s.status}, generation = ${s.generation},
+        last_activity_at = ${s.lastActivityAt.toISOString()}::timestamptz, expires_at = ${s.expiresAt.toISOString()}::timestamptz,
+        ended_at = ${s.endedAt ? s.endedAt.toISOString() : null}::timestamptz, end_reason = ${s.endReason},
+        current_strategy = ${s.currentStrategy}, affinity_mode = ${s.affinityMode}, current_model = ${s.currentModel},
+        current_provider = ${s.currentProvider}, current_model_since = ${s.currentModelSince}, current_phase = ${s.currentPhase},
+        request_count = ${s.requestCount}, completed_count = ${s.completedCount}, auto_request_count = ${s.autoRequestCount},
+        model_switches = ${s.modelSwitches}, forced_switches = ${s.forcedSwitches}, error_count = ${s.errorCount},
+        fallback_count = ${s.fallbackCount}, tool_call_count = ${s.toolCallCount},
+        total_input_tokens = ${s.totalInputTokens}, total_output_tokens = ${s.totalOutputTokens},
+        total_reasoning_tokens = ${s.totalReasoningTokens}, total_latency_ms = ${s.totalLatencyMs},
+        initial_routing = case when ${ch.initial_routing} then ${ch.initial_routing ? json.initial_routing : null}::jsonb else initial_routing end,
+        affinity_state = case when ${ch.affinity_state} then ${ch.affinity_state ? json.affinity_state : null}::jsonb else affinity_state end,
+        model_history = case when ${ch.model_history} then ${ch.model_history ? json.model_history : null}::jsonb else model_history end,
+        recent = case when ${ch.recent} then ${ch.recent ? json.recent : null}::jsonb else recent end,
+        task_metadata = case when ${ch.task_metadata} then ${ch.task_metadata ? json.task_metadata : null}::jsonb else task_metadata end,
+        version = ${s.version}
+      where session_id = ${s.sessionId} and version <= ${s.version}`;
+    return r.count > 0;
+  }
+
+  /** False when the version guard refused it (a newer snapshot is stored). */
+  private async upsert(s: SessionState, json: SessionJson): Promise<boolean> {
+    const sql = this.handle.sql;
+    const r = await sql`
       insert into routing_sessions (
         session_id, source, status, generation, created_at, last_activity_at, expires_at, ended_at, end_reason,
         initial_routing, current_strategy, affinity_mode, current_model, current_provider, current_model_since,
@@ -77,12 +165,12 @@ export class PostgresSessionStore implements SessionStore {
         ${s.sessionId}, ${s.source}, ${s.status}, ${s.generation}, ${s.createdAt.toISOString()}::timestamptz,
         ${s.lastActivityAt.toISOString()}::timestamptz, ${s.expiresAt.toISOString()}::timestamptz,
         ${s.endedAt ? s.endedAt.toISOString() : null}::timestamptz, ${s.endReason},
-        ${s.initialRouting ? j(s.initialRouting) : null}::jsonb, ${s.currentStrategy}, ${s.affinityMode}, ${s.currentModel},
-        ${s.currentProvider}, ${s.currentModelSince}, ${s.currentPhase}, ${j(s.affinity)}::jsonb, ${s.requestCount},
+        ${json.initial_routing}::jsonb, ${s.currentStrategy}, ${s.affinityMode}, ${s.currentModel},
+        ${s.currentProvider}, ${s.currentModelSince}, ${s.currentPhase}, ${json.affinity_state}::jsonb, ${s.requestCount},
         ${s.completedCount}, ${s.autoRequestCount}, ${s.modelSwitches}, ${s.forcedSwitches}, ${s.errorCount},
         ${s.fallbackCount}, ${s.toolCallCount}, ${s.totalInputTokens}, ${s.totalOutputTokens},
-        ${s.totalReasoningTokens}, ${s.totalLatencyMs}, ${j(s.modelHistory)}::jsonb, ${j(s.recent)}::jsonb,
-        ${s.taskMetadata ? j(s.taskMetadata) : null}::jsonb, ${s.version}
+        ${s.totalReasoningTokens}, ${s.totalLatencyMs}, ${json.model_history}::jsonb, ${json.recent}::jsonb,
+        ${json.task_metadata}::jsonb, ${s.version}
       )
       on conflict (session_id) do update set
         source = excluded.source, status = excluded.status, generation = excluded.generation,
@@ -102,6 +190,7 @@ export class PostgresSessionStore implements SessionStore {
         version = excluded.version
       -- Never let an older snapshot overwrite a newer one.
       where routing_sessions.version <= excluded.version`;
+    return r.count > 0;
   }
 
   async expireIdle(idleBefore: Date, now: Date): Promise<number> {

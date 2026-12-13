@@ -46,7 +46,7 @@ export const invalidApiKey = () =>
     status: 401,
     type: "authentication_error",
     code: "invalid_api_key",
-    message: "Invalid or missing API key. Send 'Authorization: Bearer <ROUTY_API_KEY>'.",
+    message: "Invalid or missing API key. Send 'Authorization: Bearer <ROUTY_API_KEY>' (or 'x-api-key: <ROUTY_API_KEY>').",
   });
 
 export const invalidRequest = (message: string, param?: string | null, code = "invalid_request") =>
@@ -128,6 +128,15 @@ export const analyticsUnavailable = () =>
     message: "Routing analytics require the PostgreSQL telemetry sink (TELEMETRY_SINK=postgres).",
   });
 
+/** The gateway is shutting down: in-flight requests past the drain deadline end with this. */
+export const serverShuttingDown = () =>
+  new RoutyError({
+    status: 503,
+    type: "service_unavailable_error",
+    code: "server_shutting_down",
+    message: "Routy is shutting down and ended this request. Retry it.",
+  });
+
 export const notFoundRoute = (method: string, url: string) =>
   new RoutyError({
     status: 404,
@@ -188,6 +197,13 @@ const DEFAULT_PROVIDER_MESSAGES: Record<ProviderErrorKind, string> = {
   cancelled: "The client disconnected before the request completed.",
 };
 
+/**
+ * What an upstream 429 limits:
+ * - "key": the provider's API key as a whole (every model behind it is limited);
+ * - "model": one model behind the key (its siblings can still be called).
+ */
+export type RateLimitScope = "key" | "model";
+
 export class ProviderError extends RoutyError {
   readonly kind: ProviderErrorKind;
   readonly providerId: string;
@@ -196,6 +212,8 @@ export class ProviderError extends RoutyError {
   readonly retryable: boolean;
   /** Seconds the provider asked us to wait (Retry-After), if provided. */
   readonly retryAfterSeconds: number | null;
+  /** rate_limit only: what the 429 limits ("key" when not stated). null for every other kind. */
+  readonly rateLimitScope: RateLimitScope | null;
 
   constructor(opts: {
     kind: ProviderErrorKind;
@@ -204,6 +222,8 @@ export class ProviderError extends RoutyError {
     /** Client-safe message. Must never contain secrets or raw upstream bodies. */
     message?: string;
     retryAfterSeconds?: number | null;
+    /** rate_limit only. Default "key": a limit of unknown scope is assumed to cover every model of the provider. */
+    rateLimitScope?: RateLimitScope;
     cause?: unknown;
   }) {
     const shape = PROVIDER_ERROR_SHAPE[opts.kind];
@@ -220,6 +240,7 @@ export class ProviderError extends RoutyError {
     this.upstreamStatus = opts.upstreamStatus ?? null;
     this.retryable = shape.retryable;
     this.retryAfterSeconds = opts.retryAfterSeconds ?? null;
+    this.rateLimitScope = opts.kind === "rate_limit" ? (opts.rateLimitScope ?? "key") : null;
   }
 }
 

@@ -44,6 +44,9 @@ services:
       NVIDIA_NIM_API_KEY: ${NVIDIA_NIM_API_KEY:?Set NVIDIA_NIM_API_KEY in .env (free at build.nvidia.com)}
     ports:
       - "127.0.0.1:${ROUTY_PORT:-4000}:4000"
+    # Routy drains in-flight requests for SHUTDOWN_DRAIN_MS (15 s), then ends them with an
+    # error event and exits by SHUTDOWN_TIMEOUT_MS (25 s): give it that before SIGKILL.
+    stop_grace_period: 30s
     restart: unless-stopped
 
 volumes:

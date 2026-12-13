@@ -9,7 +9,8 @@
   },
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=.env src/server.ts",
-    "start": "tsx --env-file-if-exists=.env src/server.ts",
+    "start": "tsc -p tsconfig.build.json && node --env-file-if-exists=.env --enable-source-maps dist/server.js",
+    "start:dev": "tsx --env-file-if-exists=.env src/server.ts",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -23,6 +24,7 @@
     "smoke": "tsx --env-file-if-exists=.env scripts/smoke-test.ts",
     "bench": "tsx --env-file-if-exists=.env benchmarks/run.ts",
     "bench:routing-overhead": "tsx benchmarks/routing-overhead.ts",
+    "bench:streaming": "tsx benchmarks/streaming-overhead.ts",
     "bench:session-overhead": "tsx --env-file-if-exists=.env benchmarks/session-overhead.ts",
     "bench:classifier": "tsx benchmarks/classifier-eval.ts",
     "bench:holdout": "tsx benchmarks/holdout.ts",
@@ -36,9 +38,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "1.15.0",
     "@types/node": "^26.6.11",
     "drizzle-kit": "^0.31.11",
     "husky": "^9.1.7",
+    "openai": "7.68.0",
     "pino-pretty": "^13.2.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

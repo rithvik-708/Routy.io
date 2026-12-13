@@ -13,6 +13,10 @@ import { NoEligibleCandidatesError, StrategyCannotRankError, tieBreak, type Rout
  *   3. otherwise there is nothing to rank by: the request is refused (400
  *      strategy_unavailable) instead of quietly serving the safe default model under the
  *      "cheapest" label.
+ *
+ * Reliability: costs are compared per successful reply, i.e. divided by the model's recent
+ * success rate (a call that fails is paid again elsewhere), so a cheap model that keeps
+ * failing is not the cheapest.
  */
 export class CheapestEligibleStrategy implements RoutingStrategy {
   readonly name = "cheapest";
@@ -20,7 +24,7 @@ export class CheapestEligibleStrategy implements RoutingStrategy {
 
   async route(_request: AnalyzedRoutingRequest, candidates: ModelCandidate[]): Promise<StrategySelection> {
     if (candidates.length === 0) throw new NoEligibleCandidatesError();
-    const priced = candidates.filter((c) => c.cost.known).sort(tieBreak);
+    const priced = candidates.filter((c) => c.cost.known).sort(byCost);
     if (priced.length > 0) {
       const rest = candidates.filter((c) => !c.cost.known).sort(byProxy);
       const reasons = [`lowest estimated cost: '${priced[0]!.modelId}' at ~$${priced[0]!.cost.expectedUsd} (estimate, not a quote)`];
@@ -46,10 +50,20 @@ export class CheapestEligibleStrategy implements RoutingStrategy {
   }
 }
 
-/** Declared relative-cost units ascending (candidates without one last), then the usual tie-break. */
+/** Divide a cost by the success rate: the expected cost of one successful reply. */
+const perSuccess = (cost: number, c: ModelCandidate) => cost / Math.max(c.successRate ?? 1, 0.05);
+
+/** Estimated USD per successful reply ascending, then the usual tie-break. */
+function byCost(a: ModelCandidate, b: ModelCandidate): number {
+  const ca = perSuccess(a.cost.expectedUsd!, a);
+  const cb = perSuccess(b.cost.expectedUsd!, b);
+  return ca !== cb ? (ca < cb ? -1 : 1) : tieBreak(a, b);
+}
+
+/** Declared relative-cost units per successful reply ascending (candidates without one last), then the usual tie-break. */
 function byProxy(a: ModelCandidate, b: ModelCandidate): number {
-  const pa = a.costProxy?.units ?? Number.POSITIVE_INFINITY;
-  const pb = b.costProxy?.units ?? Number.POSITIVE_INFINITY;
+  const pa = a.costProxy ? perSuccess(a.costProxy.units, a) : Number.POSITIVE_INFINITY;
+  const pb = b.costProxy ? perSuccess(b.costProxy.units, b) : Number.POSITIVE_INFINITY;
   return pa !== pb ? (pa < pb ? -1 : 1) : tieBreak(a, b);
 }
 
@@ -60,6 +74,7 @@ const rank = (c: ModelCandidate, i: number) => ({
     costKnown: c.cost.known ? 1 : 0,
     relativeCost: c.costProxy?.relativeCost ?? null,
     costProxyUnits: c.costProxy?.units ?? null,
+    successRate: c.successRate ?? null,
     rank: i + 1,
   },
 });

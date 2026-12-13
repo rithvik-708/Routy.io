@@ -4,7 +4,9 @@
 #   gh workflow run benchmark.yml --ref main -f split=dev   (add -f on_truncation=end for the strict rule)
 # Needs one repository secret: NVIDIA_NIM_API_KEY. The gateway key is generated per run.
 #
-# A job stops after 6 hours. A dev run takes about 2 hours; the v2 holdout took 11.
+# A job stops after 6 hours. A dev run takes about 2 hours; the v2 holdout took 11 with one session
+# at a time. Sessions are almost all model wait time: concurrency 3 should fit the holdout in one
+# job (about 4 h, an estimate). Concurrency is recorded in results.json and the report.
 # For a longer run, start the workflow again with resume_run_id set to the stopped
 # run's id: it downloads that run's results and continues with --resume (finished
 # non-error sessions are kept; error sessions are run again).
@@ -29,6 +31,9 @@ on:
         default: "fixed,auto:balanced,auto:quality_first,session:strict,session:adaptive"
       runs:
         description: "Runs per task"
+        default: "1"
+      concurrency:
+        description: "Sessions at once (1 = comparable with earlier runs; never two on the same fixed model)"
         default: "1"
       tasks:
         description: "Optional comma-separated task ids (subset)"
@@ -92,6 +97,7 @@ jobs:
       IN_SPLIT: ${{ inputs.split }}
       IN_STRATEGIES: ${{ inputs.strategies }}
       IN_RUNS: ${{ inputs.runs }}
+      IN_CONCURRENCY: ${{ inputs.concurrency }}
       IN_TASKS: ${{ inputs.tasks }}
       IN_ON_TRUNCATION: ${{ inputs.on_truncation }}
       IN_EXTRA_ARGS: ${{ inputs.extra_args }}
@@ -145,7 +151,7 @@ jobs:
         timeout-minutes: 340
         run: |
           set -f # no globbing when splitting extra_args
-          args=(--dataset "$IN_DATASET" --split "$IN_SPLIT" --strategies "$IN_STRATEGIES" --runs "$IN_RUNS" --on-truncation "$IN_ON_TRUNCATION")
+          args=(--dataset "$IN_DATASET" --split "$IN_SPLIT" --strategies "$IN_STRATEGIES" --runs "$IN_RUNS" --concurrency "$IN_CONCURRENCY" --on-truncation "$IN_ON_TRUNCATION")
           [ -n "$IN_TASKS" ] && args+=(--tasks "$IN_TASKS")
           if [ -n "$IN_RESUME_RUN_ID" ]; then
             jsonl=$(find resume-artifact -name runs.jsonl | head -n 1)

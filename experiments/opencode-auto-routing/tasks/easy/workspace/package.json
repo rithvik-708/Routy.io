@@ -1,0 +1,8 @@
+{
+  "name": "field-test-easy",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

@@ -21,8 +21,15 @@ describe("shipped routing configuration", () => {
     expect(models.filter((m) => m.providerId === "nvidia-nim").every((m) => m.pricing === null)).toBe(true);
   });
 
-  it("declares no relative costs: cheapest is refused until real prices or operator-declared proxies exist (issue #6)", () => {
-    expect(Object.values(routing.models).every((m) => m.relativeCost === undefined)).toBe(true);
+  it("declares a tier-derived relative cost for every enabled unpriced model, so balanced has a cost signal (R-44)", () => {
+    // Placeholders (small 1, medium 2, large 4), not prices: NIM publishes none. Replaces issue #6's
+    // "no relative costs" rule, which left balanced a fixed route to the best-quality model.
+    const TIER_COST: Record<string, number> = { small: 1, medium: 2, large: 4 };
+    for (const m of models.filter((m) => m.enabled && m.pricing === null)) {
+      const r = routing.models[m.id];
+      expect(r?.relativeCost, m.id).toBeDefined();
+      expect(r!.relativeCost).toBe(TIER_COST[r!.tier!]);
+    }
     expect(routing.defaultStrategy).not.toBe("cheapest");
   });
 

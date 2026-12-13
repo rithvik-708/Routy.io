@@ -56,6 +56,7 @@ export function buildDecision(opts: {
     selection.effectiveStrategy === opts.requestedStrategy ? opts.requestedStrategy : `${opts.requestedStrategy} (effective: ${selection.effectiveStrategy})`;
   const reasons = clipReasons([
     `task ${classification.primaryCategory} (heuristic confidence ${classification.confidence}), complexity ${complexity.level} (score ${complexity.score})`,
+    ...sessionTaskReasons(request.analysis.sessionTask),
     ...selection.reasons,
     ...opts.notes,
   ]);
@@ -100,5 +101,15 @@ export function buildDecision(opts: {
     decisionLatencyMs: opts.decisionLatencyMs,
     ...(opts.taskPhase ? { taskPhase: opts.taskPhase } : {}),
     ...(opts.session ? { session: opts.session } : {}),
+    ...(request.analysis.sessionTask ? { sessionTask: request.analysis.sessionTask } : {}),
   };
+}
+
+function sessionTaskReasons(t: AnalyzedRoutingRequest["analysis"]["sessionTask"]): string[] {
+  if (!t) return [];
+  const out: string[] = [];
+  if (t.compactionDetected) out.push("session: context compaction detected (input below half the recent peak after a summarization turn)");
+  if (t.keptCategoryFrom) out.push(`session: kept the task's category ${t.qualityCategory} after the compaction (this request alone: ${t.keptCategoryFrom})`);
+  if (t.keptComplexityFrom) out.push(`session: kept the task's peak complexity (this request alone: ${t.keptComplexityFrom.level}, ${t.keptComplexityFrom.score})`);
+  return out;
 }

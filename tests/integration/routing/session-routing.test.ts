@@ -118,6 +118,24 @@ describe("session-aware routing through the gateway", () => {
     expect(store.rows.get("ses_abc123")!.source).toBe("client_header:x-opencode-session-id");
   });
 
+  it("engages session routing for an unmodified OpenCode 1.x client (x-session-affinity / X-Session-Id, R-38)", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+    // OpenCode 1.18 sends both headers with the same value on every turn.
+    const opencode1 = { "x-session-affinity": "ses_oc118", "X-Session-Id": "ses_oc118" };
+    const first = await post(app, agentTurn(), TEST_KEY, undefined, opencode1);
+    const second = await post(app, agentTurn(), TEST_KEY, undefined, opencode1);
+    for (const res of [first, second]) expect(res.headers.get("x-routy-session-id")).toBe("ses_oc118");
+    await routingSettled(app, 2);
+    expect(store.rows.get("ses_oc118")!.source).toBe("client_header:x-session-affinity");
+    expect(app.routingMemory!.records.map((r) => r.sessionId)).toEqual(["ses_oc118", "ses_oc118"]);
+
+    // X-Session-Id alone is enough.
+    const only = await post(app, agentTurn(), TEST_KEY, undefined, { "X-Session-Id": "ses_only_id" });
+    expect(only.headers.get("x-routy-session-id")).toBe("ses_only_id");
+    await routingSettled(app, 3);
+    expect(store.rows.get("ses_only_id")!.source).toBe("client_header:x-session-id");
+  });
+
   it("explicit-model requests keep their behaviour and are tracked in the session", async () => {
     upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
     const res = await post(app, { model: "oai-test", messages: [{ role: "user", content: "hi" }] }, TEST_KEY, undefined, sess("explicit-1"));
@@ -208,7 +226,7 @@ describe("session-aware routing through the gateway", () => {
   describe("x-routy-session-action reflects a pre-response fallback", () => {
     const rateLimited = (_r: unknown, res: Parameters<typeof sendJson>[0]) => sendJson(res, 429, { error: { message: "rate limited" } });
 
-    it("rate-limit fallback (non-streaming): header and decision row both say forced_switch; next turn retains the executed model", async () => {
+    it("rate-limit fallback (non-streaming): header and decision row both say forced_switch; one per-model 429 keeps the preferred model, a second adopts the fallback (R-48)", async () => {
       upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
       const r1 = await post(app, agentTurn(), TEST_KEY, undefined, sess("hdr-429"));
       const preferred = r1.headers.get("x-routy-model")!;
@@ -222,13 +240,27 @@ describe("session-aware routing through the gateway", () => {
       expect(r2.headers.get("x-routy-session-action")).toBe("forced_switch");
       await routingSettled(app, 2);
       expect(app.routingMemory!.records[1]).toMatchObject({ sessionAction: "forced_switch", fallbackOccurred: true, executedModel: executed });
-      expect(app.routingMemory!.records[1]!.sessionReason).toMatch(/^fallback:provider_rate_limited/);
-      expect(store.rows.get("hdr-429")).toMatchObject({ currentModel: executed, forcedSwitches: 1, fallbackCount: 1 });
+      expect(app.routingMemory!.records[1]!.sessionReason).toMatch(/^fallback:provider_rate_limited: .*stays preferred \(first failure in the recent window\)/);
+      // A single transient failure is no reason to change the session's model (R-48).
+      expect(store.rows.get("hdr-429")).toMatchObject({ currentModel: preferred, forcedSwitches: 0, modelSwitches: 0, fallbackCount: 1 });
 
       upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
       const r3 = await post(app, agentTurn(), TEST_KEY, undefined, sess("hdr-429"));
-      expect(r3.headers.get("x-routy-model")).toBe(executed);
+      expect(r3.headers.get("x-routy-model")).toBe(preferred);
       expect(r3.headers.get("x-routy-session-action")).toBe("retain");
+
+      // A second 429 of the preferred model in the window: the fallback is adopted (one change).
+      upstream.setHandlers(rateLimited, (_r, res) => sendJson(res, 200, completion({ content: "from fallback" })));
+      const r4 = await post(app, agentTurn(), TEST_KEY, undefined, sess("hdr-429"));
+      expect(r4.headers.get("x-routy-model")).toBe(executed);
+      await routingSettled(app, 4);
+      expect(app.routingMemory!.records[3]!.sessionReason).toMatch(/is now preferred/);
+      expect(store.rows.get("hdr-429")).toMatchObject({ currentModel: executed, forcedSwitches: 1, modelSwitches: 1, fallbackCount: 2 });
+
+      upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "ok" })));
+      const r5 = await post(app, agentTurn(), TEST_KEY, undefined, sess("hdr-429"));
+      expect(r5.headers.get("x-routy-model")).toBe(executed);
+      expect(r5.headers.get("x-routy-session-action")).toBe("retain");
     });
 
     it("rate-limit fallback (streaming): SSE response headers say forced_switch", async () => {
@@ -285,11 +317,16 @@ describe("session-aware routing through the gateway", () => {
   // v2 holdout (2026-12-07): reasoning models spent the whole max_tokens budget thinking and
   // were cut off with no tool call; the session kept the same model on the next turn.
   describe("cut off at max_tokens (finish_reason=length)", () => {
-    /** Reasoning deltas, then a cut-off with no tool call (what minimax did on h04). */
+    /**
+     * Reasoning deltas, some visible text, then a cut-off with no tool call (what minimax did
+     * on h04, after it had started answering). The text commits the response, so the cut-off
+     * reaches the client; a reasoning-only cut-off falls back before responding (R-40).
+     */
     const truncatedStream = (): Array<object | string> => [
       chunk({ role: "assistant", content: "" }),
       chunk({ reasoning_content: "Let me think about the glob rules" }),
       chunk({ reasoning_content: " step by step..." }),
+      chunk({ content: "The glob rules are" }),
       chunk({}, "length"),
       { ...usageChunk(100, 16_384), usage: { prompt_tokens: 100, completion_tokens: 16_384, total_tokens: 16_484, completion_tokens_details: { reasoning_tokens: 16_300 } } },
       "[DONE]",

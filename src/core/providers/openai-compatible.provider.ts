@@ -11,9 +11,10 @@ import type {
   ToolChoice,
 } from "../inference/inference.types.js";
 import { UNAVAILABLE_USAGE } from "../inference/inference.types.js";
-import { ProviderError, sanitizeUpstreamText, type ProviderErrorKind } from "../../utils/errors.js";
+import { ProviderError, sanitizeUpstreamText, type ProviderErrorKind, type RateLimitScope } from "../../utils/errors.js";
 import { SseParser } from "../streaming/stream-parser.js";
 import type { LLMProvider, ProviderCallOptions, ProviderHealth } from "./provider.interface.js";
+import { LimiterRejected, ProviderLimiter, type ProviderLimits } from "./provider-limiter.js";
 
 export interface OpenAICompatibleConfig {
   id: string;
@@ -23,7 +24,8 @@ export interface OpenAICompatibleConfig {
    * Default upstream timeout (REQUEST_TIMEOUT_MS), overridable per model through
    * ProviderCallOptions.timeouts. Non-streaming: total request time. Streaming: the
    * limit for the response headers and again for the first body chunk (a per-model
-   * firstByteMs is one limit for both), then the maximum idle gap between body chunks.
+   * firstByteMs is one limit for both), then the longest wait for each next body chunk,
+   * counted only while Routy waits on the upstream (never while the consumer is slow).
    */
   timeoutMs: number;
   /** Ask the upstream to append token usage to streams (stream_options.include_usage). */
@@ -34,6 +36,16 @@ export interface OpenAICompatibleConfig {
   headers?: Record<string, string>;
   /** Injectable fetch, for tests. */
   fetchImpl?: typeof fetch;
+  /** Rate and concurrency limits toward this provider (one API key). Unset = unlimited. */
+  limits?: ProviderLimits;
+  /**
+   * What an upstream 429 from this provider limits. "key" (default): the whole API key, so
+   * the provider limiter pauses every call for the Retry-After and routing never falls back
+   * to a sibling model of this provider. "model": only the model that answered 429; the
+   * limiter holds that model alone for the Retry-After (a call to it is refused at once), and
+   * its siblings stay callable (fallback may use them).
+   */
+  rateLimitScope?: RateLimitScope;
 }
 
 // ---- Upstream wire schemas (permissive: unknown fields are ignored) ------------
@@ -106,6 +118,48 @@ const wireChunk = z.object({
   usage: wireUsage,
   error: z.unknown().optional(),
 });
+
+type WireChunk = z.infer<typeof wireChunk>;
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const optStr = (v: unknown) => v === undefined || v === null || typeof v === "string";
+const optInt = (v: unknown) => v === undefined || (typeof v === "number" && Number.isInteger(v));
+
+/**
+ * The same acceptance as `wireChunk.safeParse` (unknown fields ignored, wrong types of the
+ * known fields rejected), checked by hand: this runs once per streamed token, and a zod
+ * parse of the whole chunk cost more than everything else Routy does per token. Usage
+ * appears once per stream and is still parsed with zod.
+ */
+export function parseWireChunk(json: unknown): WireChunk | null {
+  if (!isObj(json)) return null;
+  if (json["id"] !== undefined && typeof json["id"] !== "string") return null;
+  const choices = json["choices"];
+  if (choices !== undefined && choices !== null) {
+    if (!Array.isArray(choices)) return null;
+    for (const c of choices) {
+      if (!isObj(c) || !optInt(c["index"]) || !optStr(c["finish_reason"])) return null;
+      const d = c["delta"];
+      if (d === undefined || d === null) continue;
+      if (!isObj(d) || !optStr(d["role"]) || !optStr(d["content"]) || !optStr(d["reasoning_content"])) return null;
+      const tcs = d["tool_calls"];
+      if (tcs === undefined || tcs === null) continue;
+      if (!Array.isArray(tcs)) return null;
+      for (const tc of tcs) {
+        if (!isObj(tc) || !optInt(tc["index"]) || !optStr(tc["id"]) || !optStr(tc["type"])) return null;
+        const fn = tc["function"];
+        if (fn !== undefined && fn !== null && (!isObj(fn) || !optStr(fn["name"]) || !optStr(fn["arguments"]))) return null;
+      }
+    }
+  }
+  let usage: WireChunk["usage"] = undefined;
+  if (json["usage"] !== undefined) {
+    const u = wireUsage.safeParse(json["usage"]);
+    if (!u.success) return null;
+    usage = u.data;
+  }
+  return { ...(json as WireChunk), usage };
+}
 
 // ---- Mapping helpers -------------------------------------------------------------
 
@@ -246,10 +300,12 @@ export function resolveTimeouts(defaultMs: number, overrides: ProviderCallOption
 export class OpenAICompatibleProvider implements LLMProvider {
   readonly id: string;
   readonly kind: string = "openai-compatible";
-  protected readonly cfg: Required<Omit<OpenAICompatibleConfig, "headers" | "fetchImpl">> & {
+  protected readonly cfg: Required<Omit<OpenAICompatibleConfig, "headers" | "fetchImpl" | "limits">> & {
     headers: Record<string, string>;
   };
   private readonly fetchImpl: typeof fetch;
+  /** Null when no limits are configured. */
+  readonly limiter: ProviderLimiter | null;
 
   constructor(cfg: OpenAICompatibleConfig) {
     this.id = cfg.id;
@@ -261,8 +317,62 @@ export class OpenAICompatibleProvider implements LLMProvider {
       supportsStreamUsage: cfg.supportsStreamUsage ?? true,
       maxTokensField: cfg.maxTokensField ?? "max_tokens",
       headers: cfg.headers ?? {},
+      rateLimitScope: cfg.rateLimitScope ?? "key",
     };
     this.fetchImpl = cfg.fetchImpl ?? fetch;
+    const limiter = cfg.limits ? new ProviderLimiter(cfg.limits) : null;
+    this.limiter = limiter?.enabled ? limiter : null;
+  }
+
+  /**
+   * Wait for the provider limiter (if any). Runs before any upstream timer is armed, so
+   * queueing never counts against the provider's own time limits. A refused wait is a 429
+   * with Retry-After, the same contract as an upstream rate limit.
+   */
+  private async admit(signal: AbortSignal, req: NormalizedRequest): Promise<() => void> {
+    if (!this.limiter) return () => {};
+    this.refuseIfModelHeld(req);
+    try {
+      const release = await this.limiter.acquire(signal);
+      try {
+        // The model may have answered 429 while this call waited in the queue.
+        this.refuseIfModelHeld(req);
+      } catch (err) {
+        release();
+        throw err;
+      }
+      return release;
+    } catch (err) {
+      if (err instanceof ProviderError) throw err;
+      if (err instanceof LimiterRejected) {
+        throw new ProviderError({
+          kind: "rate_limit",
+          providerId: this.id,
+          // Routy's own queue for this provider: it holds every model of the provider.
+          rateLimitScope: "key",
+          retryAfterSeconds: err.retryAfterSeconds,
+          message: `Routy is holding requests to provider '${this.id}' to stay within its rate limit, and this one waited too long. Retry later.`,
+        });
+      }
+      throw new ProviderError({ kind: "cancelled", providerId: this.id, cause: err });
+    }
+  }
+
+  /**
+   * The model answered a per-model 429 with a Retry-After that has not passed yet: refuse
+   * without calling the upstream again (it would only answer 429 and spend a request of the
+   * provider's rate budget), so routing falls back to a sibling right away.
+   */
+  private refuseIfModelHeld(req: NormalizedRequest): void {
+    const held = this.limiter?.modelHoldSeconds(req.providerModelId) ?? 0;
+    if (held === 0) return;
+    throw new ProviderError({
+      kind: "rate_limit",
+      providerId: this.id,
+      rateLimitScope: "model",
+      retryAfterSeconds: held,
+      message: `The upstream provider is rate limiting model '${req.providerModelId}'. Retry later.`,
+    });
   }
 
   /** Build the upstream request body. Exposed for contract tests. */
@@ -309,6 +419,15 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 
   async generate(req: NormalizedRequest, opts: ProviderCallOptions): Promise<NormalizedResponse> {
+    const release = await this.admit(opts.signal, req);
+    try {
+      return await this.generateAdmitted(req, opts);
+    } finally {
+      release();
+    }
+  }
+
+  private async generateAdmitted(req: NormalizedRequest, opts: ProviderCallOptions): Promise<NormalizedResponse> {
     const { totalMs } = resolveTimeouts(this.cfg.timeoutMs, opts.timeouts);
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(new UpstreamTimeout("total", totalMs)), totalMs);
@@ -362,6 +481,16 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 
   async *stream(req: NormalizedRequest, opts: ProviderCallOptions): AsyncGenerator<NormalizedStreamEvent> {
+    // The slot is held until the stream ends (or the consumer stops reading).
+    const release = await this.admit(opts.signal, req);
+    try {
+      yield* this.streamAdmitted(req, opts);
+    } finally {
+      release();
+    }
+  }
+
+  private async *streamAdmitted(req: NormalizedRequest, opts: ProviderCallOptions): AsyncGenerator<NormalizedStreamEvent> {
     const limits = resolveTimeouts(this.cfg.timeoutMs, opts.timeouts);
     const idle = new AbortController();
     let timer: NodeJS.Timeout | undefined;
@@ -373,7 +502,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
     let status: number | null = null;
     // A per-model firstByteMs is one deadline for the response headers and the first body
     // chunk. Without one, the headers and the first chunk each get the default limit, as
-    // before. After the first chunk, each chunk re-arms the idle-gap deadline.
+    // before. After the first chunk, the idle limit runs only around each upstream read; a
+    // client that stops reading is bounded by the route's SseWriter stall limit instead.
     arm("first_byte", limits.firstByteMs);
     try {
       const res = await this.post(req, true, signal);
@@ -401,11 +531,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
         } catch {
           throw new ProviderError({ kind: "bad_response", providerId: this.id, upstreamStatus: status, message: "Upstream sent a malformed stream chunk." });
         }
-        const parsed = wireChunk.safeParse(json);
-        if (!parsed.success) {
+        const chunk = parseWireChunk(json);
+        if (!chunk) {
           throw new ProviderError({ kind: "bad_response", providerId: this.id, upstreamStatus: status, message: "Upstream sent a stream chunk with an unexpected shape." });
         }
-        const chunk = parsed.data;
         if (chunk.error !== undefined && chunk.error !== null) {
           const msg = extractUpstreamMessage(JSON.stringify({ error: chunk.error }));
           throw new ProviderError({
@@ -442,13 +571,25 @@ export class OpenAICompatibleProvider implements LLMProvider {
         // "start" is held back until the first body chunk arrives: the caller commits the
         // response to the client on the first event, so a first-byte timeout (late headers
         // or headers but no body) must happen before it, while fallback is still possible.
+        //
+        // Timers run only while waiting on the upstream (reader.read()), never while this
+        // generator is suspended in a yield: the consumer may be waiting on a slow client
+        // (socket backpressure), and that time must not count as an upstream stall.
         let firstRead: Awaited<ReturnType<typeof reader.read>> | undefined = await reader.read();
+        clearTimeout(timer);
         yield { type: "start", upstreamStatus: res.status };
         while (!sawDone) {
-          const { value, done } = firstRead ?? (await reader.read());
-          firstRead = undefined;
+          let chunk: Awaited<ReturnType<typeof reader.read>>;
+          if (firstRead) {
+            chunk = firstRead;
+            firstRead = undefined;
+          } else {
+            arm("idle", limits.idleMs);
+            chunk = await reader.read();
+            clearTimeout(timer);
+          }
+          const { value, done } = chunk;
           if (done) break;
-          arm("idle", limits.idleMs);
           for (const ev of parser.push(decoder.decode(value, { stream: true }))) {
             yield* handle(ev.data);
             if (sawDone) break;
@@ -515,6 +656,11 @@ export class OpenAICompatibleProvider implements LLMProvider {
     const upstreamMsg = extractUpstreamMessage(body);
     const kind = this.classifyStatus(res.status);
     const base = { providerId: this.id, upstreamStatus: res.status, retryAfterSeconds: retryAfterSeconds(res.headers) };
+    if (kind === "rate_limit") {
+      // A per-model limit holds only that model; the provider's other models keep running.
+      this.limiter?.noteRateLimited(base.retryAfterSeconds, this.cfg.rateLimitScope === "model" ? req.providerModelId : undefined);
+      return new ProviderError({ ...base, kind, rateLimitScope: this.cfg.rateLimitScope });
+    }
     switch (kind) {
       case "invalid_request":
         // Upstream validation messages describe the client's request (e.g. context

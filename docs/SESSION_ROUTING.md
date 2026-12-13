@@ -10,7 +10,7 @@ The first source that is present wins:
 |---|---|---|
 | 1 | `routing.session_id` in the request body | `routy_body` |
 | 2 | `X-Routy-Session-ID` header | `routy_header` |
-| 3 | An allowlisted client header (`routing.json` → `session.clientHeaders`, default `["x-opencode-session-id"]`) | `client_header:<name>` |
+| 3 | An allowlisted client header (`routing.json` → `session.clientHeaders`, default `["x-opencode-session-id", "x-session-affinity", "x-session-id"]`) | `client_header:<name>` |
 | 4 | None of the above | no session: request-level routing, unchanged from Phase 2 |
 
 - Ids must match `^[A-Za-z0-9._:-]{1,128}$`.
@@ -18,7 +18,7 @@ The first source that is present wins:
 - An invalid **client header** is ignored, so a client quirk never fails inference.
 - Routy never builds a session id from prompt content.
 
-**OpenCode.** OpenCode 2.2.6 sends `x-opencode-session-id`, which stays the same across a conversation's agent turns (verified live). Its background title request carries the same id but has no tools. With `session.anchorRequiresTools` (default `true`), only a request that carries tools can set the session's first model. Side requests before that point are routed per request (action `no_anchor`).
+**OpenCode.** OpenCode 2.x (2.2.6, 2.4.5) and 1.19.x (1.19.6) send `x-opencode-session-id`, which stays the same across a conversation's agent turns (verified live: `routing_sessions.source` is `client_header:x-opencode-session-id`). OpenCode 1.18.x (checked with 1.18.18) sends no `x-opencode-session-id` to a provider that is not its own: it sends the session id as `x-session-affinity` and `X-Session-Id`. All three are in the default allowlist, so an unmodified OpenCode install of any of these versions gets session routing with no extra header. One caveat: OpenCode fills `x-session-affinity` and `X-Session-Id` with `parentID ?? fork.sessionID ?? id` (read from the OpenCode 2.4.5 binary). A **subagent's** requests carry its **parent's** id there, so without `x-opencode-session-id` they join the parent's Routy session and share its preferred model and its failure, latency and phase history. OpenCode 2.x and 1.19.x also send `x-opencode-session-id` (the session's own id), which is first in the allowlist, so there every subagent is a session of its own. Before R-38 every 1.18.x turn was routed per request (`session_id` NULL in `routing_decisions`). Its background title request carries the same id but has no tools. With `session.anchorRequiresTools` (default `true`), only a request that carries tools can set the session's first model. Side requests before that point are routed per request (action `no_anchor`).
 
 ### Request fields
 
@@ -62,9 +62,10 @@ Affinity runs **after** hard constraints and the strategy ranking, and only re-o
 
 | Trigger | Condition (defaults) |
 |---|---|
-| `repeated_failures` | ≥ 2 consecutive failed requests of the current model **in this session**. Client disconnects are not failures. |
-| `latency_exceeded` | ≥ 2 turns above `max_latency_ms` (request) or `session.switching.maxTurnLatencyMs`, **and** an eligible alternative is estimated faster |
+| `repeated_failures` | ≥ 2 consecutive failed requests of the current model **in this session**. The target is preferably a model that has not failed before responding in the recent window (see *Failures before responding*). Client disconnects aren't failures, and neither is a 429 that limits the provider's whole key (`rateLimitScope: key`). A per-model 429 counts (see ROUTING_ARCHITECTURE, *Rate limits*). |
+| `latency_exceeded` | The last ≥ 2 turns **since the model became current** above the limit, **and** an eligible alternative is estimated faster **for the same expected output** (its estimate is rescaled to the current model's expected output tokens with its own decode rate). The limit is `max_latency_ms` (request), else `session.switching.maxTurnLatencyMs`, both on the whole turn; else a relative limit of `relativeTurnLatencyFactor` (2) × the model's own history, at least `relativeTurnLatencyFloorMs` (10 s) so short noisy turns never trigger it (none while it only has the config fallback; `0` disables). The relative limit judges what the turn says about the model, not how much it wrote (R-53): when the model has a measured decode rate and the turns reported their output tokens, a turn's time **beyond decoding its output at that rate** is compared with the factor × the model's own time to first token; otherwise the whole turn is compared with the factor × its typical turn. A turn that writes a 2,000-token file at the model's usual 50 tokens/s takes 40 s and is not a breach |
 | `quality_advantage` | The strategy's best alternative beats the current model by more than the margin, after ≥ 2 turns on the current model and ≥ 3 turns since the last switch |
+| `provisional_anchor` | Within `provisionalAnchorTurns` (3) requests of the first anchor, and before the session's first switch, the complexity level has risen above the anchor's: the session re-anchors on the strategy's choice, with **no dwell or margin**. At most once. The anchor is taken from the prompt's wording on turn 1, before the agent has read anything; a short prompt that points at a spec scores low there (R-50). `0` disables |
 
   Otherwise the action is `retain`, with reason `strategy_agrees` or `retain_hysteresis`; the advantage and threshold are recorded.
 
@@ -80,7 +81,12 @@ Hysteresis comes from three mechanisms:
 2. **Minimum dwell:** 2 turns on a model before a non-forced switch.
 3. **Cooldown:** 3 turns after a switch.
 
-The margin is halved (`phaseChangeMarginFactor` 0.5) when the task phase changes with heuristic confidence ≥ 0.5, or when complexity jumps by ≥ 2 levels against the complexity at which the model was chosen.
+The margin is halved (`phaseChangeMarginFactor` 0.5) when the task phase changes, or when complexity jumps by ≥ 2 levels against the complexity at which the model was chosen. A phase change counts only when (R-51):
+
+- the new phase has heuristic confidence ≥ 0.5 (`phaseChangeMinConfidence`) and has **held for 2 turns** in a row, this request included (`phaseChangeMinTurns`). It then reduces the margin on that one turn;
+- it is not a move **inside the agent loop** (`code_analysis`, `implementation`, `testing`, `debugging`), where an agent reads, edits, tests and fixes code (`ignoreAgentLoopPhaseChanges`, default `true`). Moves into or out of the loop (`planning → implementation`, `testing → completion`, into `review`) count.
+
+Before R-51, every confident change counted. In the 2026-12-11 field test the phase label changed on 70% of agent turns (138 of 198 in report B), so the margin was halved most of the time and switches passed at an advantage of 0.148 against a designed margin of 0.15. `phaseChangeMinTurns: 1` and `ignoreAgentLoopPhaseChanges: false` restore the earlier rule.
 
 These values were set from first principles before any v2 benchmark run, and were not tuned on holdout data:
 - In balanced utility units, 0.15 is about the gap between neighbouring tiers. Smaller gaps are within the noise of the rolling latency and quality estimates.
@@ -107,6 +113,29 @@ A streamed turn can fail after output has reached the client: the upstream stall
 - If there is no such model, the current model is kept (`retain`, reason `mid_stream_failure_no_alternative`).
 - In adaptive mode, a model that failed mid-stream within the recent window is never a `quality_advantage` target.
 - The rule is a boolean (`session.switching.switchOnMidStreamFailure`, default `true`).
+
+### A session is one task (R-52)
+
+Agents compact long conversations: OpenCode summarises the context and continues from the summary. Before R-52 the session was then classified as a different task. In the 2026-12-11 field test, after a compaction at 111,622 input tokens, the category changed from `code_generation` to `tool_orchestration` and complexity fell from very_high (6) to medium (3) for the remaining 60 requests. The quality source changed from `benchmark_dev_category` to `benchmark_dev_overall`, and that alone made a `quality_advantage` switch.
+
+The session keeps its task in `affinity_state` (no migration):
+
+- **Category:** taken from the session's first agent turn. Every request in the session estimates quality for this category, so the quality source (benchmark category or overall) stays the same for the whole session, side requests included.
+- **Peak complexity:** the highest complexity the session's agent turns have reached. An agent turn that alone scores lower keeps the peak, so a task does not get easier because the conversation was compacted or the agent moved on to running tests.
+- **Compaction:** an agent turn whose estimated input is below half the largest provider-reported input of the recent turns, after a summarization turn (the compaction call), is a compaction (`compactedAt`). From then on, agent turns keep the session's category.
+
+Decisions say what was kept (`sessionTask` and the reasons: "context compaction detected", "kept the task's category …", "kept the task's peak complexity …"). Nothing changes with affinity `disabled`.
+
+### Failures before responding (R-48)
+
+A model can also fail **before** responding: a first-byte timeout, a 5xx, a network error, or a 429 that limits only that model. Fallback serves the turn from the next-ranked model, and the session remembers what happened. Before R-48 it didn't: in the 2026-12-11 field test, a hard session switched back to a model within 2–5 requests of each of its seven 429s, changing models 20 times in 121 requests.
+
+- **Recorded on the turn.** The turn lists its `failedAttempts` (model, error code and kind, `latencyMs`, the 429's scope). A turn that failed outright before responding counts too. Client disconnects, key-wide 429s (`rateLimitScope: key`) and mid-stream failures are not counted here.
+- **No switch back for the window.** In adaptive mode, a model with such a failure in the recent window (`recentWindow`, 8 turns) is never a `latency_exceeded` or `quality_advantage` target, the same rule that applies to cut-off and mid-stream-failed models. `repeated_failures` still leaves a failing current model, preferring a target that has not failed too.
+- **A single 429 keeps the preferred model.** When the preferred model's only failure in a request is a per-model 429, and it has no other pre-response failure in the recent window, the fallback serves the turn but does not become preferred: `forced_switch`, reason `fallback:provider_rate_limited: … stays preferred (first failure in the recent window)`. A repeated failure, or any other kind (a timeout, a 5xx), makes the executed model preferred, as before. So one 429 causes at most one model change.
+- **Retry-After holds the model.** A per-model 429 with `Retry-After` holds that model until it ends. While the preferred model is held, each turn goes to the best other model without calling it: `forced_switch`, reason `preferred_rate_limited`, not committed. The preferred model is used again once the hold ends. This applies in strict mode too.
+- **The overridden switch stays visible.** When a fallback overrides a switch the decision had just made, `session_reason` names it (`overrode switch (quality_advantage) a -> b`).
+- The rule is a boolean (`session.switching.avoidFailedModels`, default `true`). `false` restores the earlier behaviour.
 
 ### Interaction with fallback
 
@@ -136,7 +165,7 @@ The output is `{phase, confidence, confidenceKind: "heuristic", explanation, sig
 ## Persistence
 
 Migration `0003_routing_sessions` is additive only. It adds:
-- **`routing_sessions`**: one row per session id. It holds lifecycle, generation, the initial routing settings, the current strategy and affinity, the current model, provider and phase, aggregate counters (requests, switches, errors, fallbacks, tool calls, tokens, latency), `model_history` (up to 50 segments), `recent` (a ring buffer of structured turns) and `version`.
+- **`routing_sessions`**: one row per session id. It holds lifecycle, generation, the initial routing settings, the current strategy and affinity, the current model, provider and phase, aggregate counters (requests, switches, errors, fallbacks, tool calls, tokens, latency), `model_history` (up to 50 segments), `recent` (a ring buffer of structured turns) and `version`. A turn's `latencyMs` is the served attempt's own time, and `failedAttempts` lists the attempts that failed before it (model, error code and kind, `latencyMs`), so a timeout stays with the model that timed out (R-47). `total_latency_ms` adds what the client waited.
 - **`inference_requests.session_id`**
 - **`routing_decisions`** columns: `session_id`, `session_action`, `session_reason`, `task_phase`, `task_phase_confidence`, `session_context` (counts and ids only).
 
@@ -154,6 +183,7 @@ Routy stores no prompts, completions or tool output.
 - `SessionManager` keeps an LRU cache (read-through, write-behind).
 - A cache miss is one indexed read, bounded by `lookupTimeoutMs` (50 ms). Concurrent misses for one id share that read.
 - Snapshots are saved through a per-session serialized queue with a version guard, so an older snapshot never overwrites a newer one.
+- After a session's first save in the process, a save is an in-place `UPDATE` that rewrites a JSONB column (`model_history`, `recent`, `affinity_state`, `initial_routing`, `task_metadata`) only when it changed. No index covers `last_activity_at` and the table has fillfactor 80, so most saves are HOT updates (migration `0006_write_amplification`).
 
 **Concurrency**
 - The session-aware part of routing (context, decide, commit) runs under a per-session lock, so concurrent requests of one session see each other's commits.
@@ -161,7 +191,7 @@ Routy stores no prompts, completions or tool output.
 - Twenty concurrent first requests of a new session produce one row, one preferred model and `request_count = 20` (tested).
 
 **When the store is unavailable**
-- A lookup error or timeout, an open circuit breaker (3 failures → 30 s), or a full cache (`maxActiveSessions`) all fall back to request-level routing with action `unavailable`.
+- A lookup error or timeout, an open circuit breaker (3 failures → 30 s), or a full cache all fall back to request-level routing with action `unavailable`. The cache only counts as full when `maxActiveSessions` sessions have a request in flight or a write pending: before refusing a new session, idle cached sessions (already persisted) are evicted, least recently used first, and reload from the store on their next request.
 - Write failures are logged and never fail a request.
 - On a cold PostgreSQL pool, the first connection can take longer than the 50 ms lookup budget (about 140 ms measured locally). That first request after startup is routed per request.
 
@@ -174,7 +204,7 @@ Routy stores no prompts, completions or tool output.
 | `GET /v1/analytics/sessions/summary?since&until` | Totals by status, average requests, duration and switches, failure rates, tokens, affinity, model, source and phase distributions. Monetary cost is not aggregated. |
 | `GET /v1/analytics/sessions?status&model&affinity&since&until&limit&cursor` | Keyset-paginated list (limit ≤ 100) |
 | `GET /v1/analytics/sessions/:sessionId` | Session state, model history, provider history, recent requests |
-| `GET /v1/analytics/sessions/:sessionId/decisions?limit&cursor` | The session's routing decisions in chronological order, with session action and reason, phase and context |
+| `GET /v1/analytics/sessions/:sessionId/decisions?limit&cursor` | The session's routing decisions in request order (`session_started_at`, then `session_request_number`, not insertion order: decisions are written asynchronously, and an id reused after its session row was deleted numbers from 1 again), with session action and reason, phase and context |
 | `POST /v1/routing/session/explain` | Chat body plus session id. Dry run: shows the session context, the affinity outcome, and what request-level routing would have picked. Changes nothing. |
 
 Without PostgreSQL, the analytics endpoints return `503 analytics_unavailable`.

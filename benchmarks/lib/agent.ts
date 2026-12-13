@@ -169,6 +169,8 @@ export interface AgentTurn {
   finishReason: string | null;
   toolCalls: string[];
   retries: number;
+  /** Retries of this turn after a pre-content 503/504/provider timeout (part of `retries`). */
+  infraRetries?: number;
   provider?: string | null;
   routingMode?: string | null;
   sessionAction?: string | null;
@@ -426,7 +428,13 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
   for (let i = 0; i < maxTurns; i++) {
     if (task.timeoutMs !== undefined && now() - started > task.timeoutMs) return done({ endedBy: "timeout", finalContent: "" });
     const offeredTools = opts.tools ?? AGENT_TOOLS;
-    const r: ChatResult = await client.chat({ ...requestBase, messages, tools: offeredTools, tool_choice: "auto", max_tokens: task.maxTokens }, opts.headers ?? {});
+    // Same-turn infra retries stop at the task's budget (performance.now() clock).
+    const deadline = task.timeoutMs !== undefined ? performance.now() + (task.timeoutMs - (now() - started)) : undefined;
+    const r: ChatResult = await client.chat(
+      { ...requestBase, messages, tools: offeredTools, tool_choice: "auto", max_tokens: task.maxTokens },
+      opts.headers ?? {},
+      deadline !== undefined ? { deadline } : {},
+    );
     // Before the conversation grows: the estimate is of the request that was actually sent.
     const estimate = estimateMissingUsage(r, messages, offeredTools);
     const turn: AgentTurn = {
@@ -440,6 +448,7 @@ export async function runAgent(client: RoutyClient, task: BenchTask, workspace: 
       finishReason: r.finishReason,
       toolCalls: r.toolCalls.map((c) => c.function.name),
       retries: r.retries,
+      ...(r.infraRetries ? { infraRetries: r.infraRetries } : {}),
       provider: r.provider,
       routingMode: r.routingMode,
       sessionAction: r.sessionAction,

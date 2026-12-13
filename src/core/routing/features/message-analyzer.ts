@@ -54,11 +54,30 @@ const REASONING_INSTR =
 const GENERAL_REASONING =
   /\b(?:why|explain|compare|trade-?offs?|pros and cons|analy[sz]e|evaluate|reasoning|implications?|difference between|how does|how do)\b/i;
 
-const SUBTASK_LIST_LINE = /^[ \t]*(?:\d{1,2}[.)]|[-*•])[ \t]+\S/gm;
+/**
+ * A follow-up step that checks or reports on the work rather than adding to it: "then run
+ * the tests", "finally verify they pass", "and report the result". Agents are always told
+ * to do this; it says nothing about how much work the task is (R-41).
+ */
+const FOLLOW_UP_STEP = String.raw`(?:run|re-?run|execute|verify|confirm|check|ensure|make sure|report|show|print|commit|push|test (?:it|them|that|this|everything))\b`;
+/**
+ * A list item is a subtask only when it is a work item: it starts with a verb that adds work
+ * ("Add tests", "3. Implement the parser"). Requirement bullets describe the same work and
+ * are not subtasks: "point is [x, y]", "Don't mutate the inputs", "Must be O(n)" (R-50). A
+ * list item that is only a follow-up step ("3. Run npm test") is not one either.
+ */
+const WORK_VERB = String.raw`(?:add|implement|write|create|build|design|develop|fix|update|refactor|remove|delete|rename|replace|move|extract|convert|migrate|port|introduce|split|merge|rewrite|document|generate|set up|configure|install|upgrade|integrate|wire|change|modify|make(?![ \t]+sure)|improve|optimi[sz]e|clean up|test|debug|parse|compute|deploy|read|review|investigate|analy[sz]e|reproduce|find|identify|locate|trace|profile|benchmark|measure|explore|plan|outline|draft|scaffold|enable|disable|expose|bump)`;
+const SUBTASK_LIST_LINE = new RegExp(
+  String.raw`^[ \t]*(?:\d{1,2}[.)]|[-*•])[ \t]+(?:\[[ xX]\][ \t]+)?(?:(?:then|and|also|finally)[ \t]+)?(?!${FOLLOW_UP_STEP})${WORK_VERB}\b`,
+  "gim",
+);
 // A connector that only introduces the answer format ("then end your reply with ANSWER: ...")
-// does not start another subtask.
-const SUBTASK_CONNECTOR =
-  /\b(?:then|also|additionally|finally|after that|and make sure|as well as)\b(?![ \t,]+(?:end|reply|respond|answer|return|output|format|give (?:your|the|a) (?:final )?answer))/gi;
+// or a follow-up step ("then run the tests") does not start another subtask. "and make sure"
+// is not a connector: it introduces a check or a constraint on the same work.
+const SUBTASK_CONNECTOR = new RegExp(
+  String.raw`\b(?:then|also|additionally|finally|after that|as well as)\b(?![ \t,]+(?:end|reply|respond|answer|return|output|format|give (?:your|the|a) (?:final )?answer|${FOLLOW_UP_STEP}))`,
+  "gi",
+);
 
 // Linear: one word character, a dot and a known extension; or a relative path prefix.
 const FILE_REF =
@@ -67,7 +86,12 @@ const FILE_REF =
 // A report of something going wrong. "error", "exception" and "fail" alone are not enough:
 // specifications use them too ("must throw an Error", "would fail if a behaviour broke").
 const DEBUGGING =
-  /\b(?:bugs?|buggy|broken|crash(?:es|ed|ing)?|debug(?:ging)?|stack ?trace|traceback|regression|not working|doesn'?t work|isn'?t working|wrong (?:output|outputs|result|results|answer|totals?|values?)|fix(?:es|ed|ing)?|fail(?:s|ed|ing)? (?:\w+ ){0,2}tests?|tests? (?:are|is) failing|TypeError|ReferenceError|SyntaxError|undefined is not|segfault|NullPointer\w*|off-by-one|(?:i|we) (?:get|got|am getting|are getting|see|keep getting) (?:an? |this |the )?(?:error|exception))\b/i;
+  /\b(?:bugs?|buggy|broken|crash(?:es|ed|ing)?|debug(?:ging)?|stack ?trace|traceback|regression|not working|doesn'?t work|isn'?t working|wrong (?:output|outputs|result|results|answer|totals?|values?)|fix(?:es|ed|ing)?|fail(?:s|ed|ing)? (?:\w+ ){0,2}tests?|tests? (?:are|is) failing|undefined is not|segfault|NullPointer\w*|off-by-one|(?:i|we) (?:get|got|am getting|are getting|see|keep getting) (?:an? |this |the )?(?:error|exception))\b/i;
+/** A JavaScript error name: a symptom when reported ("crashes with TypeError")... */
+const ERROR_NAME = /\b(?:TypeError|ReferenceError|SyntaxError)\b/;
+/** ...but a requirement when the code is to throw it ("throws a TypeError when text is not a string", R-50). */
+const SPEC_ERROR = /\b(?:throws?|throwing|thrown|raises?|raising|rejects?(?: with)?|rejecting(?: with)?) (?:an? |the )?`?(?:TypeError|ReferenceError|SyntaxError|RangeError|Error)\b/gi;
+const reportsError = (text: string) => DEBUGGING.test(text) || ERROR_NAME.test(text.replace(SPEC_ERROR, " "));
 /** The request asks for a change that repairs something (not just to find or explain it). */
 const FIX_REQUEST = /\b(?:fix(?:es|ed|ing)?|repair|patch|make (?:it|them|the (?:\w+ )?tests?) pass)\b/i;
 
@@ -93,6 +117,22 @@ const SUMMARIZE = /\b(?:summari[sz]e|summary|tl;?dr|key points|condense|main poi
 const EXTRACT = /\b(?:extract|parse|pull out|list all|find all|identify (?:all|the|every)|which (?:names|dates|emails|entities)|from (?:this|the following) (?:text|document|log))\b/i;
 const ADVANCED =
   /\b(?:concurren\w*|distributed|thread-safe|lock-free|race conditions?|deadlocks?|scal(?:able|ability|ing)|architect\w*|optimi[sz]\w*|performance|asynchronous|parallel\w*|transactions?|consensus|fault[- ]toleran\w*|multi-file|end-to-end|retries|backoff|caching strategy|security)\b/i;
+/** Advanced-topic terms in a text (the same signal as TaskTextSignals.advancedTopic). */
+export const mentionsAdvancedTopic = (text: string): boolean => ADVANCED.test(text);
+
+/**
+ * Documents an instruction points at ("according to the specification in README.md", "see
+ * docs/SPEC.md"): their lower-cased base names. Bounded.
+ */
+const DOC_REF = /(?:^|[\s`'"(\[])((?:[\w.-]+\/)*[\w.-]+\.(?:md|markdown|txt|rst|adoc))\b/gi;
+export function referencedDocuments(text: string): string[] {
+  const out = new Set<string>();
+  DOC_REF.lastIndex = 0;
+  for (let m = DOC_REF.exec(text), n = 0; m !== null && n < 16; m = DOC_REF.exec(text), n++) out.add(m[1]!.split("/").pop()!.toLowerCase());
+  DOC_REF.lastIndex = 0;
+  return [...out];
+}
+
 const QUESTION_START = /^[ \t]*(?:what|who|when|where|which|how|is|are|does|do|can|could|should|why)\b/i;
 
 function countMatches(re: RegExp, text: string, cap = 1_000): number {
@@ -144,6 +184,22 @@ export function instructionText(text: string): string {
   }
   return out + text.slice(pos);
 }
+
+/**
+ * A bare "go on" from the user (or an agent's synthetic continuation): no task of its own,
+ * so the task is still the one the conversation started with (R-41).
+ */
+const CONTINUATION = /^[ \t]*(?:continue|go on|proceed|keep going|carry on|go ahead|resume|next|ok(?:ay)?|yes)[ \t]*[.!]*[ \t]*$/i;
+export const isContinuation = (text: string): boolean => text.length <= 40 && CONTINUATION.test(text);
+
+/**
+ * A test run that reports failures: node:test / TAP ("# fail 3", "not ok 4"), jest and vitest
+ * ("FAIL src/x.test.ts", "Tests: 2 failed", "3 failed"), mocha ("2 failing"), spec reporters
+ * (✖, ✗) and assertion errors. Zero counts do not match.
+ */
+const TEST_FAILURES =
+  /(?:^|\n)[ \t]*(?:#[ \t]*fail[ \t]+[1-9]|not ok[ \t]+\d|FAIL\b|[✖✗×][ \t]+\S)|\b[1-9]\d*[ \t]+(?:failing|failed)\b|\bAssertionError\b/;
+export const reportsFailingTests = (text: string): boolean => TEST_FAILURES.test(text);
 
 export interface CodeSignals {
   codeBlockCount: number;
@@ -236,7 +292,7 @@ export function analyzeTaskText(text: string): TaskTextSignals {
     reasoningInstructions: REASONING_INSTR.test(text),
     subtaskCount,
     fileReferences: FILE_REF.test(text),
-    debuggingInstructions: DEBUGGING.test(text),
+    debuggingInstructions: reportsError(text),
     fixRequested: FIX_REQUEST.test(text),
     codeGenerationIntent: detectCodeGeneration(text),
     codeReviewIntent: CODE_REVIEW.test(text),

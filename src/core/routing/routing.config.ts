@@ -33,9 +33,18 @@ const complexityWeightsSchema = z
     perExtraSubtask: z.number().default(0.75),
     maxSubtaskContribution: z.number().default(3.0),
     toolsAvailable: z.number().default(1.0),
-    priorToolCalls: z.number().default(0.5),
+    /**
+     * Every agent turn after the first has prior tool calls, so this said nothing about the
+     * task: at 0.5 it took the field test's 3.0 tasks to exactly the high threshold on turn 2,
+     * and an easy task moved to the reasoning model on a signal every agent turn has (R-50).
+     * 0 by default; what the agent reads (conversation size, failing tests, a referenced spec)
+     * carries the task's difficulty instead.
+     */
+    priorToolCalls: z.number().default(0),
     structuredOutput: z.number().default(0.5),
     fileReferences: z.number().default(0.75),
+    /** The latest tool results report failing tests (R-41). */
+    toolOutputFailingTests: z.number().default(0.75),
     inputOver2kTokens: z.number().default(0.5),
     inputOver8kTokens: z.number().default(1.5),
     inputOver32kTokens: z.number().default(2.5),
@@ -47,8 +56,13 @@ const modelRoutingSchema = z
   .object({
     /** Provisional tier; maps to tierScores. A heuristic prior, not measured correctness. */
     tier: z.string().min(1).optional(),
-    /** Latency used until enough historical observations exist. */
+    /**
+     * Latency used until enough historical observations exist, for a small prompt: the
+     * prompt-size term (fallbackPerInputTokenMs x input tokens) is added to it.
+     */
     fallbackLatencyMs: z.number().positive().optional(),
+    /** Per-input-token time added to fallbackLatencyMs (prefill). Default: see defaultFallbackPerInputTokenMs. */
+    fallbackPerInputTokenMs: z.number().nonnegative().optional(),
     /**
      * Operator-declared relative cost per token (unitless, compared only between models),
      * for models without verified pricing. A declared proxy, never a price: the cheapest
@@ -85,9 +99,16 @@ const sessionConfigSchema = z
     /**
      * Client headers accepted as a session id after routing.session_id and
      * X-Routy-Session-ID, in order. Lower-case names. Only headers known to carry a
-     * stable per-conversation id belong here (OpenCode sends x-opencode-session-id).
+     * stable per-conversation id belong here:
+     * - x-opencode-session-id: OpenCode 2.x and 1.19.x (checked with 2.2.6, 2.4.5, 1.19.6);
+     * - x-session-affinity, x-session-id: OpenCode 1.18.x sends its session id only in these
+     *   two to a provider that is not its own (checked with 1.18.18). OpenCode fills them with
+     *   parentID ?? fork.sessionID ?? id, so a subagent shares its parent's session there.
      */
-    clientHeaders: z.array(z.string().regex(/^[a-z0-9-]{1,64}$/)).max(8).default(["x-opencode-session-id"]),
+    clientHeaders: z
+      .array(z.string().regex(/^[a-z0-9-]{1,64}$/))
+      .max(8)
+      .default(["x-opencode-session-id", "x-session-affinity", "x-session-id"]),
     defaultAffinity: z.enum(SESSION_AFFINITY_MODES).default("adaptive"),
     /**
      * Only a request that carries tool definitions (an agent turn) may set a
@@ -100,12 +121,24 @@ const sessionConfigSchema = z
     /** Bound on a session lookup that misses the in-process cache (DB read). */
     lookupTimeoutMs: z.number().int().positive().default(50),
     cacheMaxEntries: z.number().int().positive().default(10_000),
-    /** Beyond this many cached active sessions, new sessions are routed per request. */
+    /**
+     * Sessions held in memory at most. A new session first evicts idle cached ones (they are
+     * persisted); only when this many have a request in flight or a write pending is it
+     * routed per request (capacity).
+     */
     maxActiveSessions: z.number().int().positive().default(10_000),
     sweepIntervalMs: z.number().int().nonnegative().default(60_000),
+    /** Sessions that ended more than this many days ago are deleted (by the sweeper, about once per cleanupIntervalMs). */
     retentionDays: z.number().int().positive().default(30),
+    cleanupIntervalMs: z.number().int().positive().default(24 * 3_600_000),
     /** Turns kept in the per-session ring buffer (structured telemetry only). */
     recentWindow: z.number().int().min(2).max(50).default(8),
+    /**
+     * Once the session has this many recent turns with provider-reported output tokens,
+     * their average is the expected output length for its next request (before model x
+     * category history and the category default). 0 disables.
+     */
+    outputPriorMinTurns: z.number().int().nonnegative().default(3),
     /** After this many consecutive store failures, skip store reads for breakerCooldownMs. */
     breakerFailures: z.number().int().positive().default(3),
     breakerCooldownMs: z.number().int().nonnegative().default(30_000),
@@ -145,16 +178,59 @@ const sessionConfigSchema = z
          * inside the response, so this is what makes the client's retry land elsewhere.
          */
         switchOnMidStreamFailure: z.boolean().default(true),
+        /**
+         * Remember pre-response failures in the session (R-48). A model that failed before
+         * responding (first-byte timeout, 5xx, network error, per-model 429) in the recent
+         * window is no adaptive switch target (latency_exceeded, quality_advantage), the same
+         * rule cut-off and mid-stream-failed models follow. A model held by a per-model 429's
+         * Retry-After is not routed to until the hold ends, even when it is the preferred
+         * model: that turn goes to another model and the preferred model is kept. Boolean on
+         * purpose: no tuned threshold.
+         */
+        avoidFailedModels: z.boolean().default(true),
         /** Consecutive turns above the latency limit that justify switching (adaptive). */
         latencyBreachTurns: z.number().int().positive().default(2),
         /** Session-level per-turn latency limit; the request's max_latency_ms takes precedence. */
         maxTurnLatencyMs: z.number().int().positive().optional(),
+        /**
+         * Without an absolute limit (request max_latency_ms or maxTurnLatencyMs), a turn
+         * breaches when it takes more than this many times the current model's expected
+         * latency from its own history (not from the config fallback). 0 disables.
+         */
+        relativeTurnLatencyFactor: z.number().nonnegative().default(2),
+        /**
+         * The relative limit is never below this: turns that are a few seconds long vary by
+         * more than 2x on their own, and that noise must not switch models.
+         */
+        relativeTurnLatencyFloorMs: z.number().int().nonnegative().default(10_000),
+        /**
+         * The session's first anchor is provisional for this many requests (R-50). It is taken
+         * on turn 1 from the prompt's wording, before the agent has read the workspace; if the
+         * task's complexity level has risen above the anchor's by then (a spec read, a large
+         * conversation), the session re-anchors once on the strategy's choice, with no dwell
+         * or margin (action switch, reason provisional_anchor). Only before the session's
+         * first switch. 0 disables.
+         */
+        provisionalAnchorTurns: z.number().int().nonnegative().default(3),
         /** A complexity change of at least this many levels counts as a task change. */
         complexityJumpLevels: z.number().int().positive().default(2),
         /** Margin multiplier when the task phase or complexity changes meaningfully. */
         phaseChangeMarginFactor: z.number().min(0).max(1).default(0.5),
         /** Minimum heuristic phase confidence for a phase change to count. */
         phaseChangeMinConfidence: z.number().min(0).max(1).default(0.5),
+        /**
+         * A phase change counts (reduces the margin) only once the new phase has held for this
+         * many turns in a row, this request included (R-51): the phase label changed on 70% of
+         * agent turns, so without it the margin was halved most of the time. 1 = any change.
+         */
+        phaseChangeMinTurns: z.number().int().min(1).max(8).default(2),
+        /**
+         * Moves between the agent loop's phases (code_analysis, implementation, testing,
+         * debugging) are not task changes: an agent reads, edits, tests and fixes in a loop.
+         * Only transitions in or out of the loop (planning -> implementation, testing ->
+         * completion, review ...) reduce the margin (R-51).
+         */
+        ignoreAgentLoopPhaseChanges: z.boolean().default(true),
       })
       .strict()
       .prefault({}),
@@ -241,6 +317,24 @@ export const routingConfigSchema = z
          * max_tokens is never changed.
          */
         onTruncation: z.boolean().default(true),
+        /**
+         * Streaming agent turns (the request carries tools) while another model can still be
+         * tried: reasoning deltas are held back, not sent, until the first content or
+         * tool-call delta, so a stall or a reasoning-only cut-off before that point can still
+         * fall back (R-40). A reply that has only reasoned for this long is abandoned and the
+         * next model tried: a per-turn cap on reasoning without output. 0 sends reasoning at
+         * once, as before (no hold, no cap).
+         */
+        reasoningHoldMs: z.number().int().nonnegative().default(120_000),
+        /**
+         * Automatic routing, agent turns (R-54): a reply that writes its tool call as text (tool-call
+         * markup in the content, no structured tool call) is discarded and the next ranked model
+         * tried, within maxAttempts, while nothing has reached the client: a non-streaming reply,
+         * or a streamed one while its start is still held (reasoningHoldMs > 0: content that
+         * starts with tool-call markup is held to the end of the reply). Otherwise it is served
+         * and recorded as a failed turn.
+         */
+        onTextToolCall: z.boolean().default(true),
       })
       .strict()
       .prefault({}),
@@ -320,18 +414,40 @@ export const routingConfigSchema = z
 
     stats: z
       .object({
+        /** Long window: output-length priors and cut-off rates. */
         windowHours: z.number().positive().default(24 * 7),
+        /**
+         * Recent window: success rate and latency. Short, so a failure in the last hour
+         * moves routing within minutes and an old outage stops counting after a few hours.
+         */
+        recentWindowHours: z.number().positive().default(6),
+        /** How often the recent part is recomputed (Postgres). */
         refreshMs: z.number().int().positive().default(60_000),
+        /** How often the long-window part is recomputed (Postgres). */
+        longRefreshMs: z.number().int().positive().default(900_000),
         minSamples: z.number().int().positive().default(5),
         inMemoryWindowSize: z.number().int().positive().default(500),
+        /** TELEMETRY_SINK=log: rebuild the in-memory stats snapshot at most this often (0 = after every change). */
+        inMemoryRebuildMs: z.number().int().nonnegative().default(1_000),
       })
       .strict()
       .prefault({}),
 
     health: z
       .object({
-        /** A down model is excluded for this long after its last failure, then half-open. */
+        /**
+         * A down model is excluded for this long after its last failure, then half-open: one
+         * probe request at a time. Each failed probe doubles the cooldown, up to maxCooldownMs.
+         */
         cooldownMs: z.number().int().nonnegative().default(30_000),
+        maxCooldownMs: z.number().int().nonnegative().default(300_000),
+        /** A probe claim that has not been resolved by an outcome within this long lapses. */
+        probeTimeoutMs: z.number().int().positive().default(180_000),
+        /**
+         * A model whose recent success rate (stats.minSamples or more calls) is below this
+         * is excluded while a model above it is eligible. 0 disables the floor.
+         */
+        minSuccessRate: z.number().min(0).max(1).default(0.5),
         degradedLatencyFactor: z.number().min(1).default(1.25),
         downLatencyFactor: z.number().min(1).default(2.0),
       })
@@ -339,6 +455,15 @@ export const routingConfigSchema = z
       .prefault({}),
 
     defaultFallbackLatencyMs: z.number().positive().default(8_000),
+    /**
+     * Prefill time per input token added to a model's configured fallback latency, so an
+     * estimate without history grows with the prompt like a measured one does (R-39). Used
+     * when the model sets no fallbackPerInputTokenMs and no model with history has a
+     * prompt-size fit (otherwise the median of the measured slopes is used). 0.1 ms/token:
+     * the 2026-12-06 OpenCode validation on NIM averaged 2.2 s to first token at about
+     * 17.6K input tokens.
+     */
+    defaultFallbackPerInputTokenMs: z.number().nonnegative().default(0.1),
     models: z.record(z.string(), modelRoutingSchema).default({}),
 
     // ---- Phase 3: session-aware routing ----

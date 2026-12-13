@@ -142,7 +142,7 @@ describe("executeWithFallback with rejectResult", () => {
     expect(out.result).toBe("ok");
     expect(out.model.id).toBe("b");
     expect(calls).toEqual(["a", "b"]);
-    expect(out.chain).toEqual([{ fromModel: "a", toModel: "b", ...cutOff }]);
+    expect(out.chain).toEqual([{ fromModel: "a", toModel: "b", ...cutOff, latencyMs: expect.any(Number) }]);
   });
 
   it("serves a rejected result as is after the last model, when disabled, or when the client left", async () => {

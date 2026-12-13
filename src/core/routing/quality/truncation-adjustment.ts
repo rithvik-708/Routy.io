@@ -1,10 +1,11 @@
 import type { QualityEstimate, TaskCategory } from "../routing.types.js";
-import { outputKey, type RoutingStatsSnapshot, type TruncationStats } from "../stats/routing-stats.js";
+import { outputKey, unusableRate, type RoutingStatsSnapshot, type TruncationStats } from "../stats/routing-stats.js";
 
 /**
- * Scales a quality estimate by (1 - cut-off rate) of the model's recent agent turns.
- * A reply cut off at the token limit is not a usable answer, so a model that is often
- * cut off is, for routing purposes, that much less likely to produce one.
+ * Scales a quality estimate by (1 - unusable rate) of the model's recent agent turns: replies
+ * cut off at the token limit, and tool calls written as text (R-54). Neither is a usable
+ * answer, so a model that often produces one is, for routing purposes, that much less likely
+ * to produce a usable one.
  *
  * Rate used, with explicit backoff:
  *   1. the model's rate for the request's task category, if it has >= minSamples samples
@@ -20,10 +21,11 @@ export function applyTruncationAdjustment(
   if (!estimate || !input.enabled) return estimate;
   const picked = pickRate(input);
   if (!picked) return estimate;
+  const rate = unusableRate(picked.stats);
   return {
     ...estimate,
-    score: round3(estimate.score * (1 - picked.stats.rate)),
-    truncation: { rawScore: estimate.score, rate: round3(picked.stats.rate), sampleCount: picked.stats.sampleCount, scope: picked.scope },
+    score: round3(estimate.score * (1 - rate)),
+    truncation: { rawScore: estimate.score, rate: round3(rate), sampleCount: picked.stats.sampleCount, scope: picked.scope },
   };
 }
 

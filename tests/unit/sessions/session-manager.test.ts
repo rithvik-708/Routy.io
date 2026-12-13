@@ -77,6 +77,37 @@ describe("session id resolution", () => {
     expect(resolveSessionRef({ bodySessionId: undefined, headers: { "x-opencode-session-id": "has space" }, clientHeaders, onIgnored: (h) => ignored.push(h) })).toBeNull();
     expect(ignored).toEqual(["x-opencode-session-id"]);
   });
+
+  it("accepts OpenCode 1.x and 2.x session headers by default (R-38)", () => {
+    const defaults = parseRoutingConfig({}).session.clientHeaders;
+    expect(defaults).toEqual(["x-opencode-session-id", "x-session-affinity", "x-session-id"]);
+    // Each header is picked up on its own.
+    for (const name of defaults) {
+      expect(resolveSessionRef({ bodySessionId: undefined, headers: { [name]: "ses_oc1" }, clientHeaders: defaults })).toEqual({
+        id: "ses_oc1",
+        source: `client_header:${name}`,
+      });
+    }
+    // OpenCode 1.18 sends both 1.x headers: the first allowlisted one names the source.
+    expect(
+      resolveSessionRef({ bodySessionId: undefined, headers: { "x-session-id": "ses_1", "x-session-affinity": "ses_1" }, clientHeaders: defaults }),
+    ).toEqual({ id: "ses_1", source: "client_header:x-session-affinity" });
+    // A malformed first header does not hide a valid later one.
+    const ignored: string[] = [];
+    expect(
+      resolveSessionRef({
+        bodySessionId: undefined,
+        headers: { "x-session-affinity": "bad value!", "x-session-id": "ses_2" },
+        clientHeaders: defaults,
+        onIgnored: (h) => ignored.push(h),
+      }),
+    ).toEqual({ id: "ses_2", source: "client_header:x-session-id" });
+    expect(ignored).toEqual(["x-session-affinity"]);
+    // The explicit Routy header still wins over client headers.
+    expect(
+      resolveSessionRef({ bodySessionId: undefined, headers: { "x-routy-session-id": "mine", "x-session-affinity": "theirs" }, clientHeaders: defaults }),
+    ).toEqual({ id: "mine", source: "routy_header" });
+  });
 });
 
 describe("SessionManager lifecycle", () => {
@@ -162,6 +193,65 @@ describe("SessionManager lifecycle", () => {
     clock.t += 40 * 86_400_000;
     expect(await mgr.cleanup(30)).toBe(1);
     expect(store.rows.size).toBe(0);
+  });
+
+  it("evicts idle sessions instead of refusing a new one at capacity (R-36)", async () => {
+    const { mgr, store } = manager({ config: { maxActiveSessions: 3, cacheMaxEntries: 3 } });
+    for (const id of ["s1", "s2", "s3"]) {
+      const b = await mgr.begin(ref(id), begin);
+      if (!b.ok) throw new Error("expected ok");
+      mgr.recordTurn(b.lease, turn());
+    }
+    await mgr.flush();
+    const r = await mgr.begin(ref("s4"), begin);
+    expect(r.ok).toBe(true);
+    expect(mgr.cachedSessions).toBe(3);
+    // The evicted session (least recently used) was persisted and reloads on its next request.
+    expect(store.rows.has("s1")).toBe(true);
+    const again = await mgr.begin(ref("s1"), begin);
+    if (!again.ok) throw new Error("expected ok");
+    expect(again.lease.state.requestCount).toBe(2);
+  });
+
+  it("bounds the capacity eviction scan, refusing when the first entries are all busy (R-36)", async () => {
+    const { mgr } = manager({ config: { maxActiveSessions: 300, cacheMaxEntries: 300 } });
+    for (let i = 0; i < 299; i++) expect((await mgr.begin(ref(`busy${i}`), begin)).ok).toBe(true); // in flight
+    const idle = await mgr.begin(ref("idle"), begin);
+    if (!idle.ok) throw new Error("expected ok");
+    mgr.recordTurn(idle.lease, turn());
+    await mgr.flush();
+    // The only idle session is entry 300, past the 256 visited: refused without a full scan.
+    expect(await mgr.begin(ref("new"), begin)).toMatchObject({ ok: false, reason: "capacity" });
+  });
+
+  it("still refuses when every cached session is in use (R-36)", async () => {
+    const { mgr } = manager({ config: { maxActiveSessions: 2, cacheMaxEntries: 2 } });
+    for (const id of ["busy1", "busy2"]) expect((await mgr.begin(ref(id), begin)).ok).toBe(true); // requests in flight
+    expect(await mgr.begin(ref("new"), begin)).toMatchObject({ ok: false, reason: "capacity" });
+  });
+
+  it("deletes ended sessions past retention from the sweeper, at most once per cleanup interval (D-18)", async () => {
+    const endedSession = async (mgr: SessionManager, clock: { t: number }, id: string) => {
+      const a = await mgr.begin(ref(id), begin);
+      if (!a.ok) throw new Error("expected ok");
+      mgr.recordTurn(a.lease, turn());
+      clock.t += 2_000;
+      await mgr.sweep(); // expires it (and runs the first cleanup, which finds nothing old enough)
+      await mgr.flush();
+    };
+
+    const daily = manager({ config: { idleTimeoutMs: 1_000, retentionDays: 30, cleanupIntervalMs: 86_400_000 } });
+    await endedSession(daily.mgr, daily.clock, "sess-1");
+    expect(daily.store.rows.get("sess-1")!.status).toBe("expired");
+    daily.clock.t += 31 * 86_400_000;
+    await daily.mgr.sweep();
+    expect(daily.store.rows.size).toBe(0);
+
+    const rare = manager({ config: { idleTimeoutMs: 1_000, retentionDays: 30, cleanupIntervalMs: 365 * 86_400_000 } });
+    await endedSession(rare.mgr, rare.clock, "sess-2");
+    rare.clock.t += 31 * 86_400_000;
+    await rare.mgr.sweep(); // past retention, but the last cleanup was less than an interval ago
+    expect(rare.store.rows.has("sess-2")).toBe(true);
   });
 
   it("does not count client disconnects as errors", async () => {
@@ -302,6 +392,23 @@ describe("cut-off turns in the session context", () => {
   it("a trailing client disconnect does not hide the cut-off", async () => {
     const { lease } = await session([turn({ truncated: true, toolCalls: 0 }), turn({ ok: false, disconnected: true, errorCode: "client_disconnected" })]);
     expect(buildSessionContext(lease, "adaptive").lastTurnTruncated).toBe(true);
+  });
+
+  it("averages output over the current model's own completed agent turns only", async () => {
+    const { lease } = await session([
+      turn({ outputTokens: 2_000 }),
+      turn({ outputTokens: 20, mode: "fixed", model: "m-small" }), // side request
+      turn({ outputTokens: 1_024, truncated: true, toolCalls: 0 }), // the client's cap, not the model's length
+      turn({ outputTokens: 300, model: "m-b" }), // another model
+      turn({ outputTokens: 4_000, ok: false, errorCode: "provider_timeout" }),
+      turn({ outputTokens: 3_000 }),
+    ]);
+    expect(buildSessionContext(lease, "adaptive")).toMatchObject({ avgOutputTokens: 2_500, outputSamples: 2 });
+  });
+
+  it("judges latency on the current model's successful turns only", async () => {
+    const { lease } = await session([turn({ latencyMs: 1_000 }), turn({ latencyMs: 60_000, ok: false, errorCode: "provider_timeout" }), turn({ latencyMs: 2_000 })]);
+    expect(buildSessionContext(lease, "adaptive").recentLatenciesCurrentMs).toEqual([1_000, 2_000]);
   });
 
   it("a cut-off on another model is not the current model's cut-off", async () => {

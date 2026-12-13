@@ -42,7 +42,7 @@ const logger = pino({ level: "silent" });
 const models = new ModelRegistry(loadModelsFile(join(REPO, "config/models.json")), (p) => p === "nvidia-nim");
 const cfg = loadRoutingConfigFile(join(REPO, "config/routing.json"));
 const quality = loadQualityScoresFile(join(REPO, "config/quality-scores.json"));
-const stats = new InMemoryRoutingStats(cfg.stats.inMemoryWindowSize, cfg.stats.windowHours);
+const stats = new InMemoryRoutingStats(cfg.stats.inMemoryWindowSize, cfg.stats.windowHours, { recentWindowHours: cfg.stats.recentWindowHours, minRebuildMs: cfg.stats.inMemoryRebuildMs });
 for (const m of models.listAll()) {
   const base = cfg.models[m.id]?.fallbackLatencyMs ?? cfg.defaultFallbackLatencyMs;
   for (let i = 0; i < 50; i++) {

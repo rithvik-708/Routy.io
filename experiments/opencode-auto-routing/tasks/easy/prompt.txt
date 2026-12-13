@@ -1,0 +1,1 @@
+Add a slugify(text) function to src/strings.js. It lowercases the text, trims it, replaces every run of characters that are not a-z or 0-9 with a single hyphen, and removes hyphens at the start and end. It throws a TypeError when text is not a string. Add tests for it in test/strings.test.js, then run the tests with npm test.

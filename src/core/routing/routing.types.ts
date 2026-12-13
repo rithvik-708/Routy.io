@@ -112,7 +112,28 @@ export interface AnalyzedRoutingRequest extends RoutingRequest {
     requirements: CapabilityRequirements;
     /** Phase 3: agent task phase (heuristic) and its configured quality multiplier. */
     phase?: TaskPhaseResult & { qualityMultiplier: number };
+    /** What the session's task changed in this analysis (R-52); absent outside a session. */
+    sessionTask?: SessionTaskAdjustment;
   };
+}
+
+/**
+ * R-52: how the session's task shaped this request's analysis. An agent turn keeps the session's
+ * peak complexity when it alone scores lower, and after a context compaction keeps the session's
+ * category; every request in the session estimates quality for the session's category, so the
+ * quality source (category or overall) stays the same.
+ */
+export interface SessionTaskAdjustment {
+  /** The category quality is estimated for. */
+  qualityCategory: TaskCategory;
+  /** This request is the first after a context compaction (input dropped by more than half after a summarization turn). */
+  compactionDetected: boolean;
+  /** A compaction happened in this session, on this request or before. */
+  compacted: boolean;
+  /** The category the request alone was classified as, when the session's was kept. */
+  keptCategoryFrom?: TaskCategory;
+  /** The complexity the request alone scored, when the session's peak was kept. */
+  keptComplexityFrom?: { level: ComplexityLevel; score: number };
 }
 
 // ---- Candidates ------------------------------------------------------------------------
@@ -123,7 +144,7 @@ export interface OutputLengthEstimate {
   upperBound: number;
   /** Heuristic confidence, not calibrated. */
   confidence: number;
-  source: "heuristic" | "historical" | "model";
+  source: "heuristic" | "historical" | "session" | "model";
 }
 
 export interface CostEstimate {
@@ -139,8 +160,38 @@ export interface LatencyEstimate {
   expectedMs: number;
   source: "historical" | "historical_p50" | "config_fallback";
   sampleCount: number;
+  /**
+   * The prompt-size part of the estimate: perInputTokenMs x input tokens from the model's
+   * TTFT regression (historical), or from the fallback prior (config_fallback). Absent when
+   * the TTFT median was used.
+   */
+  inputTermMs?: number;
+  /**
+   * config_fallback only: the model's own configured estimate, when ranking used a higher
+   * one because other eligible models have measured latency (expectedMs is then the median
+   * of their estimates, R-39). An unobserved model is never ranked faster than the typical
+   * measured one on a guess.
+   */
+  imputedFromMs?: number;
   /** Multiplier applied for degraded/down health (1 = none). */
   healthPenaltyFactor: number;
+  /**
+   * The model's median whole-request latency from its history, without the health penalty
+   * and independent of this request's size. Absent without enough history.
+   */
+  typicalTurnMs?: number;
+  /**
+   * historical only: the model's decode time per output token (1000 / median tokens per
+   * second), without the health penalty. Lets a turn's time be judged against its output size,
+   * and two models be compared at the same output length (R-53).
+   */
+  decodeMsPerToken?: number;
+  /**
+   * historical only: the time-to-first-token part of this estimate (the prompt-size fit at this
+   * request's size, else the median), without the health penalty: the time a turn takes
+   * besides decoding its output (R-53).
+   */
+  ttftMs?: number;
 }
 
 export interface QualityEstimate {
@@ -181,8 +232,19 @@ export interface ModelCandidate {
   cost: CostEstimate;
   latency: LatencyEstimate;
   quality?: QualityEstimate;
-  /** Share of recent calls that did not fail for provider reasons; undefined without data. */
+  /**
+   * Share of recent calls that did not fail for provider reasons. With fewer than
+   * stats.minSamples calls it is imputed (R-49, see successRateSource); undefined only when no
+   * eligible candidate has enough history to impute from.
+   */
   successRate?: number;
+  /**
+   * Where successRate comes from: the model's own calls (observed, at least stats.minSamples),
+   * its few calls blended with the reference rate (shrunk), or the reference rate alone
+   * (imputed: no calls). The reference is the lowest observed rate among the eligible
+   * candidates, so a model without history never ranks as more reliable than a measured one.
+   */
+  successRateSource?: "observed" | "shrunk" | "imputed";
   /**
    * Operator-declared relative cost (routing config `models.<id>.relativeCost`), when set:
    * `units` = relativeCost x (estimated input + expected output tokens). A proxy, not money.
@@ -203,6 +265,7 @@ export type RejectionReason =
   | "missing_capability:vision"
   | "context_window_exceeded"
   | "model_down"
+  | "low_success_rate"
   | "cost_unknown_under_cost_constraint"
   | "cost_exceeds_limit"
   | "latency_exceeds_limit"
@@ -222,6 +285,10 @@ export interface CandidateEvaluation {
   costKnown?: boolean;
   estimatedLatencyMs?: number;
   latencySource?: LatencyEstimate["source"];
+  /** See LatencyEstimate.imputedFromMs: the configured estimate before it was raised to the measured median. */
+  latencyConfiguredMs?: number;
+  /** The prompt-size part of the latency estimate (ms), when the TTFT regression was used. */
+  latencyInputTermMs?: number;
   estimatedOutputTokens?: number;
   qualityScore?: number;
   qualitySource?: QualityEstimate["source"];
@@ -230,6 +297,9 @@ export interface CandidateEvaluation {
   truncationRate?: number;
   truncationSampleCount?: number;
   truncationScope?: "category" | "model";
+  /** Success rate used for ranking and where it came from (see ModelCandidate.successRateSource). */
+  successRate?: number;
+  successRateSource?: ModelCandidate["successRateSource"];
   /** Declared relative cost and the proxy cost units for this request (never money). */
   relativeCost?: number;
   costProxyUnits?: number;
@@ -297,5 +367,9 @@ export interface RoutingDecision {
   /** Phase 3: agent task phase (heuristic, not calibrated). */
   taskPhase?: TaskPhaseResult;
   /** Phase 3: what session affinity did (absent for request-level routing). */
+  /** How the session's task shaped the analysis (R-52). */
+  sessionTask?: SessionTaskAdjustment;
   session?: SessionRoutingOutcome;
+  /** Recovering models whose single half-open probe this decision claimed (executing decisions only). */
+  probeClaims?: string[];
 }

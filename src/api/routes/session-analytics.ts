@@ -9,7 +9,7 @@ import { invalidSession, resolveSessionRef, SESSION_ID_PATTERN } from "../../cor
 import { analyticsUnavailable, invalidRequest, RoutyError, toRoutyError } from "../../utils/errors.js";
 import { newDecisionId } from "../../utils/ids.js";
 import { parseChatCompletionRequest, toModelParameters, toNormalizedMessages, toToolChoice, toToolDefinitions } from "../schemas/chat-completion.schema.js";
-import { toRoutingInput } from "./chat-completions.js";
+import { toRoutingInput } from "./inference-route.js";
 import { sessionsUnavailable } from "./sessions.js";
 
 const windowSchema = z
@@ -26,6 +26,14 @@ const listSchema = windowSchema
     affinity: z.enum(["strict", "adaptive", "disabled"]).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(20),
     cursor: z.string().regex(/^\d{1,18}$/).optional(),
+  })
+  .strict();
+
+/** The decisions cursor carries its sort key (`<ms>.<number>.<id>`, `-` for null); a plain id is still accepted. */
+const decisionsPageSchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    cursor: z.string().regex(/^(\d{1,18}|(-|\d{1,15})\.(-|\d{1,10})\.\d{1,18})$/).optional(),
   })
   .strict();
 
@@ -82,8 +90,8 @@ export function registerSessionAnalyticsRoutes(app: FastifyInstance, deps: { ana
 
   app.get("/v1/analytics/sessions/:sessionId/decisions", async (request) => {
     const id = sessionParam(request.params);
-    const q = parse(pageSchema, request.query);
-    return svc().decisions(id, { limit: q.limit, cursor: q.cursor ? Number(q.cursor) : undefined });
+    const q = parse(decisionsPageSchema, request.query);
+    return svc().decisions(id, { limit: q.limit, cursor: q.cursor });
   });
 }
 
@@ -110,7 +118,7 @@ export function registerSessionExplainRoute(app: FastifyInstance, deps: { routin
       ...(body.tool_choice !== undefined ? { toolChoice: toToolChoice(body) } : {}),
       stream: body.stream === true,
     };
-    const input = toRoutingInput(request.id, { ...body, model }, inferenceReq);
+    const input = toRoutingInput(request.id, model, body.routing, inferenceReq);
     const resolved = routing.resolve(input);
 
     let state;
@@ -126,7 +134,7 @@ export function registerSessionExplainRoute(app: FastifyInstance, deps: { routin
       ? { ref, state: snapshot, requestNumber: snapshot.requestCount + 1, revivedFrom: null, finished: true }
       : null;
     const ctx = lease
-      ? buildSessionContext(lease, resolved.affinity)
+      ? buildSessionContext(lease, resolved.affinity, routing.config.session.switching.maxTurnLatencyMs)
       : {
           sessionId: ref.id,
           affinity: resolved.affinity,
@@ -139,6 +147,7 @@ export function registerSessionExplainRoute(app: FastifyInstance, deps: { routin
           recentLatenciesCurrentMs: [],
           recentLatencyP50Ms: null,
           avgOutputTokens: null,
+          outputSamples: 0,
           toolCallRate: 0,
           modelSwitches: 0,
           previousPhase: null,

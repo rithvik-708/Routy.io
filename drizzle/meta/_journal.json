@@ -36,6 +36,48 @@
       "when": 1796735142209,
       "tag": "0004_truncation_tracking",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796824019069,
+      "tag": "0005_session_request_number",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796832696216,
+      "tag": "0006_write_amplification",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796849147006,
+      "tag": "0007_session_started_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796917260551,
+      "tag": "0008_api_format",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797015808642,
+      "tag": "0009_attempt_ttft",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797017353460,
+      "tag": "0010_tool_call_as_text",
+      "breakpoints": true
     }
   ]
 }

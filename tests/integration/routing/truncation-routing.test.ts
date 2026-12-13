@@ -26,8 +26,12 @@ type Res = Parameters<typeof sendJson>[0];
 const cutOffJson = (_r: unknown, res: Res) =>
   sendJson(res, 200, completion({ content: "", finish: "length", usage: { prompt_tokens: 100, completion_tokens: 4096 } }));
 const okJson = (_r: unknown, res: Res) => sendJson(res, 200, completion({ content: "fixed it" }));
+/** Reasoning only, then cut off: held and discarded before responding when another model can try (R-40). */
 const cutOffSse = (_r: unknown, res: Res) =>
   sendSse(res, [chunk({ role: "assistant", content: "" }), chunk({ reasoning_content: "thinking..." }), chunk({}, "length"), usageChunk(100, 4096), "[DONE]"]);
+/** Cut off after visible text: the text already reached the client, so it cannot fall back. */
+const cutOffAfterTextSse = (_r: unknown, res: Res) =>
+  sendSse(res, [chunk({ role: "assistant", content: "" }), chunk({ reasoning_content: "thinking..." }), chunk({ content: "Here is" }), chunk({}, "length"), usageChunk(100, 4096), "[DONE]"]);
 
 describe("truncation-aware routing (issue #2)", () => {
   let upstream: MockUpstream | undefined;
@@ -120,9 +124,9 @@ describe("truncation-aware routing (issue #2)", () => {
       expect(app.memory!.records[0]!.usage.outputTokens).toBe(4096);
     });
 
-    it("does not fall back for streaming replies: they already reached the client", async () => {
+    it("does not fall back for a streaming reply whose text already reached the client", async () => {
       const { app, upstream } = await start();
-      upstream.setHandlers(cutOffSse);
+      upstream.setHandlers(cutOffAfterTextSse);
       const res = await post(app, agentTurn({ stream: true }));
       const events = await readSse(res);
       expect(events.map((e: any) => e?.choices?.[0]?.finish_reason).filter(Boolean)).toEqual(["length"]);
@@ -200,8 +204,8 @@ describe("truncation-aware routing (issue #2)", () => {
     it("moves traffic away from a model whose agent turns keep getting cut off", async () => {
       const { app, upstream } = await start(LEARNING);
       const first = await firstChoice(app, upstream);
-      // A streaming cut-off is served as is (no fallback); the router can only learn from it.
-      upstream.setHandlers(cutOffSse);
+      // A streaming cut-off after visible text is served as is (no fallback); the router can only learn from it.
+      upstream.setHandlers(cutOffAfterTextSse);
       const r = await post(app, agentTurn({ stream: true }));
       expect(r.headers.get("x-routy-model")).toBe(first);
       await readSse(r);
@@ -223,7 +227,7 @@ describe("truncation-aware routing (issue #2)", () => {
     it("leaves routing unchanged when quality.truncationAdjustment is disabled", async () => {
       const { app, upstream } = await start({ ...LEARNING, quality: { truncationAdjustment: { enabled: false } } });
       const first = await firstChoice(app, upstream);
-      upstream.setHandlers(cutOffSse);
+      upstream.setHandlers(cutOffAfterTextSse);
       for (let i = 0; i < 2; i++) await readSse(await post(app, agentTurn({ stream: true })));
       await routingSettled(app, 2);
       app.routingMemory!.records.length = 0;
@@ -238,7 +242,7 @@ describe("truncation-aware routing (issue #2)", () => {
     it("needs stats.minSamples agent turns before adjusting anything", async () => {
       const { app, upstream } = await start({ ...ROUTING, stats: { minSamples: 50 } });
       const first = await firstChoice(app, upstream);
-      upstream.setHandlers(cutOffSse);
+      upstream.setHandlers(cutOffAfterTextSse);
       for (let i = 0; i < 3; i++) await readSse(await post(app, agentTurn({ stream: true })));
       await routingSettled(app, 3);
       upstream.setHandlers(okJson);

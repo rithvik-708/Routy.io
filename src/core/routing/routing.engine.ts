@@ -11,7 +11,17 @@ import { applySessionAffinity } from "./session/session-affinity.js";
 import type { RoutingPredictor } from "./prediction/prediction.types.js";
 import type { QualityStore } from "./quality/quality-store.js";
 import type { RoutingConfig } from "./routing.config.js";
-import type { AnalyzedRoutingRequest, CandidateEvaluation, RoutingDecision, RoutingMode, RoutingRequest } from "./routing.types.js";
+import {
+  COMPLEXITY_LEVELS,
+  type AnalyzedRoutingRequest,
+  type CandidateEvaluation,
+  type ClassificationResult,
+  type ComplexityResult,
+  type RoutingDecision,
+  type RoutingMode,
+  type RoutingRequest,
+  type SessionTaskAdjustment,
+} from "./routing.types.js";
 import { BalancedStrategy } from "./strategies/balanced.strategy.js";
 import { CheapestEligibleStrategy } from "./strategies/cheapest.strategy.js";
 import { FixedModelStrategy } from "./strategies/fixed.strategy.js";
@@ -94,6 +104,10 @@ export class RoutingEngine {
     return this.deps.config;
   }
 
+  releaseProbe(modelId: string): void {
+    this.deps.modelHealth.releaseProbe(modelId);
+  }
+
   hasStrategy(name: string): boolean {
     return this.strategies.has(name);
   }
@@ -109,8 +123,9 @@ export class RoutingEngine {
   /** Feature extraction, classification and complexity. Synchronous and bounded. */
   analyze(request: RoutingRequest): AnalyzedRoutingRequest {
     const features = extractFeatures(request, this.deps.config.features);
-    const classification = classifyTask(features);
-    const complexity = estimateComplexity(features, this.deps.config.complexity);
+    const task = applySessionTask(request, features.estimatedInputTokens.value, classifyTask(features), estimateComplexity(features, this.deps.config.complexity));
+    const { classification, complexity } = task;
+    const sessionTask = task.adjustment;
     const requirements = requiredCapabilities({
       stream: request.stream,
       tools: request.tools,
@@ -118,22 +133,30 @@ export class RoutingEngine {
       params: request.responseFormat ? { responseFormat: { type: request.responseFormat } as never } : {},
     });
     const lc = this.deps.config.lifecycle;
-    if (!lc.enabled) return { ...request, analysis: { features, classification, complexity, requirements } };
+    const st = sessionTask ? { sessionTask } : {};
+    if (!lc.enabled) return { ...request, analysis: { features, classification, complexity, requirements, ...st } };
     const phase = classifyTaskPhase(request.messages, {
       cfg: lc,
       hasTools: (request.tools?.length ?? 0) > 0,
       previousPhase: request.session?.previousPhase ?? null,
     });
     const qualityMultiplier = lc.phaseQualityMultiplier[phase.phase] ?? 1;
-    return { ...request, analysis: { features, classification, complexity, requirements, phase: { ...phase, qualityMultiplier } } };
+    return { ...request, analysis: { features, classification, complexity, requirements, phase: { ...phase, qualityMultiplier }, ...st } };
   }
 
-  async decide(request: RoutingRequest, opts: { mode: RoutingMode; strategy: string; decisionId: string }): Promise<RoutingDecision> {
+  /**
+   * `claimProbes`: the decision will be executed, so it may claim the single half-open
+   * probe of a recovering model (the caller releases claims it does not use). Off for
+   * evaluations that execute nothing (explain, shadow).
+   */
+  async decide(request: RoutingRequest, opts: { mode: RoutingMode; strategy: string; decisionId: string; claimProbes?: boolean }): Promise<RoutingDecision> {
     const t0 = performance.now();
     const strategy = this.strategies.get(opts.strategy);
     if (!strategy) throw new Error(`unknown routing strategy '${opts.strategy}'`);
     const analyzed = this.analyze(request);
+    const probeTtl = this.deps.config.health.probeTimeoutMs;
     const gen = generateCandidates({
+      ...(opts.claimProbes ? { claimProbe: (id: string) => this.deps.modelHealth.claimProbe(id, probeTtl) } : {}),
       request: analyzed,
       models: this.deps.models.listAll(),
       isProviderAvailable: this.deps.isProviderAvailable,
@@ -143,6 +166,23 @@ export class RoutingEngine {
       quality: this.deps.quality,
       cfg: this.deps.config,
     });
+    try {
+      const decision = await this.rank(request, analyzed, gen, strategy, opts, t0);
+      return gen.probeClaims.length > 0 ? { ...decision, probeClaims: gen.probeClaims } : decision;
+    } catch (err) {
+      for (const id of gen.probeClaims) this.deps.modelHealth.releaseProbe(id);
+      throw err;
+    }
+  }
+
+  private async rank(
+    request: RoutingRequest,
+    analyzed: AnalyzedRoutingRequest,
+    gen: ReturnType<typeof generateCandidates>,
+    strategy: RoutingStrategy,
+    opts: { mode: RoutingMode; decisionId: string },
+    t0: number,
+  ): Promise<RoutingDecision> {
     if (gen.candidates.length === 0) throw new NoEligibleModelError(analyzed, gen.evaluations, elapsed(t0));
 
     let selection;
@@ -187,6 +227,57 @@ export class RoutingEngine {
       ...(sessionOutcome ? { session: sessionOutcome } : {}),
     });
   }
+}
+
+/** An agent's request input dropped below this share of the session's recent peak, after a summarization turn: a compaction (R-52). */
+const COMPACTION_INPUT_SHARE = 0.5;
+const rank = (l: string) => (COMPLEXITY_LEVELS as readonly string[]).indexOf(l);
+
+/**
+ * R-52: a session is one task. In a session with affinity:
+ * - every request estimates quality for the session's category (from its first agent turn), so
+ *   the quality source (benchmark category or overall) does not change with each prompt;
+ * - an agent turn that scores lower than the session's peak complexity keeps the peak: the task
+ *   did not get easier because the conversation was compacted or the agent moved on to tests;
+ * - an agent turn after a context compaction (input below half the recent peak, after a
+ *   summarization turn) keeps the session's category: the summary prompt is not a new task.
+ */
+function applySessionTask(
+  request: RoutingRequest,
+  inputTokens: number,
+  classification: ClassificationResult,
+  complexity: ComplexityResult,
+): { classification: ClassificationResult; complexity: ComplexityResult; adjustment?: SessionTaskAdjustment } {
+  const ctx = request.session;
+  const task = ctx?.task;
+  if (!ctx || !task || ctx.affinity === "disabled") return { classification, complexity };
+  const agent = (request.tools?.length ?? 0) > 0;
+  const compactionDetected =
+    agent && !task.compacted && task.summarizedSincePeak && task.peakInputTokens !== null && inputTokens < task.peakInputTokens * COMPACTION_INPUT_SHARE;
+  const compacted = task.compacted || compactionDetected;
+  const adjustment: SessionTaskAdjustment = { qualityCategory: task.category ?? classification.primaryCategory, compactionDetected, compacted };
+  let cls = classification;
+  if (agent && compacted && task.category && task.category !== classification.primaryCategory) {
+    adjustment.keptCategoryFrom = classification.primaryCategory;
+    cls = {
+      ...classification,
+      primaryCategory: task.category,
+      secondaryCategories: [classification.primaryCategory, ...classification.secondaryCategories.filter((c) => c !== task.category)],
+      signals: [...classification.signals, "session_category_after_compaction"],
+    };
+  }
+  let cx = complexity;
+  const peak = task.peakComplexity;
+  if (agent && peak && rank(peak.level) > rank(complexity.level)) {
+    adjustment.keptComplexityFrom = { level: complexity.level, score: complexity.score };
+    cx = {
+      ...complexity,
+      level: peak.level,
+      score: peak.score,
+      reasons: [...complexity.reasons, `session: kept the task's peak complexity ${peak.level} (${peak.score}); this request alone scores ${complexity.level} (${complexity.score})`],
+    };
+  }
+  return { classification: cls, complexity: cx, adjustment };
 }
 
 function stripMultiplier<T extends { qualityMultiplier: number }>(p: T): Omit<T, "qualityMultiplier"> {

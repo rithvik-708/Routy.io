@@ -137,7 +137,7 @@ describe("automatic routing (model 'auto')", () => {
     await routingSettled(app);
     const rd = app.routingMemory!.records[0]!;
     expect(rd).toMatchObject({ selectedModel: "nim-test", executedModel: "oai-test", fallbackOccurred: true });
-    expect(rd.fallbackChain).toEqual([{ fromModel: "nim-test", toModel: "oai-test", errorCode: "provider_unavailable", errorKind: "unavailable" }]);
+    expect(rd.fallbackChain).toEqual([{ fromModel: "nim-test", toModel: "oai-test", errorCode: "provider_unavailable", errorKind: "unavailable", latencyMs: expect.any(Number) }]);
     expect(app.memory!.records).toHaveLength(1); // one inference row per client request
     expect(app.memory!.records[0]!.metadata).toMatchObject({ routing: { fallbacks: 1 } });
   });

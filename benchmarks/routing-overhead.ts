@@ -36,7 +36,15 @@ const REPO = resolve(BENCH_ROOT, "..");
 const models = new ModelRegistry(loadModelsFile(join(REPO, "config/models.json")), (p) => p === "nvidia-nim");
 const cfg = loadRoutingConfigFile(join(REPO, "config/routing.json"));
 const quality = loadQualityScoresFile(join(REPO, "config/quality-scores.json"));
-const stats = new InMemoryRoutingStats(cfg.stats.inMemoryWindowSize, cfg.stats.windowHours);
+const stats = new InMemoryRoutingStats(cfg.stats.inMemoryWindowSize, cfg.stats.windowHours, { recentWindowHours: cfg.stats.recentWindowHours, minRebuildMs: cfg.stats.inMemoryRebuildMs });
+/** One finished request, as the gateway feeds stats after every request (TELEMETRY_SINK=log). */
+let observed = 0;
+const observeOne = () => {
+  const m = models.listAll()[observed % models.listAll().length]!;
+  const latencyMs = 2_000 + ((observed * 37) % 8_000);
+  observed++;
+  stats.observe({ modelId: m.id, success: true, providerFailure: false, latencyMs, ttftMs: Math.round(latencyMs * 0.15), generationMs: Math.round(latencyMs * 0.85), outputTokens: 300, category: "code_generation", timestamp: Date.now() });
+};
 // Realistic history so the latency/output-length estimators take their historical paths.
 // Synthetic latencies scale with each model's configured fallback latency (bigger models are slower).
 for (const m of models.listAll()) {
@@ -101,6 +109,9 @@ async function main() {
     const xs: number[] = [];
     let selected = "";
     for (let i = 0; i < perInputIters; i++) {
+      // Interleave observations, as live traffic does: a decision may have to rebuild the
+      // in-memory snapshot (rate-limited by stats.inMemoryRebuildMs), and that cost is measured.
+      observeOne();
       const t0 = performance.now();
       const d = await engine.decide(inp.request, { mode: "intelligent", strategy: args.strategy, decisionId: "rd_bench" });
       xs.push(performance.now() - t0);

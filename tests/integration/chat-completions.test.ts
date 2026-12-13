@@ -158,6 +158,18 @@ describe("model and request errors", () => {
     expect(upstream.requests).toHaveLength(0);
   });
 
+  // R-55: OpenCode's title request (no tools, small_model routy/auto) carries reasoning_effort:
+  // 2.4.5 always sends "low", 1.19.x when the model entry has "reasoning": true.
+  it.each([["nim-test"], ["routy/auto"]])("accepts reasoning_effort on %s and does not forward it", async (model) => {
+    upstream.setHandlers((_r, res) => sendJson(res, 200, completion({ content: "Title" })));
+    const res = await post(app, { ...hello, model, reasoning_effort: "low", max_tokens: 32 });
+    expect(res.status).toBe(200);
+    expect(upstream.requests).toHaveLength(1);
+    expect(upstream.requests[0]!.body).not.toHaveProperty("reasoning_effort");
+    await settled(app);
+    expect(app.memory!.records[0]).toMatchObject({ status: "success", errorCode: null });
+  });
+
   it("returns the error envelope for unknown routes", async () => {
     const res = await fetch(`${app.baseUrl}/v1/nothing`, { headers: { authorization: `Bearer ${TEST_KEY}` } });
     expect(res.status).toBe(404);
@@ -196,9 +208,12 @@ describe("provider failures", () => {
     expect(nim.status).toBe("down");
     expect(health.status).toBe("degraded");
     upstream.setHandlers((_r, res) => sendJson(res, 200, completion({})));
+    const nimStatus = async () => ((await (await fetch(`${app.baseUrl}/health`)).json()) as any).providers.find((p: { id: string }) => p.id === "nvidia-nim").status;
     await (await post(app, hello)).text();
-    const after = await (await fetch(`${app.baseUrl}/health`)).json() as any;
-    expect(after.providers.find((p: { id: string }) => p.id === "nvidia-nim").status).toBe("healthy");
+    // One success ends the outage, but most recent calls still failed: degraded until the window clears.
+    expect(await nimStatus()).toBe("degraded");
+    for (let i = 0; i < 5; i++) await (await post(app, hello)).text();
+    expect(await nimStatus()).toBe("healthy");
   });
 });
 
@@ -229,21 +244,26 @@ describe("streaming", () => {
   });
 
   it("delivers chunks incrementally (no buffering)", async () => {
+    // The upstream sends the rest only after the client has seen "first": a gateway that
+    // buffered the stream would never deliver it (the test then times out), whatever the
+    // timing on a loaded runner.
+    let release!: () => void;
+    const clientSawFirst = new Promise<void>((r) => (release = r));
     upstream.setHandlers(async (_r, res) => {
       await sendSse(res, [chunk({ role: "assistant", content: "" }), chunk({ content: "first" })], { end: false });
-      await sleep(400);
+      await clientSawFirst;
       await sendSse(res, [chunk({}, "stop"), "[DONE]"]);
     });
     const res = await post(app, { ...hello, stream: true });
     const reader = res.body!.getReader();
-    const started = Date.now();
     const decoder = new TextDecoder();
     let seen = "";
     while (!seen.includes("first")) {
       const { value } = await reader.read();
       seen += decoder.decode(value);
     }
-    expect(Date.now() - started).toBeLessThan(300);
+    expect(seen).not.toContain("[DONE]"); // "first" arrived before the upstream sent the rest
+    release();
     await reader.cancel();
     // Let this request's (disconnect) telemetry land before the next test.
     await settled(app);
@@ -256,6 +276,16 @@ describe("streaming", () => {
     await settled(app);
     // Usage is still captured for telemetry.
     expect(app.memory!.records[0]!.usage.source).toBe("provider");
+  });
+
+  it("passes the upstream's Retry-After on to the client on a 429 (R-16)", async () => {
+    upstream.setHandlers((_r, res) => sendJson(res, 429, { error: { message: "slow down" } }, { "retry-after": "7" }));
+    const res = await post(app, hello);
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("7");
+    await settled(app);
+    // A 429 is backpressure on the key, not a broken model.
+    expect(app.modelHealth.get("nim-test")?.status ?? "unknown").not.toMatch(/down|degraded/);
   });
 
   it("returns a normal HTTP error when the upstream fails before streaming starts", async () => {

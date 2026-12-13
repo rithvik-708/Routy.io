@@ -1,15 +1,19 @@
 import type { Logger } from "../../observability/logger.js";
 import type { SessionConfig } from "../routing/routing.config.js";
-import type { ComplexityLevel } from "../routing/routing.types.js";
+import { COMPLEXITY_LEVELS, type ComplexityLevel, type TaskCategory } from "../routing/routing.types.js";
 import { cloneState, type SessionStore } from "./session-store.js";
 import {
   MAX_MODEL_SEGMENTS,
+  type FailedAttempt,
   type SessionAction,
   type SessionAffinityMode,
   type SessionRef,
   type SessionState,
   type SessionTurn,
 } from "./session.types.js";
+
+/** Cache entries a capacity eviction looks at, at most, before refusing the new session. */
+const CAPACITY_EVICT_MAX_VISIT = 256;
 
 export type SessionUnavailableReason = "disabled" | "store_error" | "store_timeout" | "breaker_open" | "capacity";
 
@@ -48,7 +52,12 @@ export interface TurnRecord {
   ok: boolean;
   errorCode: string | null;
   disconnected: boolean;
+  /** See SessionTurn.keyRateLimited. */
+  keyRateLimited?: boolean;
+  /** See SessionTurn.latencyMs: the served attempt's own turn time. */
   latencyMs: number;
+  /** What the client waited, failed attempts included (session totalLatencyMs). Default: latencyMs. */
+  elapsedMs?: number;
   inputTokens: number | null;
   outputTokens: number | null;
   reasoningTokens: number | null;
@@ -62,6 +71,18 @@ export interface TurnRecord {
   midStreamFailure?: boolean;
   /** See SessionTurn.cutOffDiscarded. */
   cutOffDiscarded?: string[];
+  /** See SessionTurn.failedAttempts. */
+  failedAttempts?: FailedAttempt[];
+  /** See SessionTurn.category. */
+  category?: TaskCategory | null;
+}
+
+/** What an agent turn's routing decision says about the session's task (R-52). */
+export interface TaskNote {
+  category: TaskCategory;
+  complexity: { level: ComplexityLevel; score: number };
+  /** This request was the first after a context compaction. */
+  compactionDetected: boolean;
 }
 
 class TimeoutError extends Error {}
@@ -107,6 +128,8 @@ export class SessionManager {
   private consecutiveStoreFailures = 0;
   private breakerOpenUntil = 0;
   private sweeper: NodeJS.Timeout | null = null;
+  /** When ended sessions were last deleted (cleanup runs from the sweeper about once a day). */
+  private lastCleanupAt = 0;
 
   constructor(
     private readonly opts: {
@@ -177,11 +200,20 @@ export class SessionManager {
   private touchCache(id: string, s: SessionState): void {
     this.cache.delete(id);
     this.cache.set(id, s);
-    if (this.cache.size <= this.opts.config.cacheMaxEntries) return;
-    // Evict least recently used sessions that have no request in flight and no pending write.
+    if (this.cache.size > this.opts.config.cacheMaxEntries) this.evictIdle(this.opts.config.cacheMaxEntries, id);
+  }
+
+  /**
+   * Evict least recently used sessions down to `target` entries, skipping any with a
+   * request in flight or a write pending (those must stay: their state is not persisted
+   * yet, or a request is using it). An evicted session is reloaded from the store on its
+   * next request.
+   */
+  private evictIdle(target: number, keep?: string, maxVisit = Infinity): void {
+    let visited = 0;
     for (const [key] of this.cache) {
-      if (this.cache.size <= this.opts.config.cacheMaxEntries) break;
-      if (key === id || (this.activeRequests.get(key) ?? 0) > 0 || this.writing.has(key) || this.dirty.has(key)) continue;
+      if (this.cache.size <= target || visited++ >= maxVisit) break;
+      if (key === keep || (this.activeRequests.get(key) ?? 0) > 0 || this.writing.has(key) || this.dirty.has(key)) continue;
       this.cache.delete(key);
     }
   }
@@ -209,7 +241,7 @@ export class SessionManager {
       currentProvider: null,
       currentModelSince: null,
       currentPhase: null,
-      affinity: { anchorComplexity: null, lastSwitchAt: null },
+      affinity: { anchorComplexity: null, lastSwitchAt: null, taskCategory: null, peakComplexity: null, compactedAt: null },
       requestCount: 0,
       completedCount: 0,
       autoRequestCount: 0,
@@ -241,7 +273,7 @@ export class SessionManager {
     s.currentProvider = null;
     s.currentModelSince = null;
     s.currentPhase = null;
-    s.affinity = { anchorComplexity: null, lastSwitchAt: null };
+    s.affinity = { anchorComplexity: null, lastSwitchAt: null, taskCategory: null, peakComplexity: null, compactedAt: null };
     s.recent = [];
     return from;
   }
@@ -264,6 +296,13 @@ export class SessionManager {
         return { ok: false, reason: timeout ? "store_timeout" : "store_error" };
       }
       if (!state) {
+        // Idle cached sessions are already persisted: evict them before refusing a new one. This
+        // runs only right after a successful store lookup, so an evicted session can be reloaded.
+        // At most CAPACITY_EVICT_MAX_VISIT entries are visited, so a cache full of busy sessions
+        // does not cost a full scan per new session.
+        if (this.cache.size >= this.opts.config.maxActiveSessions) {
+          this.evictIdle(this.opts.config.maxActiveSessions - 1, undefined, CAPACITY_EVICT_MAX_VISIT);
+        }
         if (this.cache.size >= this.opts.config.maxActiveSessions) return { ok: false, reason: "capacity" };
         state = this.newState(ref, this.now());
       }
@@ -337,6 +376,31 @@ export class SessionManager {
   }
 
   /**
+   * Record what an agent turn's decision says about the session's task (R-52): its category
+   * (kept from the first agent turn), its peak complexity, and a compaction when one was
+   * detected. Only changes are saved.
+   */
+  noteTask(lease: SessionLease, n: TaskNote): void {
+    const a = lease.state.affinity;
+    let changed = false;
+    if (!a.taskCategory) {
+      a.taskCategory = n.category;
+      changed = true;
+    }
+    const rank = (l: ComplexityLevel) => COMPLEXITY_LEVELS.indexOf(l);
+    const peak = a.peakComplexity;
+    if (!peak || rank(n.complexity.level) > rank(peak.level) || (n.complexity.level === peak.level && n.complexity.score > peak.score)) {
+      a.peakComplexity = { level: n.complexity.level, score: n.complexity.score };
+      changed = true;
+    }
+    if (n.compactionDetected && a.compactedAt == null) {
+      a.compactedAt = lease.requestNumber;
+      changed = true;
+    }
+    if (changed) this.scheduleSave(lease.state);
+  }
+
+  /**
    * Pre-response fallback served the request with a different model than the
    * preferred one: the executed model becomes preferred (forced switch).
    */
@@ -369,7 +433,7 @@ export class SessionManager {
     s.totalInputTokens += t.inputTokens ?? 0;
     s.totalOutputTokens += t.outputTokens ?? 0;
     s.totalReasoningTokens += t.reasoningTokens ?? 0;
-    s.totalLatencyMs += t.latencyMs;
+    s.totalLatencyMs += t.elapsedMs ?? t.latencyMs;
     s.lastActivityAt = new Date(this.now());
     if (t.phase) s.currentPhase = t.phase;
 
@@ -399,6 +463,7 @@ export class SessionManager {
       ok: t.ok,
       errorCode: t.errorCode,
       disconnected: t.disconnected,
+      ...(t.keyRateLimited ? { keyRateLimited: true } : {}),
       latencyMs: t.latencyMs,
       outputTokens: t.outputTokens,
       toolCalls: t.toolCalls,
@@ -407,6 +472,9 @@ export class SessionManager {
       ...(t.truncated ? { truncated: true } : {}),
       ...(t.midStreamFailure ? { midStreamFailure: true } : {}),
       ...(t.cutOffDiscarded?.length ? { cutOffDiscarded: [...t.cutOffDiscarded] } : {}),
+      ...(t.failedAttempts?.length ? { failedAttempts: t.failedAttempts.map((a) => ({ ...a })) } : {}),
+      ...(t.inputTokens !== null ? { inputTokens: t.inputTokens } : {}),
+      ...(t.category ? { category: t.category } : {}),
     });
     if (s.recent.length > this.opts.config.recentWindow) s.recent.splice(0, s.recent.length - this.opts.config.recentWindow);
     this.scheduleSave(s);
@@ -457,6 +525,15 @@ export class SessionManager {
       stored = await this.opts.store.expireIdle(new Date(now - this.opts.config.idleTimeoutMs), new Date(now));
     } catch (err) {
       this.opts.logger.warn({ err }, "session sweep failed");
+    }
+    if (now - this.lastCleanupAt >= this.opts.config.cleanupIntervalMs) {
+      this.lastCleanupAt = now;
+      try {
+        const deleted = await this.cleanup();
+        if (deleted > 0) this.opts.logger.info({ deleted, retentionDays: this.opts.config.retentionDays }, "deleted ended sessions past retention");
+      } catch (err) {
+        this.opts.logger.warn({ err }, "session cleanup failed");
+      }
     }
     return { cached, stored };
   }

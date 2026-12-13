@@ -85,7 +85,8 @@ describe("opt-in fallback for explicit models (routing.fallback_models)", () => 
   });
 
   it("tries the list in order, within fallback.maxAttempts", async () => {
-    upstream.setHandlers(unavailable, (_r, res) => sendJson(res, 429, {}), ok);
+    // nim-alias -> no-tools is the same provider: a 503 (not a 429, which is per key) still falls back there.
+    upstream.setHandlers(unavailable, unavailable, ok);
     const res = await post(app, { model: "oai-test", messages: hi, routing: { fallback_models: ["nim-alias", "no-tools"] } });
     expect(res.status).toBe(200);
     expect(res.headers.get("x-routy-model")).toBe("no-tools");

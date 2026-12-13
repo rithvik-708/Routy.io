@@ -185,7 +185,7 @@ describe("complexity estimation", () => {
       ),
     );
     expect(c.level).toBe("very_high");
-    expect(c.reasons.length).toBeGreaterThan(4);
+    expect(c.reasons.length).toBeGreaterThanOrEqual(4); // prior tool calls no longer add (R-50)
   });
 
   it("applies thresholds inclusively at the boundary", () => {

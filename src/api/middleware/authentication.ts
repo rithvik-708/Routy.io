@@ -47,9 +47,22 @@ export function extractBearerToken(header: string | undefined): string | null {
   return match?.[1] ?? null;
 }
 
+/**
+ * The presented API key: `Authorization: Bearer <key>` (OpenAI clients), else `x-api-key: <key>`
+ * (Anthropic clients send their key there, with anthropic-version / anthropic-beta, which are
+ * accepted and ignored).
+ */
+export function extractApiKey(headers: Record<string, string | string[] | undefined>): string | null {
+  const bearer = extractBearerToken(typeof headers["authorization"] === "string" ? headers["authorization"] : undefined);
+  if (bearer) return bearer;
+  const raw = headers["x-api-key"];
+  const key = (Array.isArray(raw) ? raw[0] : raw)?.trim();
+  return key ? key : null;
+}
+
 export function createAuthHook(authenticator: Authenticator) {
   return async function authenticate(request: FastifyRequest, _reply: FastifyReply): Promise<void> {
-    const token = extractBearerToken(request.headers.authorization);
+    const token = extractApiKey(request.headers);
     const principal = token ? await authenticator.authenticate(token) : null;
     if (!principal) {
       // Only a fingerprint of a presented token is ever logged.

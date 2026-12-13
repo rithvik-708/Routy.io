@@ -5,6 +5,7 @@ export interface ContextFeatures {
   messageCount: number;
   totalChars: number;
   systemChars: number;
+  systemMessages: number;
   userChars: number;
   assistantChars: number;
   toolResultChars: number;
@@ -15,6 +16,8 @@ export interface ContextFeatures {
   hasToolOutputs: boolean;
   /** Text of the latest user message (in memory only). */
   lastUserText: string;
+  /** Text of the first user message (in memory only). */
+  firstUserText: string;
 }
 
 /** Conversation-shape features: sizes per role, turns, history and tool outputs. */
@@ -23,6 +26,7 @@ export function analyzeContext(messages: ChatMessage[]): ContextFeatures {
     messageCount: messages.length,
     totalChars: 0,
     systemChars: 0,
+    systemMessages: 0,
     userChars: 0,
     assistantChars: 0,
     toolResultChars: 0,
@@ -32,6 +36,7 @@ export function analyzeContext(messages: ChatMessage[]): ContextFeatures {
     hasHistory: false,
     hasToolOutputs: false,
     lastUserText: "",
+    firstUserText: "",
   };
   let assistantMessages = 0;
   for (const m of messages) {
@@ -45,10 +50,12 @@ export function analyzeContext(messages: ChatMessage[]): ContextFeatures {
     switch (m.role) {
       case "system":
         f.systemChars += len;
+        f.systemMessages += 1;
         break;
       case "user":
         f.userChars += len;
         f.userTurns += 1;
+        if (f.userTurns === 1) f.firstUserText = text;
         f.lastUserText = text;
         f.lastUserChars = len;
         break;

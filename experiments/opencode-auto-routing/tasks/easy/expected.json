@@ -1,0 +1,7 @@
+{
+  "task": "easy",
+  "hiddenTests": 10,
+  "expectedCategory": "code_generation",
+  "complexityRank": 1,
+  "note": "Written before any run. One small function in an existing file: the lowest complexity of the three; any tool-capable model can do it."
+}

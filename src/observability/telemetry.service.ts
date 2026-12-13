@@ -1,8 +1,11 @@
 import type { FinishReason, TokenUsage } from "../core/inference/inference.types.js";
 import type { ModelPricing } from "../core/models/model.types.js";
+import { pino } from "pino";
 import type { DatabaseHandle } from "../database/client.js";
-import { inferenceRequests } from "../database/schema.js";
+import { inferenceRequests, type NewInferenceRequestRow } from "../database/schema.js";
 import type { CostStatus } from "../pricing/cost-calculator.js";
+import type { RateLimitScope } from "../utils/errors.js";
+import { BatchWriter, type BatchWriterOptions } from "./batch-writer.js";
 import type { Logger } from "./logger.js";
 
 export interface RequestTelemetry {
@@ -19,8 +22,20 @@ export interface RequestTelemetry {
   upstreamStatus: number | null;
   errorCode: string | null;
   errorType: string | null;
+  /**
+   * A 429 only: what it limited (see RateLimitScope). In memory only, for session routing;
+   * not persisted. Optional: absent on records built before it existed.
+   */
+  rateLimitScope?: RateLimitScope | null;
+  /** The API the request used (R-37). Optional: absent on records built before it existed (chat_completions). */
+  apiFormat?: "chat_completions" | "responses" | "messages";
   finishReason: FinishReason | null;
   toolCallCount: number;
+  /**
+   * An agent turn that returned no structured tool call but tool-call markup in its text (R-54):
+   * the client takes the markup as the final answer. Optional: absent on records built before.
+   */
+  toolCallAsText?: boolean;
   clientDisconnected: boolean;
   /** The request carried tool definitions (an agent turn). Used to tell cut-off replies from short side requests. */
   requestHadTools: boolean;
@@ -28,11 +43,24 @@ export interface RequestTelemetry {
 
   usage: TokenUsage;
 
-  /** Request start to completion (last byte for streams). */
+  /**
+   * Request start to completion (last byte for streams): what the client waited, attempts
+   * that failed before a fallback included.
+   */
   latencyMs: number;
-  /** Streaming only: request start to first content/tool-call delta sent. */
+  /** Streaming only: request start to first content/tool-call delta sent (client-visible). */
   timeToFirstTokenMs: number | null;
-  /** Upstream call start to last upstream byte. */
+  /**
+   * Streaming only: the served attempt's upstream call start to its first content, reasoning
+   * or tool-call delta. Unlike timeToFirstTokenMs, it excludes attempts that failed before it
+   * (R-47): it is the model's own time to first token. Optional: absent on records built
+   * before it existed.
+   */
+  attemptTtftMs?: number | null;
+  /**
+   * The served (or last) attempt's upstream call start to its last upstream byte: the model's
+   * own turn time. Attempts that failed before a fallback are not included (R-47).
+   */
   generationMs: number | null;
 
   estimatedCostUsd: number | null;
@@ -82,12 +110,38 @@ export class LogTelemetrySink implements TelemetrySink {
   }
 }
 
+export type BatchSettings = Pick<BatchWriterOptions<unknown>, "maxBatch" | "flushIntervalMs" | "maxBuffered" | "maxAttempts">;
+
+/**
+ * inference_requests rows, written in micro-batches (one multi-row INSERT per batch, see
+ * BatchWriter). record() only enqueues; flush() writes what is buffered.
+ */
 export class PostgresTelemetrySink implements TelemetrySink {
   readonly name = "postgres";
-  constructor(private readonly handle: DatabaseHandle) {}
+  private readonly writer: BatchWriter<NewInferenceRequestRow>;
+
+  constructor(
+    private readonly handle: DatabaseHandle,
+    opts: { logger?: Logger; batch?: BatchSettings } = {},
+  ) {
+    this.writer = new BatchWriter({
+      name: "inference_requests",
+      logger: opts.logger ?? pino({ level: "silent" }),
+      ...opts.batch,
+      write: async (rows) => {
+        // request_id is unique: a batch retried after an ambiguous failure must not fail on rows that landed.
+        await this.handle.db.insert(inferenceRequests).values(rows).onConflictDoNothing();
+      },
+    });
+  }
+
+  /** Rows dropped because the database could not keep up (bounded buffer) or kept failing. */
+  get dropped(): number {
+    return this.writer.dropped;
+  }
 
   async record(t: RequestTelemetry) {
-    await this.handle.db.insert(inferenceRequests).values({
+    this.writer.add({
       requestId: t.requestId,
       requestedModel: t.requestedModel,
       resolvedModel: t.resolvedModel,
@@ -101,6 +155,7 @@ export class PostgresTelemetrySink implements TelemetrySink {
       errorType: t.errorType,
       finishReason: t.finishReason,
       toolCallCount: t.toolCallCount,
+      toolCallAsText: t.toolCallAsText ?? false,
       clientDisconnected: t.clientDisconnected,
       requestHadTools: t.requestHadTools,
       retries: t.retries,
@@ -113,18 +168,22 @@ export class PostgresTelemetrySink implements TelemetrySink {
       latencyMs: t.latencyMs,
       timeToFirstTokenMs: t.timeToFirstTokenMs,
       generationMs: t.generationMs,
+      attemptTtftMs: t.attemptTtftMs ?? null,
       estimatedCostUsd: t.estimatedCostUsd,
       costStatus: t.costStatus,
       pricingVersion: t.pricingSnapshot?.version ?? null,
       pricingSnapshot: t.pricingSnapshot,
       metadata: t.metadata,
       sessionId: t.sessionId ?? null,
+      apiFormat: t.apiFormat ?? "chat_completions",
       startedAt: t.startedAt,
       createdAt: t.timestamp,
     });
   }
 
-  async flush() {}
+  async flush() {
+    await this.writer.flush();
+  }
 
   async healthy() {
     return this.handle.ping();
@@ -137,11 +196,20 @@ export class PostgresTelemetrySink implements TelemetrySink {
  */
 export class TelemetryService {
   private readonly pending = new Set<Promise<void>>();
+  private droppedCount = 0;
+  private lastDropLog = 0;
 
   constructor(
     private readonly sink: TelemetrySink,
     private readonly logger: Logger,
+    /** Sink writes in flight at most; beyond it records are dropped (counted, logged) instead of piling up in memory. */
+    private readonly maxPending = 5_000,
   ) {}
+
+  /** Records dropped because the sink could not keep up. */
+  get dropped(): number {
+    return this.droppedCount;
+  }
 
   get sinkName() {
     return this.sink.name;
@@ -158,8 +226,10 @@ export class TelemetryService {
         status: t.status,
         httpStatus: t.httpStatus,
         errorCode: t.errorCode,
+        ...(t.toolCallAsText ? { toolCallAsText: true } : {}),
         latencyMs: t.latencyMs,
         ttftMs: t.timeToFirstTokenMs,
+        generationMs: t.generationMs,
         inputTokens: t.usage.inputTokens,
         outputTokens: t.usage.outputTokens,
         usageSource: t.usage.source,
@@ -170,6 +240,16 @@ export class TelemetryService {
       },
       "inference completed",
     );
+    if (this.pending.size >= this.maxPending) {
+      this.droppedCount++;
+      const now = Date.now();
+      // At most one warning per 10 s: a dropping sink must not also flood the log.
+      if (now - this.lastDropLog >= 10_000) {
+        this.lastDropLog = now;
+        this.logger.warn({ sink: this.sink.name, pending: this.pending.size, droppedTotal: this.droppedCount }, "telemetry sink is not keeping up: record dropped");
+      }
+      return;
+    }
     const p = this.sink
       .record(t)
       .catch((err: unknown) => {
@@ -184,7 +264,14 @@ export class TelemetryService {
     await this.sink.flush();
   }
 
-  healthy(): Promise<boolean | null> {
-    return this.sink.healthy();
+  /** The sink's health, answered within `timeoutMs` (a stuck database counts as unhealthy). */
+  async healthy(timeoutMs = 1_000): Promise<boolean | null> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), timeoutMs)));
+    try {
+      return await Promise.race([this.sink.healthy().catch(() => false), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }

@@ -3,6 +3,8 @@ import { createAuthHook, StaticKeyAuthenticator, type Authenticator } from "./ap
 import { registerErrorHandling } from "./api/middleware/error-handler.js";
 import { genRequestId, REQUEST_ID_HEADER } from "./api/middleware/request-id.js";
 import { registerChatCompletionsRoute } from "./api/routes/chat-completions.js";
+import { registerAnthropicMessagesRoutes } from "./api/routes/anthropic-messages.js";
+import { registerResponsesRoutes } from "./api/routes/responses.js";
 import { registerHealthRoutes } from "./api/routes/health.js";
 import { registerModelsRoutes } from "./api/routes/models.js";
 import { registerRoutingAnalyticsRoutes } from "./api/routes/routing-analytics.js";
@@ -44,8 +46,14 @@ export interface AppOptions {
   logRequestContent?: boolean;
   /** Max request body in bytes; coding agents send large contexts. */
   bodyLimit?: number;
-  /** Streaming: longest wait for the first data event before the response opens anyway (the server uses 2 x REQUEST_TIMEOUT_MS). */
+  /** Streaming: longest wait for the first data event before the response opens anyway (the server uses firstDataHoldMsFor: past every per-model first-byte limit). */
   firstDataHoldMs?: number;
+  /** On close, the longest wait for pending telemetry and session writes. */
+  shutdownFlushMs?: number | (() => number);
+  /** Streaming: longest wait for a client that stopped reading before its connection is dropped. */
+  clientStallMs?: number;
+  /** Telemetry writes in flight at most (TELEMETRY_MAX_PENDING). */
+  telemetryMaxPending?: number;
 
   // ---- Phase 2: routing (all optional; defaults keep Phase 1 behaviour for explicit models) ----
   /** Routing configuration (config/routing.json). Defaults apply when omitted. */
@@ -75,6 +83,8 @@ export interface RoutyApp {
   routingTelemetry: RoutingTelemetryService;
   routingStats: RoutingStatsSource;
   sessions: SessionManager;
+  /** End every in-flight request now (graceful shutdown past its drain deadline): streams end with an in-band error. */
+  abortInFlight(): void;
 }
 
 /** Startup checks that tie routing config to the model registry. Throws on misconfiguration. */
@@ -99,6 +109,27 @@ function validateRouting(cfg: RoutingConfig, models: ModelRegistry, predictor: R
   for (const id of Object.keys(cfg.models)) {
     if (!models.find(id)) logger.warn({ model: id }, "routing config references an unknown model");
   }
+  warnIfBalancedHasNoCostSignal(cfg, models, logger);
+}
+
+/**
+ * Balanced routing without any cost signal ranks on quality, latency and reliability
+ * only, so `auto` tends to send every request (one-word answers included) to the
+ * best-quality model (R-44). Not an error: it is a valid configuration, but rarely the
+ * intended one.
+ */
+export function warnIfBalancedHasNoCostSignal(cfg: RoutingConfig, models: ModelRegistry, logger: Logger): void {
+  if (!cfg.enabled) return;
+  const balancedReachable = cfg.defaultStrategy === "balanced" || (cfg.policy.allowClientStrategy && cfg.policy.allowedStrategies.includes("balanced"));
+  if (!balancedReachable) return;
+  const enabled = models.listAll().filter((m) => m.enabled);
+  if (enabled.length < 2) return;
+  const withCost = enabled.filter((m) => m.pricing !== null || cfg.models[m.id]?.relativeCost !== undefined);
+  if (withCost.length > 0) return;
+  logger.warn(
+    { models: enabled.map((m) => m.id) },
+    "balanced routing has no cost signal: no enabled model has verified pricing (config/models.json) or a declared relativeCost (routing config models.<id>.relativeCost), so its cost term is dropped and cheap requests are not steered to cheaper models",
+  );
 }
 
 export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
@@ -114,7 +145,8 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   for (const id of opts.providers.ids()) health.register(id);
   const modelHealth = new ProviderHealthTracker();
   const models = new ModelRegistry(opts.models, (providerId) => opts.providers.has(providerId));
-  const telemetry = new TelemetryService(opts.telemetrySink, opts.logger);
+  const telemetry = new TelemetryService(opts.telemetrySink, opts.logger, opts.telemetryMaxPending);
+  const shutdown = new AbortController();
   const inference = new InferenceService({
     models,
     providers: opts.providers,
@@ -130,9 +162,15 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   const routingConfig = parseRoutingConfig(opts.routing ?? {});
   const predictor = opts.predictor ?? new DisabledResearchPredictor();
   validateRouting(routingConfig, models, predictor, opts.logger);
-  const routingStats = opts.routingStats ?? new InMemoryRoutingStats(routingConfig.stats.inMemoryWindowSize, routingConfig.stats.windowHours);
+  const routingStats =
+    opts.routingStats ??
+    new InMemoryRoutingStats(routingConfig.stats.inMemoryWindowSize, routingConfig.stats.windowHours, {
+      recentWindowHours: routingConfig.stats.recentWindowHours,
+      minRebuildMs: routingConfig.stats.inMemoryRebuildMs,
+      minSamples: routingConfig.stats.minSamples,
+    });
   const quality = new QualityStore(opts.qualityScores ?? null, routingConfig.quality, routingConfig.models);
-  const routingTelemetry = new RoutingTelemetryService(opts.routingTelemetrySink ?? new LogRoutingTelemetrySink(opts.logger), opts.logger);
+  const routingTelemetry = new RoutingTelemetryService(opts.routingTelemetrySink ?? new LogRoutingTelemetrySink(opts.logger), opts.logger, opts.telemetryMaxPending);
   const engine = new RoutingEngine({
     config: routingConfig,
     models,
@@ -175,13 +213,18 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   await app.register(async (v1) => {
     v1.addHook("preHandler", authenticate);
     registerModelsRoutes(v1, { models, startedAt, autoModelIds: routingConfig.enabled ? routingConfig.autoModelIds : [] });
-    registerChatCompletionsRoute(v1, {
+    const inferenceDeps = {
       inference,
       telemetry,
       logRequestContent: opts.logRequestContent ?? false,
       routing,
+      shutdownSignal: shutdown.signal,
       ...(opts.firstDataHoldMs !== undefined ? { firstDataHoldMs: opts.firstDataHoldMs } : {}),
-    });
+      ...(opts.clientStallMs !== undefined ? { clientStallMs: opts.clientStallMs } : {}),
+    };
+    registerChatCompletionsRoute(v1, inferenceDeps);
+    registerAnthropicMessagesRoutes(v1, inferenceDeps);
+    registerResponsesRoutes(v1, inferenceDeps);
     registerRoutingInfoRoutes(v1, { routing, models, quality, stats: routingStats, modelHealth });
     registerSessionLifecycleRoutes(v1, { sessions: routingConfig.session.enabled ? sessions : null });
   });
@@ -195,12 +238,32 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     registerSessionExplainRoute(admin, { routing });
   });
 
+  // Bounded: a stuck database must not hold the process open on shutdown.
   app.addHook("onClose", async () => {
-    await routingStats.stop();
-    await telemetry.flush();
-    await routingTelemetry.flush();
-    await sessions.stop();
+    const budget = opts.shutdownFlushMs ?? 5_000;
+    const flushMs = Math.max(0, typeof budget === "function" ? budget() : budget);
+    let timer: NodeJS.Timeout | undefined;
+    const flushed = (async () => {
+      await routingStats.stop();
+      await telemetry.flush();
+      await routingTelemetry.flush();
+      await sessions.stop();
+    })();
+    const timedOut = new Promise<"timeout">((resolve) => (timer = setTimeout(() => resolve("timeout"), flushMs)));
+    const r = await Promise.race([flushed.then(() => "done" as const), timedOut]).finally(() => clearTimeout(timer));
+    if (r === "timeout") opts.logger.warn({ flushMs }, "shutdown: pending telemetry/session writes not flushed in time");
   });
 
-  return { app, telemetry, health, models, modelHealth, routing, routingTelemetry, routingStats, sessions };
+  /** Grace after ending in-flight work before every remaining connection is closed. */
+  const FORCE_CLOSE_AFTER_MS = 1_000;
+  const abortInFlight = () => {
+    if (shutdown.signal.aborted) return;
+    shutdown.abort(new Error("server shutting down"));
+    // Chat requests end on the signal (streams get their in-band error first). Any other
+    // request still open (a slow analytics query, an admin call) would hold app.close() until
+    // the hard deadline, so after a short grace every remaining connection is closed.
+    const force = setTimeout(() => app.server.closeAllConnections(), FORCE_CLOSE_AFTER_MS);
+    force.unref();
+  };
+  return { app, telemetry, health, models, modelHealth, routing, routingTelemetry, routingStats, sessions, abortInFlight };
 }

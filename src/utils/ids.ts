@@ -19,3 +19,10 @@ export function acceptOrCreateRequestId(incoming: unknown): string {
 
 /** Routing decision id (persisted in routing_decisions and referenced from inference_requests.metadata). */
 export const newDecisionId = (): string => `rd_${randomUUID().replace(/-/g, "")}`;
+
+/** Anthropic-style message id (POST /v1/messages). */
+export const newAnthropicMessageId = (): string => `msg_${randomBytes(12).toString("hex")}`;
+
+/** OpenAI Responses ids: the response, its output message and its function-call items. */
+export const newResponseId = (): string => `resp_${randomBytes(12).toString("hex")}`;
+export const newResponseItemId = (prefix: "msg" | "fc" | "rs"): string => `${prefix}_${randomBytes(12).toString("hex")}`;
