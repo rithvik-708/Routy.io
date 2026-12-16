@@ -154,7 +154,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   const models = new ModelRegistry(opts.models, (providerId) => opts.providers.has(providerId));
   const telemetry = new TelemetryService(opts.telemetrySink, opts.logger, opts.telemetryMaxPending);
   const spendGuard = opts.spendGuard;
-  if (spendGuard) telemetry.addObserver((t) => spendGuard.add(t.estimatedCostUsd));
+  if (spendGuard) telemetry.addObserver((t) => spendGuard.add((t.estimatedCostUsd ?? 0) + (t.discardedAttemptsCostUsd ?? 0) || null));
   const shutdown = new AbortController();
   const inference = new InferenceService({
     models,

@@ -95,7 +95,13 @@ export class InferenceTracker {
    * ends up being the request's (its error ends the request, or its discarded result is
    * served after all).
    */
+  /** Estimated cost of attempts that were discarded (cut off, retried on another model). */
+  private discardedCostUsd = 0;
+
   takeAttempt(): AttemptSnapshot {
+    // A discarded attempt was still paid for: keep its cost for the daily spend cap (#141).
+    const discarded = this.model ? estimateCost(this.usage, this.model.pricing).estimatedCostUsd : null;
+    if (discarded !== null) this.discardedCostUsd += discarded;
     const snap: AttemptSnapshot = {
       elapsedMs: this.upstreamStart === null ? null : Math.round(performance.now() - this.upstreamStart),
       model: this.model,
@@ -187,6 +193,7 @@ export class InferenceTracker {
       generationMs:
         this.upstreamStart !== null && this.upstreamEnd !== null ? Math.round(this.upstreamEnd - this.upstreamStart) : null,
       estimatedCostUsd: cost.estimatedCostUsd,
+      ...(this.discardedCostUsd > 0 ? { discardedAttemptsCostUsd: Math.round(this.discardedCostUsd * 1e10) / 1e10 } : {}),
       costStatus: cost.status,
       pricingSnapshot: cost.pricingSnapshot,
       metadata:

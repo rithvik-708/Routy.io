@@ -30,6 +30,7 @@ describe("daily spend cap (#141)", () => {
     expect(body.error.code).toBe("daily_spend_cap_reached");
     expect(body.error.message).toContain("ROUTY_DAILY_SPEND_CAP_USD = 3 USD");
     expect(body.error.message).toMatch(/resume at \d{4}-\d{2}-\d{2}T00:00:00/);
+    expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
     expect(up.requests).toHaveLength(2);
   });
 

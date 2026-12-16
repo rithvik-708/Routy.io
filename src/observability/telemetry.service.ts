@@ -65,6 +65,8 @@ export interface RequestTelemetry {
 
   estimatedCostUsd: number | null;
   costStatus: CostStatus;
+  /** Estimated cost of attempts discarded before the served one (not persisted; counted by the spend cap). */
+  discardedAttemptsCostUsd?: number;
   pricingSnapshot: ModelPricing | null;
 
   metadata: Record<string, unknown>;
