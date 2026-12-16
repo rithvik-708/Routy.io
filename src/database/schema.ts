@@ -143,6 +143,8 @@ export const routingDecisions = pgTable(
 
     shadowAgreement: boolean("shadow_agreement"),
     shadowCostDeltaUsd: numeric("shadow_cost_delta_usd", { precision: 20, scale: 10, mode: "number" }),
+    /** "measured" (provider usage priced at both models) or "estimated" (pre-call estimates). */
+    shadowCostDeltaSource: text("shadow_cost_delta_source"),
     shadowLatencyDeltaMs: integer("shadow_latency_delta_ms"),
     shadowQualityDelta: doublePrecision("shadow_quality_delta"),
 
