@@ -18,6 +18,14 @@ describe("production boot (#140)", () => {
     expect(() => loadEnv({ NODE_ENV: "production", ROUTY_API_KEY: KEY, ROUTY_ADMIN_API_KEY: KEY, TELEMETRY_SINK: "log" })).toThrow(/must differ/);
   });
 
+  it("defaults to the locked-down routing config in production", () => {
+    expect(loadEnv({ NODE_ENV: "production", ROUTY_API_KEY: KEY, ROUTY_ADMIN_API_KEY: ADMIN, TELEMETRY_SINK: "log" }).ROUTING_CONFIG_PATH).toBe("config/routing.production.json");
+    expect(loadEnv({ ROUTY_API_KEY: KEY, TELEMETRY_SINK: "log" }).ROUTING_CONFIG_PATH).toBe("config/routing.json");
+    expect(
+      loadEnv({ NODE_ENV: "production", ROUTY_API_KEY: KEY, ROUTY_ADMIN_API_KEY: ADMIN, TELEMETRY_SINK: "log", ROUTING_CONFIG_PATH: "custom.json" }).ROUTING_CONFIG_PATH,
+    ).toBe("custom.json");
+  });
+
   it("boots in production with a separate admin key, and outside production without one", () => {
     expect(loadEnv({ NODE_ENV: "production", ROUTY_API_KEY: KEY, ROUTY_ADMIN_API_KEY: ADMIN, TELEMETRY_SINK: "log" }).ROUTY_ADMIN_API_KEY).toBe(ADMIN);
     expect(() => loadEnv({ ROUTY_API_KEY: KEY, TELEMETRY_SINK: "log" })).not.toThrow();

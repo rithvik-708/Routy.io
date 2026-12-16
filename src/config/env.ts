@@ -70,7 +70,8 @@ export const envSchema = z
     MODELS_CONFIG_PATH: z.preprocess(emptyToUndefined, z.string().default("config/models.json")),
 
     // ---- Phase 2: routing ----
-    ROUTING_CONFIG_PATH: z.preprocess(emptyToUndefined, z.string().default("config/routing.json")),
+    /** Default: config/routing.production.json when NODE_ENV=production (no client overrides), else config/routing.json. */
+    ROUTING_CONFIG_PATH: optionalString,
     QUALITY_SCORES_PATH: z.preprocess(emptyToUndefined, z.string().default("config/quality-scores.json")),
     /**
      * Separate key for /v1/routing/explain and /v1/analytics/*. Outside production it falls back to
@@ -137,6 +138,9 @@ export const envSchema = z
 
 export type Env = z.infer<typeof envSchema>;
 
+export const DEFAULT_ROUTING_CONFIG_PATH = "config/routing.json";
+export const PRODUCTION_ROUTING_CONFIG_PATH = "config/routing.production.json";
+
 export class ConfigError extends Error {
   constructor(message: string) {
     super(message);
@@ -145,11 +149,14 @@ export class ConfigError extends Error {
 }
 
 /** Parse and validate configuration. Throws ConfigError with a readable, secret-free message. */
-export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
+export function loadEnv(source: Record<string, string | undefined> = process.env): Env & { ROUTING_CONFIG_PATH: string } {
   const result = envSchema.safeParse(source);
   if (!result.success) {
     const lines = result.error.issues.map((i) => `  - ${i.path.join(".") || "(root)"}: ${i.message}`);
     throw new ConfigError(`Invalid Routy configuration:\n${lines.join("\n")}\nSee .env.example for all options.`);
   }
-  return result.data;
+  const env = result.data;
+  // Production defaults to the locked-down routing policy unless the operator names a file.
+  env.ROUTING_CONFIG_PATH ??= env.NODE_ENV === "production" ? PRODUCTION_ROUTING_CONFIG_PATH : DEFAULT_ROUTING_CONFIG_PATH;
+  return env as Env & { ROUTING_CONFIG_PATH: string };
 }

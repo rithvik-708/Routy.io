@@ -182,7 +182,7 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `SHUTDOWN_TIMEOUT_MS` | `25000` | The process exits by then whatever happens (must be at least the drain + 3 s, for the telemetry flush). Keep it below Docker's `stop_grace_period` (30 s in docker-compose.yml) |
 | `LOG_LEVEL`, `LOG_PRETTY` | `info`, `false` | Structured logging (pino). JSON logs are written to stdout asynchronously, each line as soon as the previous write is done (flushed on shutdown and exit), so logging never blocks token streaming |
 | `LOG_REQUEST_CONTENT` | `false` | Debug only: log prompts at debug level. Never stored in the database |
-| `ROUTING_CONFIG_PATH` | `config/routing.json` | Routing engine config (strategies, policy, weights, tiers). For production use `config/routing.production.json`: clients cannot override strategy, constraints, shadow, affinity or fallback |
+| `ROUTING_CONFIG_PATH` | `config/routing.json`; `config/routing.production.json` when `NODE_ENV=production` | Routing engine config (strategies, policy, weights, tiers). For production use `config/routing.production.json`: clients cannot override strategy, constraints, shadow, affinity or fallback |
 | `QUALITY_SCORES_PATH` | `config/quality-scores.json` | Benchmark dev-split quality scores (optional) |
 | `ROUTY_ADMIN_API_KEY` | falls back to `ROUTY_API_KEY`; **required and must differ** when `NODE_ENV=production` | Bearer key for `/v1/routing/explain` and `/v1/analytics/*` |
 | `RESEARCH_PREDICTOR_URL` | – | Optional learned predictor (`routy.predictor.v1`); unset = disabled |
