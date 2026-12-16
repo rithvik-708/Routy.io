@@ -1,3 +1,4 @@
+import { ConfigError } from "./config/env.js";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 import { createAuthHook, StaticKeyAuthenticator, type Authenticator } from "./api/middleware/authentication.js";
 import { registerErrorHandling } from "./api/middleware/error-handler.js";
@@ -171,6 +172,13 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   const routingConfig = parseRoutingConfig(opts.routing ?? {});
   const predictor = opts.predictor ?? new DisabledResearchPredictor();
   validateRouting(routingConfig, models, predictor, opts.logger);
+  // Documents only travel on the native Anthropic provider; any other would drop them (#136).
+  for (const m of models.listAll()) {
+    const p = opts.providers.get(m.providerId);
+    if (m.capabilities.documents && p && p.kind !== "anthropic") {
+      throw new ConfigError(`Model '${m.id}' has capabilities.documents, but its provider '${m.providerId}' is '${p.kind}': documents need a provider of kind "anthropic".`);
+    }
+  }
   const routingStats =
     opts.routingStats ??
     new InMemoryRoutingStats(routingConfig.stats.inMemoryWindowSize, routingConfig.stats.windowHours, {

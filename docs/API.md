@@ -206,7 +206,7 @@ Anthropic Messages API compatible (R-37).
 | `metadata.user_id` | forwarded as the end-user id |
 | `thinking` | accepted. When enabled, the model's own reasoning (if it returns any) comes back as `thinking` blocks with an empty `signature`. Routy can't set a thinking budget upstream |
 | `cache_control` (any block) | **kept** when the model's provider is `"kind": "anthropic"`: the request's blocks go upstream unchanged, so prompt caching works and cache reads/writes are billed and recorded as Anthropic reports them. Dropped for any other upstream |
-| `document` blocks (PDF, text) | user turns only. Served only by a model with `"documents": true` in its capabilities on an Anthropic provider: `auto` routing picks only such models; any other explicit model is a `400` |
+| `document` blocks (PDF, text) | user turns only. Served only by a model with `"documents": true` in its capabilities on an Anthropic provider: `auto` routing picks only such models; any other explicit model is a `400`. `citations` must be absent or disabled (citation blocks are not returned yet). Routing sizes a text document by its text; a PDF's pages are not in the token estimate, so the upstream enforces its context window |
 | `service_tier` | accepted and **ignored** |
 | `routing` | Routy's routing controls (with the SDKs: `extra_body`) |
 

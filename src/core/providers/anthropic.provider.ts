@@ -176,7 +176,10 @@ export function toAnthropicMessages(messages: ChatMessage[]): { system?: string;
 function mergeTurns(turns: AnthropicNativeContent["messages"]): WireTurn[] {
   const out: WireTurn[] = [];
   for (const t of turns) {
-    const blocks = typeof t.content === "string" ? [{ type: "text", text: t.content }] : t.content;
+    // Messages refuses empty text blocks; the re-encoded path drops them too.
+    const isBlank = (b: Record<string, unknown>) => b["type"] === "text" && typeof b["text"] === "string" && b["text"].trim() === "";
+    const blocks = (typeof t.content === "string" ? [{ type: "text", text: t.content }] : t.content).filter((b) => !isBlank(b));
+    if (blocks.length === 0) continue;
     const last = out[out.length - 1];
     if (last && last.role === t.role) last.content.push(...blocks);
     else out.push({ role: t.role, content: [...blocks] });

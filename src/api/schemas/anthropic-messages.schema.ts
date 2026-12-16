@@ -51,7 +51,11 @@ const documentBlock = z
     source: z.looseObject({ type: z.string().min(1) }),
     title: z.string().nullish(),
     context: z.string().nullish(),
-    citations: z.looseObject({}).nullish(),
+    /** Citations are not returned to the client yet, so asking for them is refused rather than silently ignored. */
+    citations: z
+      .object({ enabled: z.literal(false, "citations are not supported yet: Routy does not return citation blocks") })
+      .strict()
+      .nullish(),
     cache_control: cacheControl,
   })
   .strict();
@@ -254,8 +258,12 @@ export function toNormalizedAnthropicMessages(req: Pick<AnthropicMessagesRequest
     for (const b of blocks) {
       if (b.type === "tool_result") out.push({ role: "tool", toolCallId: b.tool_use_id, content: toolResultText(b) });
       else if (b.type === "text" || b.type === "image") rest.push(toPart(b));
-      // Routing and token estimates see a marker; the document itself only travels in anthropicNative.
-      else if (b.type === "document") rest.push({ type: "text", text: `[document${b.title ? `: ${b.title}` : ""}]` });
+      // Routing and token estimates see a marker (plus a text document's own text, so it is sized);
+      // the document itself only travels in anthropicNative. A PDF's pages are not counted.
+      else if (b.type === "document") {
+        const data = b.source["type"] === "text" && typeof b.source["data"] === "string" ? `\n${b.source["data"]}` : "";
+        rest.push({ type: "text", text: `[document${b.title ? `: ${b.title}` : ""}]${data}` });
+      }
     }
     if (rest.length > 0) out.push({ role: "user", content: partsToContent(rest) });
   }

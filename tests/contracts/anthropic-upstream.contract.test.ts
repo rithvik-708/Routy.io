@@ -250,6 +250,18 @@ describe("native Anthropic upstream through Routy (#135)", () => {
       expect(upstream.requests[0]!.url).toBe("/v1/messages");
     });
 
+    it("refuses document citations (not returned yet) and drops blank text blocks", async () => {
+      const cite = await fetch(`${app.baseUrl}/v1/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-api-key": TEST_KEY, "anthropic-version": "2023-06-01" },
+        body: JSON.stringify({ model: "claude-test", max_tokens: 5, messages: [{ role: "user", content: [{ type: "document", source: { type: "text", media_type: "text/plain", data: "x" }, citations: { enabled: true } }] }] }),
+      });
+      expect(cite.status).toBe(400);
+      upstream.setHandlers((_r, res) => sendJson(res, 200, anthropicMessage({ text: "ok" })));
+      await anthropic.messages.create({ model: "claude-test", max_tokens: 5, messages: [{ role: "user", content: [{ type: "text", text: " " }, { type: "text", text: "hi" }] }] });
+      expect(upstream.requests[0]!.body.messages).toEqual([{ role: "user", content: [{ type: "text", text: "hi" }] }]);
+    });
+
     it("thinking blocks in history are not forwarded, and roles stay alternating", async () => {
       upstream.setHandlers((_r, res) => sendJson(res, 200, anthropicMessage({ text: "ok" })));
       await anthropic.messages.create({
@@ -263,5 +275,11 @@ describe("native Anthropic upstream through Routy (#135)", () => {
       });
       expect(upstream.requests[0]!.body.messages).toEqual([{ role: "user", content: [{ type: "text", text: "a" }, { type: "text", text: "b" }] }]);
     });
+  });
+
+  it("documents on a non-Anthropic provider is a configuration error", async () => {
+    await expect(
+      startTestApp({ upstreamUrl: "http://127.0.0.1:9", models: [...TEST_MODELS, { id: "bad-doc", providerId: "openai", providerModelId: "x", capabilities: { ...caps, documents: true } }] }),
+    ).rejects.toThrow(/documents need a provider of kind "anthropic"/);
   });
 });
