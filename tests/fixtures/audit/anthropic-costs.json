@@ -1,0 +1,52 @@
+{
+  "data": [
+    {
+      "starting_at": "2026-12-01T00:00:00Z",
+      "ending_at": "2026-12-02T00:00:00Z",
+      "results": [
+        {
+          "amount": "20.0",
+          "currency": "USD",
+          "model": "claude-sonnet-5-5",
+          "cost_type": "tokens",
+          "token_type": "uncached_input_tokens",
+          "description": null
+        },
+        {
+          "amount": "9.0",
+          "currency": "USD",
+          "model": "claude-sonnet-5-5",
+          "cost_type": "tokens",
+          "token_type": "cache_read_input_tokens",
+          "description": null
+        },
+        {
+          "amount": "10.0",
+          "currency": "USD",
+          "model": "claude-sonnet-5-5",
+          "cost_type": "tokens",
+          "token_type": "cache_creation.ephemeral_5m_input_tokens",
+          "description": null
+        },
+        {
+          "amount": "20.0",
+          "currency": "USD",
+          "model": "claude-sonnet-5-5",
+          "cost_type": "tokens",
+          "token_type": "output_tokens",
+          "description": null
+        },
+        {
+          "amount": "50.0",
+          "currency": "USD",
+          "model": null,
+          "cost_type": "web_search",
+          "token_type": null,
+          "description": null
+        }
+      ]
+    }
+  ],
+  "has_more": false,
+  "next_page": null
+}
