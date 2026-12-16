@@ -22,6 +22,7 @@ import { PostgresRoutingStats } from "./observability/routing-stats.postgres.js"
 import { PostgresSessionStore } from "./core/sessions/session-store.postgres.js";
 import type { SessionStore } from "./core/sessions/session-store.js";
 import { TelemetryRetention } from "./observability/telemetry-retention.js";
+import { SpendGuard } from "./core/limits/spend-guard.js";
 
 async function main() {
   let env;
@@ -114,6 +115,26 @@ async function main() {
   let shutdownStartedAt = 0;
   const POOL_CLOSE_MARGIN_MS = 2_000;
 
+  let spendGuard: SpendGuard | undefined;
+  if (env.ROUTY_DAILY_SPEND_CAP_USD !== undefined) {
+    spendGuard = new SpendGuard(env.ROUTY_DAILY_SPEND_CAP_USD);
+    if (db) {
+      // Seed with today's recorded spend so a restart does not reset the cap.
+      try {
+        const midnight = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`;
+        const rows = await db.sql<{ usd: string | null }[]>`
+          select sum(estimated_cost_usd)::text as usd from inference_requests where created_at >= ${midnight}::timestamptz`;
+        spendGuard.seed(Number(rows[0]?.usd ?? 0));
+      } catch (err) {
+        logger.warn({ err }, "could not read today's spend for the daily cap; counting from zero");
+      }
+    }
+    logger.info({ capUsd: env.ROUTY_DAILY_SPEND_CAP_USD, spentTodayUsd: spendGuard.spent }, "daily spend cap enabled");
+  }
+  if (env.ROUTY_PASSTHROUGH) {
+    logger.warn("ROUTY_PASSTHROUGH is on: no routing, shadow, fallback or sessions; every request uses the model it names");
+  }
+
   const { app, abortInFlight } = await buildApp({
     logger,
     routyApiKey: env.ROUTY_API_KEY,
@@ -137,6 +158,8 @@ async function main() {
     analytics,
     ...(sessionStore ? { sessionStore } : {}),
     sessionAnalytics,
+    ...(spendGuard ? { spendGuard } : {}),
+    passthrough: env.ROUTY_PASSTHROUGH,
   });
 
   /**

@@ -11,6 +11,7 @@ import type { RoutingAnalyticsService } from "../../src/analytics/routing-analyt
 import type { RoutingPredictor } from "../../src/core/routing/prediction/prediction.types.js";
 import type { QualityScoresFile } from "../../src/core/routing/quality/quality-store.js";
 import type { RoutingConfigInput } from "../../src/core/routing/routing.config.js";
+import type { SpendGuard } from "../../src/core/limits/spend-guard.js";
 import type { SessionStore } from "../../src/core/sessions/session-store.js";
 import type { SessionAnalyticsService } from "../../src/analytics/session-analytics.service.js";
 import {
@@ -68,6 +69,8 @@ export async function startTestApp(opts: {
   /** Defaults to 2 x timeoutMs, as the server uses 2 x REQUEST_TIMEOUT_MS. */
   firstDataHoldMs?: number;
   shutdownFlushMs?: number;
+  spendGuard?: SpendGuard;
+  passthrough?: boolean;
 }): Promise<TestApp> {
   const timeoutMs = opts.timeoutMs ?? 2_000;
   const providers = new ProviderRegistry()
@@ -97,6 +100,8 @@ export async function startTestApp(opts: {
     ...(opts.analytics !== undefined ? { analytics: opts.analytics } : {}),
     ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
     ...(opts.sessionAnalytics !== undefined ? { sessionAnalytics: opts.sessionAnalytics } : {}),
+    ...(opts.spendGuard ? { spendGuard: opts.spendGuard } : {}),
+    ...(opts.passthrough !== undefined ? { passthrough: opts.passthrough } : {}),
   });
   await routy.app.listen({ host: "127.0.0.1", port: 0 });
   const { port } = routy.app.server.address() as AddressInfo;

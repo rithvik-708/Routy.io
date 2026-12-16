@@ -15,6 +15,7 @@ import { ProviderError, serverShuttingDown, toRoutyError, unsupportedParameter }
 import type { RoutingControls } from "../schemas/chat-completion.schema.js";
 import type { ApiFormat, ParsedWireRequest, WireAdapter } from "../adapters/wire-adapter.js";
 import { REQUEST_ID_HEADER } from "../middleware/request-id.js";
+import type { SpendGuard } from "../../core/limits/spend-guard.js";
 
 export interface InferenceRouteDeps {
   inference: InferenceService;
@@ -37,6 +38,14 @@ export interface InferenceRouteDeps {
    * before the connection is dropped and the upstream released. Defaults to 60 s.
    */
   clientStallMs?: number;
+  /** Daily spend cap (ROUTY_DAILY_SPEND_CAP_USD). */
+  spendGuard?: SpendGuard;
+  /**
+   * Kill switch (ROUTY_PASSTHROUGH): no routing, shadow, fallback or sessions; the named model is
+   * used as is and "auto" goes to routing.safeDefaultModel. Routing controls are ignored, not
+   * rejected, so turning it on never breaks a client.
+   */
+  passthrough?: boolean;
 }
 
 const DEFAULT_FIRST_DATA_HOLD_MS = 120_000;
@@ -213,6 +222,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
     let attemptModels: ModelConfig[];
     const chain: FallbackStep[] = [];
     try {
+      deps.spendGuard?.assertUnderCap();
       parsed = adapter.parse(request.body);
       tracker.streaming = parsed.stream;
       if (deps.logRequestContent) {
@@ -221,7 +231,14 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       }
       inferenceReq = parsed.inference;
       tracker.requestHadTools = (inferenceReq.tools?.length ?? 0) > 0;
-      if (deps.routing) {
+      if (deps.passthrough) {
+        tracker.metadata["passthrough"] = true;
+        const cfg = deps.routing?.config;
+        if (cfg?.enabled && cfg.autoModelIds.includes(inferenceReq.model)) {
+          if (!cfg.safeDefaultModel) throw unsupportedParameter("model", `'${inferenceReq.model}' is unavailable while ROUTY_PASSTHROUGH is on and routing.safeDefaultModel is not set`);
+          inferenceReq = { ...inferenceReq, model: cfg.safeDefaultModel };
+        }
+      } else if (deps.routing) {
         routingInput = toRoutingInput(request.id, parsed.model, parsed.routing, inferenceReq, adapter.format);
         routing = deps.routing.resolve(routingInput);
         const sessionCfg = deps.routing.config.session;

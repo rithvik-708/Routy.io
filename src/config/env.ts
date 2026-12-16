@@ -108,6 +108,17 @@ export const envSchema = z
     SHUTDOWN_DRAIN_MS: intWithDefault(15_000, 0, 600_000),
     SHUTDOWN_TIMEOUT_MS: intWithDefault(25_000, 1_000, 600_000),
 
+    /**
+     * Daily ceiling on estimated spend (USD at list prices, UTC day). Over it, requests get 429
+     * until midnight UTC. Unset = no cap. Only priced models count toward it.
+     */
+    ROUTY_DAILY_SPEND_CAP_USD: z.preprocess(emptyToUndefined, z.coerce.number().positive().optional()),
+    /**
+     * Kill switch: every request runs in fixed mode on the model it names (no routing, no
+     * shadow, no fallback, no sessions); "auto" requests go to routing.safeDefaultModel.
+     */
+    ROUTY_PASSTHROUGH: booleanFlag(false),
+
     LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
     LOG_PRETTY: booleanFlag(false),
     LOG_REQUEST_CONTENT: booleanFlag(false),

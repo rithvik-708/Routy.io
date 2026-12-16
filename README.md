@@ -185,6 +185,8 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `ROUTING_CONFIG_PATH` | `config/routing.json`; `config/routing.production.json` when `NODE_ENV=production` | Routing engine config (strategies, policy, weights, tiers). For production use `config/routing.production.json`: clients cannot override strategy, constraints, shadow, affinity or fallback |
 | `QUALITY_SCORES_PATH` | `config/quality-scores.json` | Benchmark dev-split quality scores (optional) |
 | `ROUTY_ADMIN_API_KEY` | falls back to `ROUTY_API_KEY`; **required and must differ** when `NODE_ENV=production` | Bearer key for `/v1/routing/explain` and `/v1/analytics/*` |
+| `ROUTY_DAILY_SPEND_CAP_USD` | – (no cap) | Daily ceiling on estimated spend (list prices, UTC day). Over it requests get `429 daily_spend_cap_reached` until midnight UTC. Per process, seeded from today's telemetry at startup |
+| `ROUTY_PASSTHROUGH` | `false` | Kill switch: every request uses the model it names (no routing, shadow, fallback or sessions; routing controls are ignored); `auto` goes to `routing.safeDefaultModel`. Restart to apply |
 | `RESEARCH_PREDICTOR_URL` | – | Optional learned predictor (`routy.predictor.v1`); unset = disabled |
 | `RESEARCH_PREDICTOR_TIMEOUT_MS` / `RESEARCH_PREDICTOR_SEND_TEXT` | `200` / `false` | Predictor timeout; whether to send prompt text to it |
 

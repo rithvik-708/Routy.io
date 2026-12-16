@@ -30,6 +30,7 @@ import { ProviderHealthTracker } from "./core/providers/health-tracker.js";
 import type { ProviderRegistry } from "./core/providers/provider-registry.js";
 import type { Logger } from "./observability/logger.js";
 import { TelemetryService, type TelemetrySink } from "./observability/telemetry.service.js";
+import type { SpendGuard } from "./core/limits/spend-guard.js";
 
 export const ROUTY_VERSION = "0.1.0";
 
@@ -71,6 +72,12 @@ export interface AppOptions {
   /** Session persistence (Postgres in production). Defaults to an in-memory store. */
   sessionStore?: SessionStore;
   sessionAnalytics?: SessionAnalyticsService | null;
+
+  // ---- Safety ----
+  /** ROUTY_DAILY_SPEND_CAP_USD: 429 once today's estimated spend reaches it. */
+  spendGuard?: SpendGuard;
+  /** ROUTY_PASSTHROUGH: every request in fixed mode on the model it names. */
+  passthrough?: boolean;
 }
 
 export interface RoutyApp {
@@ -146,6 +153,8 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   const modelHealth = new ProviderHealthTracker();
   const models = new ModelRegistry(opts.models, (providerId) => opts.providers.has(providerId));
   const telemetry = new TelemetryService(opts.telemetrySink, opts.logger, opts.telemetryMaxPending);
+  const spendGuard = opts.spendGuard;
+  if (spendGuard) telemetry.addObserver((t) => spendGuard.add(t.estimatedCostUsd));
   const shutdown = new AbortController();
   const inference = new InferenceService({
     models,
@@ -218,6 +227,8 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
       telemetry,
       logRequestContent: opts.logRequestContent ?? false,
       routing,
+      ...(spendGuard ? { spendGuard } : {}),
+      passthrough: opts.passthrough ?? false,
       shutdownSignal: shutdown.signal,
       ...(opts.firstDataHoldMs !== undefined ? { firstDataHoldMs: opts.firstDataHoldMs } : {}),
       ...(opts.clientStallMs !== undefined ? { clientStallMs: opts.clientStallMs } : {}),
