@@ -24,7 +24,8 @@ engineer's time to run the replay. Afterwards, one step deletes all audit data.
 
 Status: the gateway, the router and the audit tools (`pnpm audit:import`, `audit:replay`,
 `audit:report`; see [docs/AUDIT.md](docs/AUDIT.md)) work today. The per-customer quality checks
-that Route relies on are in progress.
+that Route relies on (`routing.quality.live`: sampled answers judged against a baseline model)
+are built and off by default; to install on a server, see [docs/INSTALL.md](docs/INSTALL.md).
 
 ## The gateway
 
@@ -78,6 +79,7 @@ A **routing engine** sits on top of the gateway. It does not change explicit-mod
 
 - [docs/DATA_HANDLING.md](docs/DATA_HANDLING.md): what Routy stores, for how long, and where your data goes
 - [docs/AUDIT.md](docs/AUDIT.md): running the LLM spend audit, step by step
+- [docs/INSTALL.md](docs/INSTALL.md): installing Routy on a server (secrets, providers, TLS, spend cap, rollback, upgrades, rotating passwords)
 - [docs/API.md](docs/API.md): the HTTP API
 - [docs/OPENCODE.md](docs/OPENCODE.md): OpenCode integration
 - [docs/BETA_TESTING.md](docs/BETA_TESTING.md): quick-start and feedback template for beta testers
