@@ -36,6 +36,9 @@ services:
     # These win over .env: inside the container Routy must listen on all interfaces and use the
     # bundled database, whatever .env says for a non-Docker setup.
     environment:
+      # This compose file is the local/beta setup. The image defaults to NODE_ENV=production, which
+      # requires ROUTY_ADMIN_API_KEY; set NODE_ENV=production in .env for a production deployment.
+      NODE_ENV: ${NODE_ENV:-development}
       HOST: 0.0.0.0
       PORT: "4000"
       TELEMETRY_SINK: postgres
