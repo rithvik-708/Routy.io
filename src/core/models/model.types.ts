@@ -72,6 +72,11 @@ export const modelConfigSchema = z
     contextWindow: z.number().int().positive().optional(),
     /** null = pricing unknown: costs are not estimated for this model. */
     pricing: pricingSchema.nullable().default(null),
+    /**
+     * Take pricing from config/price-sheet.json instead: "provider:model", e.g.
+     * "deepinfra:meta-llama/Llama-3.3-70B-Instruct-Turbo". Leave pricing null when set.
+     */
+    priceRef: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}:.+$/, "priceRef is \"provider:model\"").optional(),
     enabled: z.boolean().default(true),
     timeouts: modelTimeoutsSchema.optional(),
   })
