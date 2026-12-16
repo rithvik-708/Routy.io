@@ -94,7 +94,16 @@ export interface NormalizedRequest {
 
 export type FinishReason = "stop" | "length" | "tool_calls" | "content_filter" | "error" | "unknown";
 
+/**
+ * Token semantics are normalised to OpenAI's: `inputTokens` is EVERY prompt token, including
+ * tokens read from the prompt cache (`cachedInputTokens`) and tokens written to it
+ * (`cacheWriteInputTokens`). OpenAI's `prompt_tokens` already includes cached tokens.
+ * Anthropic's `input_tokens` EXCLUDES them, so Anthropic usage must go through
+ * `fromAnthropicUsage` (src/core/inference/usage.ts), and Anthropic responses back to clients
+ * subtract them again. Mixing the two counts cached tokens twice or misses them.
+ */
 export interface TokenUsage {
+  /** All prompt tokens, cache reads and cache writes included (see above). */
   inputTokens: number | null;
   outputTokens: number | null;
   totalTokens: number | null;
@@ -102,6 +111,8 @@ export interface TokenUsage {
   reasoningTokens?: number | null;
   /** Subset of inputTokens served from the provider's prompt cache, when reported. */
   cachedInputTokens?: number | null;
+  /** Subset of inputTokens written to the provider's prompt cache (Anthropic), when reported. */
+  cacheWriteInputTokens?: number | null;
   /**
    * "provider": counts were reported by the upstream provider.
    * "unavailable": the provider reported nothing; counts are null (never fabricated).

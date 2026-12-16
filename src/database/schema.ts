@@ -49,7 +49,10 @@ export const inferenceRequests = pgTable(
     outputTokens: integer("output_tokens"),
     totalTokens: integer("total_tokens"),
     reasoningTokens: integer("reasoning_tokens"),
+    /** Of input_tokens (which include cache reads and writes), those read from the prompt cache. */
     cachedInputTokens: integer("cached_input_tokens"),
+    /** Of input_tokens, those written to the prompt cache (Anthropic). */
+    cacheWriteInputTokens: integer("cache_write_input_tokens"),
     /** "provider" = reported by upstream; "unavailable" = not reported (token columns null). */
     usageSource: text("usage_source", { enum: ["provider", "unavailable"] }).notNull(),
 
@@ -65,7 +68,7 @@ export const inferenceRequests = pgTable(
 
     /** Estimate from configured list prices, not the provider's billed amount. */
     estimatedCostUsd: numeric("estimated_cost_usd", { precision: 20, scale: 10, mode: "number" }),
-    costStatus: text("cost_status", { enum: ["estimated", "pricing_unknown", "usage_unavailable"] }).notNull(),
+    costStatus: text("cost_status", { enum: ["estimated", "estimated_without_cache_prices", "pricing_unknown", "usage_unavailable"] }).notNull(),
     pricingVersion: text("pricing_version"),
     pricingSnapshot: jsonb("pricing_snapshot"),
 

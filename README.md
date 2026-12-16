@@ -206,7 +206,10 @@ All options are documented in [.env.example](.env.example). The important ones:
 - `pricing` is `null` when the price is unknown, and then no cost is estimated. To
   enable cost estimates add
   `{"inputPerMillionTokens": n, "outputPerMillionTokens": n, "currency": "USD", "version": "...", "source": "<url>"}`
-  using a price sheet you have verified. Routy never invents prices.
+  using a price sheet you have verified. Routy never invents prices. Add
+  `cacheReadPerMillionTokens` / `cacheWritePerMillionTokens` for models with prompt caching:
+  without them, cached input is priced at the full input price and `cost_status` is
+  `estimated_without_cache_prices`.
 - Capabilities are enforced: e.g. sending `tools` to a model with `toolCalling: false`
   returns `400 capability_not_supported`.
 - `timeouts` (optional) overrides `REQUEST_TIMEOUT_MS` for one model, in milliseconds
@@ -258,7 +261,12 @@ drop is logged. Graceful shutdown flushes what is buffered.
   never estimated from characters.
 - `estimated_cost_usd` is computed from configured list prices. It is **not** the
   provider's billed amount. `cost_status` explains a `NULL` cost (`pricing_unknown` or
-  `usage_unavailable`).
+  `usage_unavailable`). Cost = uncached input × input price + cache reads × cache-read price
+  + cache writes × cache-write price + output × output price.
+- `input_tokens` counts every prompt token, cache reads (`cached_input_tokens`) and cache
+  writes (`cache_write_input_tokens`) included, as OpenAI reports it. Anthropic reports
+  `input_tokens` without them; Routy adds them on the way in and subtracts them again in
+  Anthropic-format responses.
 - Prompts and completions are never stored.
 - Time to first token is measured to the first output delta, including reasoning deltas.
 

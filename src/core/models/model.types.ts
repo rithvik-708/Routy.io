@@ -6,6 +6,17 @@ export const pricingSchema = z
   .object({
     inputPerMillionTokens: z.number().nonnegative(),
     outputPerMillionTokens: z.number().nonnegative(),
+    /**
+     * Price of input tokens read from the provider's prompt cache (e.g. ~10% of input on
+     * Claude and OpenAI). Omitted: cached reads are priced at the full input price and the
+     * cost status says so (`estimated_without_cache_prices`).
+     */
+    cacheReadPerMillionTokens: z.number().nonnegative().optional(),
+    /**
+     * Price of input tokens written to the prompt cache (Anthropic: 1.25x input for the
+     * 5-minute cache). Omitted: cache writes are priced at the full input price.
+     */
+    cacheWritePerMillionTokens: z.number().nonnegative().optional(),
     currency: z.literal("USD"),
     /** Identifies the price sheet used, e.g. "openai-2026-11-01"; stored with every cost. */
     version: z.string().min(1),
