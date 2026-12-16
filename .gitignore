@@ -12,3 +12,7 @@ benchmarks/results/*/sessions/
 
 # Local field-test reports (#127): never commit
 test-reports/
+
+# Audit inputs and outputs (#131): customer data, never commit
+audit-data/
+audit-out/
