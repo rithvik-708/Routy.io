@@ -99,15 +99,18 @@ const DATA_URL = /^data:([^;,]+);base64,(.*)$/s;
 function partToBlock(part: ContentPart): Record<string, unknown> {
   if (part.type === "text") return { type: "text", text: part.text };
   const m = DATA_URL.exec(part.imageUrl.url);
+  // Anthropic accepts image/jpeg only; image/jpg is a common alias.
+  const mediaType = m?.[1] === "image/jpg" ? "image/jpeg" : m?.[1];
   return m
-    ? { type: "image", source: { type: "base64", media_type: m[1], data: m[2] } }
+    ? { type: "image", source: { type: "base64", media_type: mediaType, data: m[2] } }
     : { type: "image", source: { type: "url", url: part.imageUrl.url } };
 }
 
 function contentBlocks(content: MessageContent | null): Record<string, unknown>[] {
   if (content === null) return [];
-  if (typeof content === "string") return content === "" ? [] : [{ type: "text", text: content }];
-  return content.map(partToBlock);
+  // Messages rejects empty or whitespace-only text blocks.
+  if (typeof content === "string") return content.trim() === "" ? [] : [{ type: "text", text: content }];
+  return content.filter((p) => p.type !== "text" || p.text.trim() !== "").map(partToBlock);
 }
 
 function textOf(content: MessageContent): string {
@@ -211,8 +214,10 @@ export class AnthropicProvider extends OpenAICompatibleProvider {
       messages,
     };
     if (system !== undefined) body["system"] = system;
-    if (p.temperature !== undefined) body["temperature"] = p.temperature;
-    if (p.topP !== undefined) body["top_p"] = p.topP;
+    // Messages allows temperature 0-1 (OpenAI: 0-2), and recent Claude models refuse temperature
+    // and top_p together: clamp, and send top_p only when temperature is absent.
+    if (p.temperature !== undefined) body["temperature"] = Math.min(1, p.temperature);
+    else if (p.topP !== undefined) body["top_p"] = p.topP;
     if (p.stop !== undefined && p.stop.length > 0) body["stop_sequences"] = p.stop;
     if (req.tools && req.tools.length > 0) {
       body["tools"] = req.tools.map((t) => ({
@@ -361,6 +366,8 @@ export class AnthropicProvider extends OpenAICompatibleProvider {
       let sawFinish = false;
       /** Content block index → position of the tool call within the message. */
       const toolIndex = new Map<number, number>();
+      /** Tool blocks that received argument JSON (a zero-argument call gets "{}" at its stop). */
+      const toolHasArgs = new Set<number>();
       const reader = res.body.getReader();
 
       const handle = (data: string): NormalizedStreamEvent[] => {
@@ -403,6 +410,7 @@ export class AnthropicProvider extends OpenAICompatibleProvider {
             if (d?.type === "input_json_delta" && typeof d.partial_json === "string" && d.partial_json !== "") {
               const pos = toolIndex.get(Number(ev["index"]));
               if (pos === undefined) return [];
+              toolHasArgs.add(pos);
               return [{ type: "tool_call_delta", choiceIndex: 0, index: pos, argumentsDelta: d.partial_json }];
             }
             return [];
@@ -415,6 +423,12 @@ export class AnthropicProvider extends OpenAICompatibleProvider {
               return [{ type: "finish", choiceIndex: 0, finishReason: anthropicFinishReason(reason) }];
             }
             return [];
+          }
+          case "content_block_stop": {
+            const pos = toolIndex.get(Number(ev["index"]));
+            if (pos === undefined || toolHasArgs.has(pos)) return [];
+            toolHasArgs.add(pos);
+            return [{ type: "tool_call_delta", choiceIndex: 0, index: pos, argumentsDelta: "{}" }];
           }
           case "message_stop":
             sawStop = true;
@@ -432,7 +446,7 @@ export class AnthropicProvider extends OpenAICompatibleProvider {
             });
           }
           default:
-            // ping, content_block_stop, signature deltas and future event types.
+            // ping, signature deltas and future event types.
             return [];
         }
       };

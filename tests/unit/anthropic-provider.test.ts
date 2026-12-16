@@ -63,6 +63,22 @@ describe("AnthropicProvider.buildBody (#135)", () => {
     expect(body).not.toHaveProperty("stop");
   });
 
+  it("clamps temperature to 1 and never sends temperature with top_p", () => {
+    const b = (params: Record<string, number>) => p.buildBody({ providerModelId: "c", messages: [{ role: "user", content: "x" }], params }, false);
+    expect(b({ temperature: 1.5, topP: 0.9 })).toMatchObject({ temperature: 1 });
+    expect(b({ temperature: 1.5, topP: 0.9 })).not.toHaveProperty("top_p");
+    expect(b({ topP: 0.9 })).toMatchObject({ top_p: 0.9 });
+  });
+
+  it("drops empty text blocks and normalizes image/jpg", () => {
+    const out = toAnthropicMessages([
+      { role: "user", content: [{ type: "text", text: " " }, { type: "image_url", imageUrl: { url: "data:image/jpg;base64,AA" } }] },
+      { role: "assistant", content: "  ", toolCalls: [{ id: "t", type: "function", function: { name: "f", arguments: "{}" } }] },
+    ]);
+    expect(out.messages[0]!.content).toEqual([{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AA" } }]);
+    expect(out.messages[1]!.content).toEqual([{ type: "tool_use", id: "t", name: "f", input: {} }]);
+  });
+
   it("tool_choice none / auto / required", () => {
     const tc = (toolChoice: "none" | "auto" | "required") => p.buildBody({ providerModelId: "c", messages: [], params: {}, tools, toolChoice }, false)["tool_choice"];
     expect(tc("none")).toEqual({ type: "none" });

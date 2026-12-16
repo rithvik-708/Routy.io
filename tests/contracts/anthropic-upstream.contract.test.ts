@@ -144,6 +144,23 @@ describe("native Anthropic upstream through Routy (#135)", () => {
     expect(upstream.requests[0]!.body).toMatchObject({ system: "Be brief.", tool_choice: { type: "any" }, max_tokens: 4096 });
   });
 
+  it("a streamed zero-argument tool call ends with arguments {} (OpenAI SDK)", async () => {
+    upstream.setHandlers((_r, res) =>
+      sendAnthropicSse(res, [
+        { type: "message_start", message: { id: "m", type: "message", role: "assistant", model: "claude-test", content: [], usage: { input_tokens: 5, output_tokens: 1 } } },
+        { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_n", name: "now", input: {} } },
+        { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "" } },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 3 } },
+        { type: "message_stop" },
+      ]),
+    );
+    const stream = await openai.chat.completions.create({ model: "claude-test", stream: true, messages: [{ role: "user", content: "time?" }], tools: [{ type: "function", function: { name: "now", parameters: { type: "object", properties: {} } } }] });
+    let args = "";
+    for await (const c of stream) args += c.choices[0]?.delta.tool_calls?.[0]?.function?.arguments ?? "";
+    expect(args).toBe("{}");
+  });
+
   describe("errors", () => {
     it("upstream 400 surfaces as a BadRequestError with Anthropic's message", async () => {
       upstream.setHandlers((_r, res) => sendJson(res, 400, anthropicError("invalid_request_error", "prompt is too long: 300000 tokens > 200000 maximum")));
