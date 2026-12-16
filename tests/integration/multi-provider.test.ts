@@ -133,6 +133,17 @@ describe("providers file validation", () => {
     expect(() => loadProvidersFile(p)).toThrow(/environment variable NAME/);
   });
 
+  it("refuses Routy's own secrets as a provider key variable", () => {
+    const p = write({ providers: [{ id: "x", baseUrl: "https://x.example/v1", apiKeyEnv: "ROUTY_API_KEY" }] });
+    expect(() => loadProvidersFile(p)).toThrow(/Routy's own secrets/);
+  });
+
+  it("does not quote the file in a JSON error", () => {
+    const p = join(mkdtempSync(join(tmpdir(), "routy-providers-")), "p.json");
+    writeFileSync(p, '{"providers": [{"apiKey": "sk-pasted-secret-999"');
+    expect(() => loadProvidersFile(p)).toThrow(/not valid JSON$/);
+  });
+
   it("rejects duplicate ids", () => {
     const e = { id: "x", baseUrl: "https://x.example/v1", apiKeyEnv: "X_KEY" };
     expect(() => loadProvidersFile(write({ providers: [e, e] }))).toThrow(/duplicate provider id/);
@@ -151,7 +162,7 @@ describe("legacy single-provider .env", () => {
     const env = loadEnv({ ROUTY_API_KEY: ROUTY_KEY, TELEMETRY_SINK: "log", OPENAI_API_KEY: "sk-legacy-0000000000" });
     const { registry } = createProviderRegistry(
       env,
-      [{ id: "openai", kind: "openai-compatible", baseUrl: "https://proxy.example/v1", apiKeyEnv: "PROXY_KEY", maxTokensField: "max_tokens", supportsStreamUsage: true, rateLimitScope: "key" }],
+      [{ id: "openai", kind: "openai-compatible", baseUrl: "https://proxy.example/v1", apiKeyEnv: "PROXY_KEY", maxTokensField: "max_tokens", supportsStreamUsage: true, rateLimitScope: "key" as const }],
       { PROXY_KEY: "proxy-key-000000" },
     );
     expect(registry.ids()).toEqual(["openai"]);

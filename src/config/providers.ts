@@ -6,6 +6,8 @@ import { ConfigError } from "./env.js";
 const PROVIDER_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const ENV_VAR_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/;
 const limit = z.number().int().min(0);
+/** Routy's own secrets: never sent upstream as a provider key, even by a typo. */
+const RESERVED_ENV = new Set(["ROUTY_API_KEY", "ROUTY_ADMIN_API_KEY", "DATABASE_URL", "TEST_DATABASE_URL"]);
 
 /**
  * One upstream in PROVIDERS_CONFIG_PATH. `apiKeyEnv` is the NAME of the environment variable
@@ -16,10 +18,14 @@ export const providerEntrySchema = z
     id: z.string().regex(PROVIDER_ID, "id must be 1-64 chars of a-z 0-9 . _ - (models refer to it as providerId)"),
     kind: z.literal("openai-compatible").default("openai-compatible"),
     baseUrl: z.url().transform((u) => u.replace(/\/+$/, "")),
-    apiKeyEnv: z.string().regex(ENV_VAR_NAME, "apiKeyEnv must be an environment variable NAME such as DEEPINFRA_API_KEY, not the key"),
+    apiKeyEnv: z
+      .string()
+      .regex(ENV_VAR_NAME, "apiKeyEnv must be an environment variable NAME such as DEEPINFRA_API_KEY, not the key")
+      .refine((n) => !RESERVED_ENV.has(n), "apiKeyEnv cannot name one of Routy's own secrets"),
     maxTokensField: z.enum(["max_tokens", "max_completion_tokens"]).default("max_tokens"),
     supportsStreamUsage: z.boolean().default(true),
-    rateLimitScope: z.enum(["key", "model"]).default("key"),
+    /** Default: "model" for id nvidia-nim (NIM's hosted catalogue limits per model), else "key". */
+    rateLimitScope: z.enum(["key", "model"]).optional(),
     limits: z
       .object({ requestsPerMinute: limit.default(0), maxConcurrent: limit.default(0) })
       .strict()
@@ -52,8 +58,9 @@ export function loadProvidersFile(path: string): ProviderEntry[] {
   let json: unknown;
   try {
     json = JSON.parse(raw);
-  } catch (err) {
-    throw new ConfigError(`Providers configuration file ${abs} is not valid JSON: ${(err as Error).message}`);
+  } catch {
+    // The parser's message quotes part of the file; a key pasted into it by mistake must not reach the logs.
+    throw new ConfigError(`Providers configuration file ${abs} is not valid JSON`);
   }
   const parsed = providersFileSchema.safeParse(json);
   if (!parsed.success) {

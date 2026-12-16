@@ -91,7 +91,7 @@ export function createProviderRegistry(
         timeoutMs: env.REQUEST_TIMEOUT_MS,
         supportsStreamUsage: e.supportsStreamUsage,
         maxTokensField: e.maxTokensField,
-        rateLimitScope: e.rateLimitScope,
+        rateLimitScope: e.rateLimitScope ?? (e.id === "nvidia-nim" ? "model" : "key"),
         limits: {
           requestsPerMinute: e.limits?.requestsPerMinute ?? 0,
           maxConcurrent: e.limits?.maxConcurrent ?? 0,
