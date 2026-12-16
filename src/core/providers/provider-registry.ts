@@ -1,4 +1,5 @@
 import type { Env } from "../../config/env.js";
+import type { ProviderEntry } from "../../config/providers.js";
 import { NvidiaNimProvider } from "./nvidia-nim.provider.js";
 import { OpenAICompatibleProvider } from "./openai-compatible.provider.js";
 import type { LLMProvider } from "./provider.interface.js";
@@ -31,13 +32,27 @@ export class ProviderRegistry {
   }
 }
 
+export interface ProviderRegistryResult {
+  registry: ProviderRegistry;
+  /** Providers left out because their key env var is unset (ids and env var names only, never values). */
+  skipped: { id: string; apiKeyEnv: string }[];
+}
+
 /**
- * Register a provider only when its credentials are configured. Missing credentials
- * are not an error: models served by that provider are simply not exposed.
+ * Build the registry from PROVIDERS_CONFIG_PATH entries plus the legacy NVIDIA_NIM_* / OPENAI_*
+ * variables. A file entry wins over a legacy provider with the same id, so the old .env keeps
+ * working until a file replaces it. A provider is registered only when its key is set: missing
+ * credentials are not an error, the provider's models are simply not exposed.
  */
-export function createProviderRegistryFromEnv(env: Env): ProviderRegistry {
+export function createProviderRegistry(
+  env: Env,
+  entries: readonly ProviderEntry[] = [],
+  environ: Record<string, string | undefined> = process.env,
+): ProviderRegistryResult {
   const registry = new ProviderRegistry();
-  if (env.NVIDIA_NIM_API_KEY) {
+  const skipped: ProviderRegistryResult["skipped"] = [];
+  const fromFile = new Set(entries.map((e) => e.id));
+  if (env.NVIDIA_NIM_API_KEY && !fromFile.has("nvidia-nim")) {
     registry.register(
       new NvidiaNimProvider({
         apiKey: env.NVIDIA_NIM_API_KEY,
@@ -48,7 +63,7 @@ export function createProviderRegistryFromEnv(env: Env): ProviderRegistry {
       }),
     );
   }
-  if (env.OPENAI_API_KEY) {
+  if (env.OPENAI_API_KEY && !fromFile.has(OPENAI_PROVIDER_ID)) {
     registry.register(
       new OpenAICompatibleProvider({
         id: OPENAI_PROVIDER_ID,
@@ -62,5 +77,33 @@ export function createProviderRegistryFromEnv(env: Env): ProviderRegistry {
       }),
     );
   }
-  return registry;
+  for (const e of entries) {
+    const apiKey = environ[e.apiKeyEnv]?.trim();
+    if (!apiKey) {
+      skipped.push({ id: e.id, apiKeyEnv: e.apiKeyEnv });
+      continue;
+    }
+    registry.register(
+      new OpenAICompatibleProvider({
+        id: e.id,
+        baseUrl: e.baseUrl,
+        apiKey,
+        timeoutMs: env.REQUEST_TIMEOUT_MS,
+        supportsStreamUsage: e.supportsStreamUsage,
+        maxTokensField: e.maxTokensField,
+        rateLimitScope: e.rateLimitScope ?? (e.id === "nvidia-nim" ? "model" : "key"),
+        limits: {
+          requestsPerMinute: e.limits?.requestsPerMinute ?? 0,
+          maxConcurrent: e.limits?.maxConcurrent ?? 0,
+          queueTimeoutMs: env.PROVIDER_QUEUE_TIMEOUT_MS,
+        },
+      }),
+    );
+  }
+  return { registry, skipped };
+}
+
+/** The legacy single-provider setup: NVIDIA_NIM_* and OPENAI_* variables only. */
+export function createProviderRegistryFromEnv(env: Env): ProviderRegistry {
+  return createProviderRegistry(env).registry;
 }

@@ -166,6 +166,7 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `TELEMETRY_RETENTION_DAYS` | `30` | `inference_requests` and `routing_decisions` rows older than this are deleted hourly, in small batches. `0` keeps everything |
 | `NVIDIA_NIM_API_KEY` / `NVIDIA_NIM_BASE_URL` | – / hosted NIM | NVIDIA NIM provider (hosted or self-hosted) |
 | `OPENAI_API_KEY` / `OPENAI_BASE_URL` | – / api.openai.com | Generic OpenAI-compatible provider (OpenAI, OpenRouter, vLLM, …) |
+| `PROVIDERS_CONFIG_PATH` | – | JSON list of several OpenAI-compatible upstreams, each with `apiKeyEnv` (the name of its key variable); see `config/providers.example.json` |
 | `OPENAI_MAX_TOKENS_FIELD` | `max_completion_tokens` | Use `max_tokens` for servers that do not know the newer field |
 | `MODELS_CONFIG_PATH` | `config/models.json` | Model registry file |
 | `REQUEST_TIMEOUT_MS` | `60000` | Default upstream timeout. Non-streaming: total time. Streaming: time to the first body byte (headers included), then the max gap between chunks. Models can override it (see Models) |

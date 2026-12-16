@@ -1,0 +1,24 @@
+{
+  "providers": [
+    {
+      "id": "deepinfra",
+      "baseUrl": "https://api.deepinfra.com/v1/openai",
+      "apiKeyEnv": "DEEPINFRA_API_KEY",
+      "maxTokensField": "max_tokens",
+      "rateLimitScope": "key",
+      "limits": { "requestsPerMinute": 0, "maxConcurrent": 0 }
+    },
+    {
+      "id": "together",
+      "baseUrl": "https://api.together.xyz/v1",
+      "apiKeyEnv": "TOGETHER_API_KEY",
+      "maxTokensField": "max_tokens"
+    },
+    {
+      "id": "local-vllm",
+      "baseUrl": "http://127.0.0.1:8000/v1",
+      "apiKeyEnv": "LOCAL_VLLM_API_KEY",
+      "maxTokensField": "max_tokens"
+    }
+  ]
+}

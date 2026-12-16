@@ -1,7 +1,8 @@
 import { buildApp } from "./app.js";
 import { ConfigError, loadEnv } from "./config/env.js";
 import { firstDataHoldMsFor, loadModelsFile } from "./config/models.js";
-import { createProviderRegistryFromEnv } from "./core/providers/provider-registry.js";
+import { createProviderRegistry } from "./core/providers/provider-registry.js";
+import { loadProvidersFile, type ProviderEntry } from "./config/providers.js";
 import { createDatabase, type DatabaseHandle } from "./database/client.js";
 import { createLogger } from "./observability/logger.js";
 import { LogTelemetrySink, PostgresTelemetrySink, type TelemetrySink } from "./observability/telemetry.service.js";
@@ -26,9 +27,11 @@ async function main() {
   let models;
   let routing;
   let qualityScores;
+  let providerEntries: ProviderEntry[];
   try {
     env = loadEnv();
     models = loadModelsFile(env.MODELS_CONFIG_PATH);
+    providerEntries = env.PROVIDERS_CONFIG_PATH ? loadProvidersFile(env.PROVIDERS_CONFIG_PATH) : [];
     routing = loadRoutingConfigFile(env.ROUTING_CONFIG_PATH);
     qualityScores = loadQualityScoresFile(env.QUALITY_SCORES_PATH);
   } catch (err) {
@@ -40,9 +43,12 @@ async function main() {
   }
 
   const logger = createLogger({ level: env.LOG_LEVEL, pretty: env.LOG_PRETTY });
-  const providers = createProviderRegistryFromEnv(env);
+  const { registry: providers, skipped } = createProviderRegistry(env, providerEntries);
+  for (const s of skipped) {
+    logger.warn({ provider: s.id, apiKeyEnv: s.apiKeyEnv }, "provider skipped: its API key environment variable is not set");
+  }
   if (providers.ids().length === 0) {
-    logger.warn("no providers configured: set NVIDIA_NIM_API_KEY and/or OPENAI_API_KEY");
+    logger.warn("no providers configured: set NVIDIA_NIM_API_KEY and/or OPENAI_API_KEY, or list providers in PROVIDERS_CONFIG_PATH");
   }
 
   let db: DatabaseHandle | null = null;
