@@ -58,6 +58,12 @@ export const envSchema = z
     // many other OpenAI-compatible servers only understand max_tokens.
     OPENAI_MAX_TOKENS_FIELD: z.enum(["max_tokens", "max_completion_tokens"]).default("max_completion_tokens"),
 
+    /**
+     * Optional JSON list of upstream providers (several OpenAI-compatible URLs, each with its own
+     * key env var). Unset: only the NVIDIA_NIM_* and OPENAI_* variables below are used.
+     */
+    PROVIDERS_CONFIG_PATH: optionalString,
+
     MODELS_CONFIG_PATH: z.preprocess(emptyToUndefined, z.string().default("config/models.json")),
 
     // ---- Phase 2: routing ----
