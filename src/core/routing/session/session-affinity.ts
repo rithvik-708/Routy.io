@@ -113,7 +113,9 @@ const round10 = (n: number) => Math.round(n * 1e10) / 1e10;
  *   switching cost = cachedTokens × (current input price − current cache-read price).
  * The switch is worth it only if the alternative is still cheaper after that.
  * Null (no opinion) when it cannot be judged: no cached prefix, no cache-read price on the
- * current model, or an unknown cost on either side.
+ * current model, or an unknown cost on either side. Also null when the alternative is not
+ * cheaper: a switch for quality or latency is not a cost decision, so the cache loss does not
+ * veto it.
  */
 export function cacheSwitchCheck(
   cachedTokens: number | null,
@@ -127,6 +129,7 @@ export function cacheSwitchCheck(
   const cached = Math.min(cachedTokens, cur.estimatedInputTokens);
   const switchingCostUsd = round10((cached * Math.max(0, p.inputPerMillionTokens - p.cacheReadPerMillionTokens)) / 1_000_000);
   const grossSavingUsd = round10(cur.cost.expectedUsd - alt.cost.expectedUsd);
+  if (grossSavingUsd <= 0) return null;
   const projectedSavingUsd = round10(grossSavingUsd - switchingCostUsd);
   return {
     worthIt: projectedSavingUsd > 0,

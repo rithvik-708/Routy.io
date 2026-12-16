@@ -119,9 +119,10 @@ const sessionConfigSchema = z
     /**
      * Keep the current model when a voluntary switch would not save more than the prompt-cache
      * loss (#137). Only ever adds a reason to stay; never blocks a forced switch, and only acts
-     * when the current model has a cache-read price.
+     * when the current model has a cache-read price and the alternative is cheaper. Off by default:
+     * opt in per deployment.
      */
-    cacheAwareSwitching: z.boolean().default(true),
+    cacheAwareSwitching: z.boolean().default(false),
     /**
      * Only a request that carries tool definitions (an agent turn) may set a
      * session's first preferred model. Side requests (e.g. a client's title

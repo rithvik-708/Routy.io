@@ -56,6 +56,11 @@ describe("cacheSwitchCheck (#137)", () => {
     expect(cacheSwitchCheck(50_000, cur, unknown)).toBeNull();
   });
 
+  it("never vetoes a switch to a pricier model (a quality or latency switch, not a cost one)", () => {
+    expect(cacheSwitchCheck(50_000, cur, cand("better", 0.5, { in: 10, out: 30 }))).toBeNull();
+    expect(cacheSwitchCheck(50_000, cur, cand("same-price", 0.2, { in: 3, out: 15 }))).toBeNull();
+  });
+
   it("never counts more cached tokens than the request has", () => {
     const small = cand("sonnet", 0.2, { in: 3, out: 15, read: 0.3 }, 10_000);
     const r = cacheSwitchCheck(50_000, small, cand("cheaper", 0.1, { in: 1, out: 5 }))!;
@@ -68,6 +73,7 @@ describe("defaults do not change existing behaviour (#137)", () => {
     const cfg = parseRoutingConfig({});
     expect(cfg.session.defaultAffinity).toBe("adaptive");
     expect(cfg.session.chatDefaultAffinity).toBeUndefined();
+    expect(cfg.session.cacheAwareSwitching).toBe(false);
     expect(parseRoutingConfig({ session: { chatDefaultAffinity: "strict" } }).session.chatDefaultAffinity).toBe("strict");
   });
 });
