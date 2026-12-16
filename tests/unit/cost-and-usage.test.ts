@@ -135,6 +135,15 @@ describe("Anthropic token semantics (#128)", () => {
     expect(toAnthropicUsage(u)).toEqual({ input_tokens: 200, output_tokens: 10, cache_read_input_tokens: 800 });
   });
 
+  it("reads cache writes from OpenAI-compatible upstreams (OpenRouter and LiteLLM shapes)", () => {
+    const openrouter = normalizeUsage({ prompt_tokens: 1_000, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 600 } });
+    const litellm = normalizeUsage({ prompt_tokens: 1_000, completion_tokens: 1, cache_creation_input_tokens: 600 });
+    expect(openrouter.cacheWriteInputTokens).toBe(600);
+    expect(litellm.cacheWriteInputTokens).toBe(600);
+    const r = estimateCost(litellm, sonnet);
+    expect(Math.abs((r.estimatedCostUsd ?? NaN) - (400 * 3 + 600 * 3.75 + 15) / 1e6)).toBeLessThan(1e-12);
+  });
+
   it("marks missing Anthropic usage as unavailable", () => {
     expect(fromAnthropicUsage(undefined).source).toBe("unavailable");
   });
