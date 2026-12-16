@@ -216,3 +216,14 @@ Without PostgreSQL, the analytics endpoints return `503 analytics_unavailable`.
 ## Configuration reference
 
 All fields have defaults (`src/core/routing/routing.config.ts`): `session.*`, `session.switching.*`, `lifecycle.*`, `policy.allowClientAffinity`. Set `session.enabled: false` to turn session tracking off completely.
+
+### Prompt caching and switching (#137)
+
+Switching model mid-conversation throws away the prompt-cache prefix the current model holds. With `session.cacheAwareSwitching` (on by default), an adaptive session keeps its model when a **voluntary** switch would not pay for that loss:
+
+- switching cost = cached prefix tokens × (current input price − current cache-read price), where the cached prefix is the prompt size of the current model's last successful turn;
+- the switch goes ahead only if (current estimate − alternative estimate) is larger than the switching cost; otherwise the decision is `retain_hysteresis` with the reason in the explanation.
+
+The check only adds a reason to stay. It never blocks a forced switch (failures, model down, latency, cut-off replies), and it does nothing unless the current model has a `cacheReadPerMillionTokens` price (inline or through `priceRef`).
+
+`session.chatDefaultAffinity` (unset by default) sets the affinity for chat sessions, meaning `auto` requests without tools, when the client sends none. For example, `"strict"` keeps each conversation and its cache on one model. Unset, chat uses `session.defaultAffinity` as before.

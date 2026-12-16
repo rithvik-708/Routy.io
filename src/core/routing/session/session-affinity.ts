@@ -103,6 +103,38 @@ export function strategyAdvantage(strategy: string, alt: RankedCandidate, cur: R
 }
 
 const round = (n: number) => Math.round(n * 1e6) / 1e6;
+const round10 = (n: number) => Math.round(n * 1e10) / 1e10;
+
+/**
+ * The prompt-cache cost of a voluntary switch (#137). Staying, the cached prefix is read at the
+ * current model's cache-read price; switching, the new model has no cache for it. Candidate
+ * estimates price every input token at full price, so the current model really costs its
+ * estimate minus
+ *   switching cost = cachedTokens × (current input price − current cache-read price).
+ * The switch is worth it only if the alternative is still cheaper after that.
+ * Null (no opinion) when it cannot be judged: no cached prefix, no cache-read price on the
+ * current model, or an unknown cost on either side.
+ */
+export function cacheSwitchCheck(
+  cachedTokens: number | null,
+  cur: ModelCandidate | undefined,
+  alt: ModelCandidate | undefined,
+): { worthIt: boolean; switchingCostUsd: number; projectedSavingUsd: number; reason: string } | null {
+  if (!cachedTokens || cachedTokens <= 0 || !cur || !alt) return null;
+  const p = cur.model.pricing;
+  if (!p || p.cacheReadPerMillionTokens === undefined) return null;
+  if (!cur.cost.known || !alt.cost.known || cur.cost.expectedUsd === undefined || alt.cost.expectedUsd === undefined) return null;
+  const cached = Math.min(cachedTokens, cur.estimatedInputTokens);
+  const switchingCostUsd = round10((cached * Math.max(0, p.inputPerMillionTokens - p.cacheReadPerMillionTokens)) / 1_000_000);
+  const grossSavingUsd = round10(cur.cost.expectedUsd - alt.cost.expectedUsd);
+  const projectedSavingUsd = round10(grossSavingUsd - switchingCostUsd);
+  return {
+    worthIt: projectedSavingUsd > 0,
+    switchingCostUsd,
+    projectedSavingUsd,
+    reason: `switching would lose ${cached} cached prompt tokens on ${cur.modelId}: projected saving USD ${grossSavingUsd} does not beat the cache loss USD ${switchingCostUsd}`,
+  };
+}
 
 function moveToFront(ranking: RankedCandidate[], modelId: string): RankedCandidate[] {
   const i = ranking.findIndex((r) => r.modelId === modelId);
@@ -402,6 +434,12 @@ export function applySessionAffinity(input: AffinityInput): { ranking: RankedCan
   else if (failedModels.has(top.modelId)) blockedBy.push(`${top.modelId} failed before responding earlier in this session (recent window)`);
   if (advantage === null) blockedBy.push("advantage not comparable for this strategy");
   else if (advantage <= threshold) blockedBy.push(`advantage ${advantage} <= margin ${threshold}`);
+  // Stay-only (#137): adds a reason to keep the current model on a voluntary switch; forced
+  // switches (failures, model down, latency, cut-offs) returned above and are never blocked.
+  if (cfg.cacheAwareSwitching) {
+    const cache = cacheSwitchCheck(ctx.cachedPrefixTokensCurrent ?? null, cands.get(cur), cands.get(top.modelId));
+    if (cache && !cache.worthIt) blockedBy.push(cache.reason);
+  }
   if (ctx.turnsOnCurrentModel < sw.minDwellTurns) blockedBy.push(`dwell ${ctx.turnsOnCurrentModel} < ${sw.minDwellTurns} turns`);
   if (ctx.turnsSinceSwitch !== null && ctx.turnsSinceSwitch < sw.cooldownTurns) blockedBy.push(`cooldown: ${ctx.turnsSinceSwitch} < ${sw.cooldownTurns} turns since last switch`);
 

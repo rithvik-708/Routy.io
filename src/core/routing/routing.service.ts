@@ -283,7 +283,8 @@ export class RoutingService {
       if (!cfg.policy.allowClientAffinity) throw invalidRoutingControl("Clients may not set session affinity on this gateway.", "routing.session_affinity");
       affinity = c.sessionAffinity;
     } else if (auto) {
-      affinity = cfg.session.defaultAffinity;
+      const chat = (input.tools?.length ?? 0) === 0;
+      affinity = chat && cfg.session.chatDefaultAffinity ? cfg.session.chatDefaultAffinity : cfg.session.defaultAffinity;
     }
     const fallbackModels = this.resolveFallbackModels(input.model, auto, c?.fallbackModels);
     return {
