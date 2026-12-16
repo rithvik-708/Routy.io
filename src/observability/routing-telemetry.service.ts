@@ -53,6 +53,8 @@ export interface RoutingTelemetryRecord {
 
   shadowAgreement: boolean | null;
   shadowCostDeltaUsd: number | null;
+  /** "measured": real usage priced at both models; "estimated": pre-call estimates (chars/4). */
+  shadowCostDeltaSource: "measured" | "estimated" | null;
   shadowLatencyDeltaMs: number | null;
   shadowQualityDelta: number | null;
 
@@ -164,6 +166,7 @@ export class PostgresRoutingTelemetrySink implements RoutingTelemetrySink {
       routingError: r.routingError,
       shadowAgreement: r.shadowAgreement,
       shadowCostDeltaUsd: r.shadowCostDeltaUsd,
+      shadowCostDeltaSource: r.shadowCostDeltaSource,
       shadowLatencyDeltaMs: r.shadowLatencyDeltaMs,
       shadowQualityDelta: r.shadowQualityDelta,
       inferenceStatus: r.inferenceStatus,

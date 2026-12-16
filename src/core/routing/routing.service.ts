@@ -1,4 +1,5 @@
 import type { Logger } from "../../observability/logger.js";
+import { measuredShadowDelta } from "./pricing/shadow-delta.js";
 import type { RoutingTelemetryRecord, RoutingTelemetryService } from "../../observability/routing-telemetry.service.js";
 import type { RequestTelemetry } from "../../observability/telemetry.service.js";
 import { invalidRoutingControl, noEligibleModel, strategyUnavailable, type RoutyError } from "../../utils/errors.js";
@@ -720,6 +721,7 @@ export class RoutingService {
 
     let shadowAgreement: boolean | null = null;
     let costDelta: number | null = null;
+    let costDeltaSource: "measured" | "estimated" | null = null;
     let latencyDelta: number | null = null;
     let qualityDelta: number | null = null;
     const baseline = o.shadowBaselineModel ?? o.executedModel;
@@ -727,8 +729,18 @@ export class RoutingService {
       shadowAgreement = d.selectedModel === baseline;
       const sel = d.candidateModels.find((c) => c.modelId === d.selectedModel);
       const act = d.candidateModels.find((c) => c.modelId === baseline);
+      // Measured first: the executed call's real usage priced at both models' prices (#138).
+      const executed = o.executedModel ? this.deps.models.find(o.executedModel) : undefined;
+      const measured = measuredShadowDelta(o.outcome?.usage, this.deps.models.find(d.selectedModel)?.pricing, executed?.pricing);
+      if (measured !== null) {
+        costDelta = measured;
+        costDeltaSource = "measured";
+      }
       if (sel && act) {
-        if (sel.estimatedCostUsd !== undefined && act.estimatedCostUsd !== undefined) costDelta = round10(sel.estimatedCostUsd - act.estimatedCostUsd);
+        if (costDelta === null && sel.estimatedCostUsd !== undefined && act.estimatedCostUsd !== undefined) {
+          costDelta = round10(sel.estimatedCostUsd - act.estimatedCostUsd);
+          costDeltaSource = "estimated";
+        }
         if (sel.estimatedLatencyMs !== undefined && act.estimatedLatencyMs !== undefined) latencyDelta = sel.estimatedLatencyMs - act.estimatedLatencyMs;
         if (sel.qualityScore !== undefined && act.qualityScore !== undefined) qualityDelta = round6(sel.qualityScore - act.qualityScore);
       }
@@ -768,6 +780,7 @@ export class RoutingService {
       routingError: o.routingError,
       shadowAgreement,
       shadowCostDeltaUsd: costDelta,
+      shadowCostDeltaSource: costDeltaSource,
       shadowLatencyDeltaMs: latencyDelta,
       shadowQualityDelta: qualityDelta,
       inferenceStatus: t ? t.status : "not_executed",
