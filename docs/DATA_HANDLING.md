@@ -65,9 +65,9 @@ To delete everything at once, drop the Postgres database (or its volume) that `D
 
 ## The LLM spend audit
 
-The audit is designed to run without putting Routy in your request path. It works in two parts:
+The audit runs without putting Routy in your request path. The steps are in [AUDIT.md](AUDIT.md).
 
-1. **Your usage exports.** You download the usage/cost export from your provider console and run the importer locally. The export holds per-day, per-model token counts and costs, with no prompt text.
-2. **A sample you approve.** You choose about 200 requests you're comfortable with. They are replayed on candidate models **on your machine, with your keys**, and results are written to a folder you own. Nothing is uploaded.
-
-The audit tools are being built: importer (#131), replay (#132), report (#133). The runbook (#134) will include a step that deletes all audit data. This section will cite their code once they land.
+- **Usage exports** (`pnpm audit:import`, `src/audit/import/`): you save your provider's usage report and, optionally, its cost report. They hold per-day, per-model token counts and costs, with no prompt text. Output goes only to the folder you name (`src/audit/import/cli.ts`).
+- **A sample you approve** (`pnpm audit:replay`, `src/audit/replay/`): your requests are replayed on the candidate models you choose, **on your machine, with your keys** (`src/audit/replay/cli.ts` uses the gateway's own provider settings). The judge model you choose sees each request, your current answer and the candidate's answer. Answers and scores are written only to the output folder. The console prints counts, never sample text (`src/audit/replay/replay.ts`).
+- **The report** (`pnpm audit:report`, `src/audit/report/report.ts`) reads model names and numbers only. It contains no prompt or answer text.
+- `audit-data/` and `audit-out/` are in `.gitignore`. [AUDIT.md](AUDIT.md) ends with the commands that delete everything.
