@@ -9,3 +9,6 @@ coverage/
 
 # Per-session benchmark transcripts and workspaces (#9): local and CI artifact only
 benchmarks/results/*/sessions/
+
+# Local field-test reports (#127): never commit
+test-reports/
