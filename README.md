@@ -44,6 +44,7 @@ Phase 3 adds **session-aware routing** for coding agents:
 - **Benchmark v2.** 20 multi-turn agent tasks on repository fixtures (8 dev, 12 holdout) with hidden tests, mutant-based test-generation scoring and session-level metrics. `pnpm bench:session-overhead` measures the in-process cost.
 
 Docs:
+- [docs/DATA_HANDLING.md](docs/DATA_HANDLING.md): what Routy stores, for how long, and where your data goes
 - [docs/API.md](docs/API.md): the HTTP API
 - [docs/OPENCODE.md](docs/OPENCODE.md): OpenCode integration
 - [docs/BETA_TESTING.md](docs/BETA_TESTING.md): quick-start and feedback template for beta testers
