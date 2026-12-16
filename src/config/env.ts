@@ -72,7 +72,11 @@ export const envSchema = z
     // ---- Phase 2: routing ----
     ROUTING_CONFIG_PATH: z.preprocess(emptyToUndefined, z.string().default("config/routing.json")),
     QUALITY_SCORES_PATH: z.preprocess(emptyToUndefined, z.string().default("config/quality-scores.json")),
-    /** Optional separate key for /v1/routing/explain and /v1/analytics/*. Falls back to ROUTY_API_KEY. */
+    /**
+     * Separate key for /v1/routing/explain and /v1/analytics/*. Outside production it falls back to
+     * ROUTY_API_KEY; in production it is required and must differ, so the key embedded in client
+     * code can never read analytics.
+     */
     ROUTY_ADMIN_API_KEY: z.preprocess(emptyToUndefined, z.string().min(16, "ROUTY_ADMIN_API_KEY must be at least 16 characters").optional()),
     /** Research predictor service (routy.predictor.v1). Unset = research routing disabled. */
     RESEARCH_PREDICTOR_URL: z.preprocess(emptyToUndefined, z.url().optional()),
@@ -108,6 +112,17 @@ export const envSchema = z
     LOG_REQUEST_CONTENT: booleanFlag(false),
   })
   .superRefine((env, ctx) => {
+    if (env.NODE_ENV === "production") {
+      if (!env.ROUTY_ADMIN_API_KEY) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["ROUTY_ADMIN_API_KEY"],
+          message: "ROUTY_ADMIN_API_KEY is required when NODE_ENV=production (a separate key for analytics and routing explain, so the client key cannot read them)",
+        });
+      } else if (env.ROUTY_ADMIN_API_KEY === env.ROUTY_API_KEY) {
+        ctx.addIssue({ code: "custom", path: ["ROUTY_ADMIN_API_KEY"], message: "ROUTY_ADMIN_API_KEY must differ from ROUTY_API_KEY when NODE_ENV=production" });
+      }
+    }
     if (env.SHUTDOWN_DRAIN_MS + MIN_SHUTDOWN_FLUSH_MS > env.SHUTDOWN_TIMEOUT_MS) {
       ctx.addIssue({ code: "custom", path: ["SHUTDOWN_DRAIN_MS"], message: `SHUTDOWN_TIMEOUT_MS must be at least SHUTDOWN_DRAIN_MS + ${MIN_SHUTDOWN_FLUSH_MS} ms (time to end in-flight requests, flush telemetry and close the pools before the process exits)` });
     }

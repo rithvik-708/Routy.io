@@ -518,5 +518,10 @@ export function loadRoutingConfigFile(path: string): RoutingConfig {
   } catch (err) {
     throw new ConfigError(`Routing configuration file ${abs} is not valid JSON: ${(err as Error).message}`);
   }
+  // A top-level "$comment" documents the file; it is not a setting.
+  if (json && typeof json === "object" && !Array.isArray(json) && "$comment" in json) {
+    const { $comment: _comment, ...rest } = json as Record<string, unknown>;
+    json = rest;
+  }
   return parseRoutingConfig(json, `routing configuration in ${abs}`);
 }
