@@ -1,5 +1,6 @@
 import type { Env } from "../../config/env.js";
 import type { ProviderEntry } from "../../config/providers.js";
+import { AnthropicProvider } from "./anthropic.provider.js";
 import { NvidiaNimProvider } from "./nvidia-nim.provider.js";
 import { OpenAICompatibleProvider } from "./openai-compatible.provider.js";
 import type { LLMProvider } from "./provider.interface.js";
@@ -83,21 +84,22 @@ export function createProviderRegistry(
       skipped.push({ id: e.id, apiKeyEnv: e.apiKeyEnv });
       continue;
     }
+    const common = {
+      id: e.id,
+      baseUrl: e.baseUrl,
+      apiKey,
+      timeoutMs: env.REQUEST_TIMEOUT_MS,
+      rateLimitScope: e.rateLimitScope ?? (e.id === "nvidia-nim" ? "model" : "key"),
+      limits: {
+        requestsPerMinute: e.limits?.requestsPerMinute ?? 0,
+        maxConcurrent: e.limits?.maxConcurrent ?? 0,
+        queueTimeoutMs: env.PROVIDER_QUEUE_TIMEOUT_MS,
+      },
+    } as const;
     registry.register(
-      new OpenAICompatibleProvider({
-        id: e.id,
-        baseUrl: e.baseUrl,
-        apiKey,
-        timeoutMs: env.REQUEST_TIMEOUT_MS,
-        supportsStreamUsage: e.supportsStreamUsage,
-        maxTokensField: e.maxTokensField,
-        rateLimitScope: e.rateLimitScope ?? (e.id === "nvidia-nim" ? "model" : "key"),
-        limits: {
-          requestsPerMinute: e.limits?.requestsPerMinute ?? 0,
-          maxConcurrent: e.limits?.maxConcurrent ?? 0,
-          queueTimeoutMs: env.PROVIDER_QUEUE_TIMEOUT_MS,
-        },
-      }),
+      e.kind === "anthropic"
+        ? new AnthropicProvider(common)
+        : new OpenAICompatibleProvider({ ...common, supportsStreamUsage: e.supportsStreamUsage, maxTokensField: e.maxTokensField }),
     );
   }
   return { registry, skipped };

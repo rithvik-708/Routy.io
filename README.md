@@ -37,6 +37,8 @@ cost) for every request. It ships:
 - OpenAI-compatible Chat Completions API, streaming (SSE) and non-streaming
 - OpenAI Responses and Anthropic Messages APIs on the same pipeline (Codex CLI, Claude Code and the
   official SDKs work with only the base URL and key changed; see [docs/API.md](docs/API.md))
+- upstreams: any OpenAI-compatible API, plus the native Anthropic Messages API (`"kind": "anthropic"`
+  in the providers file; cache reads and writes are recorded with Anthropic's own token counts)
 - tool / function calling passthrough (Routy never executes tools)
 - provider abstraction with two adapters: generic **OpenAI-compatible** and **NVIDIA NIM**
 - model registry with public ids, aliases, capabilities, enable/disable, pricing metadata
@@ -168,7 +170,7 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `TELEMETRY_RETENTION_DAYS` | `30` | `inference_requests` and `routing_decisions` rows older than this are deleted hourly, in small batches. `0` keeps everything |
 | `NVIDIA_NIM_API_KEY` / `NVIDIA_NIM_BASE_URL` | – / hosted NIM | NVIDIA NIM provider (hosted or self-hosted) |
 | `OPENAI_API_KEY` / `OPENAI_BASE_URL` | – / api.openai.com | Generic OpenAI-compatible provider (OpenAI, OpenRouter, vLLM, …) |
-| `PROVIDERS_CONFIG_PATH` | – | JSON list of several OpenAI-compatible upstreams, each with `apiKeyEnv` (the name of its key variable); see `config/providers.example.json` |
+| `PROVIDERS_CONFIG_PATH` | – | JSON list of several upstreams, each with `apiKeyEnv` (the name of its key variable). `kind` is `openai-compatible` (default) or `anthropic` for the native Messages API; see `config/providers.example.json` |
 | `OPENAI_MAX_TOKENS_FIELD` | `max_completion_tokens` | Use `max_tokens` for servers that do not know the newer field |
 | `MODELS_CONFIG_PATH` | `config/models.json` | Model registry file |
 | `REQUEST_TIMEOUT_MS` | `60000` | Default upstream timeout. Non-streaming: total time. Streaming: time to the first body byte (headers included), then the max gap between chunks. Models can override it (see Models) |

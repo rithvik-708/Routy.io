@@ -16,7 +16,8 @@ const RESERVED_ENV = new Set(["ROUTY_API_KEY", "ROUTY_ADMIN_API_KEY", "DATABASE_
 export const providerEntrySchema = z
   .object({
     id: z.string().regex(PROVIDER_ID, "id must be 1-64 chars of a-z 0-9 . _ - (models refer to it as providerId)"),
-    kind: z.literal("openai-compatible").default("openai-compatible"),
+    /** "anthropic": the native Messages API (baseUrl e.g. https://api.anthropic.com/v1); maxTokensField and supportsStreamUsage do not apply. */
+    kind: z.enum(["openai-compatible", "anthropic"]).default("openai-compatible"),
     baseUrl: z.url().transform((u) => u.replace(/\/+$/, "")),
     apiKeyEnv: z
       .string()

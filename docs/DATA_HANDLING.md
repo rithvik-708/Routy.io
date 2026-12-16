@@ -14,7 +14,7 @@ What Routy stores, for how long, what it logs, and where your data goes. Each cl
 
 | Destination | What is sent | When |
 |---|---|---|
-| The upstream provider you configured (OpenAI-compatible URL, NVIDIA NIM) | The full request, as any LLM client sends it | Every request |
+| The upstream provider you configured (OpenAI-compatible URL, NVIDIA NIM, Anthropic) | The full request, as any LLM client sends it | Every request |
 | Your Postgres (`DATABASE_URL`) | Metadata only (see below) | Every request, unless `TELEMETRY_SINK=log` |
 | Your stdout logs | Request lines and a telemetry summary. No content unless you opt in (see Logs) | Every request |
 | A research predictor service | Counts, flags, the task category and the candidate models. The latest user message (≤ 8,000 chars) is sent **only** if `RESEARCH_PREDICTOR_SEND_TEXT=true` | Only if you set `RESEARCH_PREDICTOR_URL` (unset by default) |
