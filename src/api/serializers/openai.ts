@@ -150,6 +150,8 @@ export function toModelObject(m: ModelConfig, created: number) {
         ? {
             input_per_million_tokens: m.pricing.inputPerMillionTokens,
             output_per_million_tokens: m.pricing.outputPerMillionTokens,
+            cache_read_per_million_tokens: m.pricing.cacheReadPerMillionTokens ?? null,
+            cache_write_per_million_tokens: m.pricing.cacheWritePerMillionTokens ?? null,
             currency: m.pricing.currency,
             version: m.pricing.version,
           }

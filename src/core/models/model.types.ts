@@ -6,6 +6,17 @@ export const pricingSchema = z
   .object({
     inputPerMillionTokens: z.number().nonnegative(),
     outputPerMillionTokens: z.number().nonnegative(),
+    /**
+     * Price of input tokens read from the provider's prompt cache (e.g. ~10% of input on
+     * Claude and OpenAI). Omitted: cached reads are priced at the full input price and the
+     * cost status says so (`estimated_without_cache_prices`).
+     */
+    cacheReadPerMillionTokens: z.number().nonnegative().optional(),
+    /**
+     * Price of input tokens written to the prompt cache (Anthropic: 1.25x input for the
+     * 5-minute cache). Omitted: cache writes are priced at the full input price.
+     */
+    cacheWritePerMillionTokens: z.number().nonnegative().optional(),
     currency: z.literal("USD"),
     /** Identifies the price sheet used, e.g. "openai-2026-11-01"; stored with every cost. */
     version: z.string().min(1),
@@ -56,11 +67,18 @@ export const modelConfigSchema = z
         toolCalling: z.boolean(),
         jsonMode: z.boolean(),
         vision: z.boolean().default(false),
+        /** Anthropic document blocks (PDFs, text documents). Only honoured on a provider of kind "anthropic" (#136). */
+        documents: z.boolean().default(false),
       })
       .strict(),
     contextWindow: z.number().int().positive().optional(),
     /** null = pricing unknown: costs are not estimated for this model. */
     pricing: pricingSchema.nullable().default(null),
+    /**
+     * Take pricing from config/price-sheet.json instead: "provider:model", e.g.
+     * "deepinfra:meta-llama/Llama-3.3-70B-Instruct-Turbo". Leave pricing null when set.
+     */
+    priceRef: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}:.+$/, "priceRef is \"provider:model\"").optional(),
     enabled: z.boolean().default(true),
     timeouts: modelTimeoutsSchema.optional(),
   })

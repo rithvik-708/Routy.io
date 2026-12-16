@@ -2,7 +2,7 @@
   "name": "routy",
   "version": "0.1.0",
   "private": true,
-  "description": "Routy — OpenAI-compatible multi-provider LLM inference gateway",
+  "description": "Routy \u2014 OpenAI-compatible multi-provider LLM inference gateway",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -28,7 +28,10 @@
     "bench:session-overhead": "tsx --env-file-if-exists=.env benchmarks/session-overhead.ts",
     "bench:classifier": "tsx benchmarks/classifier-eval.ts",
     "bench:holdout": "tsx benchmarks/holdout.ts",
-    "bench:show": "tsx benchmarks/show-session.ts"
+    "bench:show": "tsx benchmarks/show-session.ts",
+    "audit:import": "tsx src/audit/import/cli.ts",
+    "audit:replay": "tsx --env-file-if-exists=.env src/audit/replay/cli.ts",
+    "audit:report": "tsx src/audit/report/cli.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

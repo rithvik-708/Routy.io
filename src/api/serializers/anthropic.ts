@@ -1,4 +1,5 @@
 import type { FinishReason, NormalizedResponse, NormalizedStreamEvent, TokenUsage } from "../../core/inference/inference.types.js";
+import { toAnthropicUsage } from "../../core/inference/usage.js";
 import type { SseFrame } from "../../core/streaming/sse.js";
 import type { RoutyError } from "../../utils/errors.js";
 import { toAnthropicErrorEnvelope } from "./anthropic-errors.js";
@@ -20,12 +21,9 @@ export function anthropicStopReason(r: FinishReason | null): string {
   }
 }
 
+/** Anthropic's input_tokens exclude cache reads and writes; TokenUsage's include them. */
 function anthropicUsage(u: TokenUsage | null) {
-  return {
-    input_tokens: u?.inputTokens ?? 0,
-    output_tokens: u?.outputTokens ?? 0,
-    ...(typeof u?.cachedInputTokens === "number" ? { cache_read_input_tokens: u.cachedInputTokens } : {}),
-  };
+  return toAnthropicUsage(u);
 }
 
 /** A tool call's arguments as the object Anthropic clients expect (invalid JSON: an empty object). */

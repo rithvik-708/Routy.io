@@ -1,19 +1,23 @@
 import { z } from "zod";
-import type { ChatMessage, ContentPart, ModelParameters, ToolChoice, ToolDefinition } from "../../core/inference/inference.types.js";
+import type { AnthropicNativeContent, ChatMessage, ContentPart, ModelParameters, ToolChoice, ToolDefinition } from "../../core/inference/inference.types.js";
 import { invalidRequest, unsupportedParameter } from "../../utils/errors.js";
 import { routingControlsSchema } from "./chat-completion.schema.js";
 
 /**
- * Anthropic Messages API request (POST /v1/messages), mapped onto the normalized request. Upstream
- * providers stay Chat Completions, so a field is accepted only when it maps onto that, or is a
- * hint that is safe to drop (documented in docs/API.md):
- * - `cache_control` on any block: accepted and dropped (a caching hint; upstreams cache on their own);
+ * Anthropic Messages API request (POST /v1/messages), mapped onto the normalized request. A field
+ * is accepted only when it maps onto Chat Completions, or is a hint that is safe to drop for a
+ * Chat Completions upstream (documented in docs/API.md). The validated blocks are also kept as
+ * they came (#136): an Anthropic upstream ("kind": "anthropic") receives them unchanged.
+ * - `cache_control` on any block: kept for an Anthropic upstream; dropped for any other (a caching
+ *   hint; those upstreams cache on their own);
+ * - `document` blocks (PDF, text): only served by a model with the `documents` capability on an
+ *   Anthropic provider; routing picks only such models, and an explicit other model is a 400;
  * - `thinking`: accepted; the upstream model's own reasoning is returned as thinking blocks when
  *   it is enabled, and dropped otherwise. Routy cannot set a reasoning budget upstream;
  * - thinking / redacted_thinking blocks sent back in history: dropped (reasoning is never
  *   forwarded upstream, as with reasoning_content on Chat Completions);
  * - `top_k`, server tools (web search, code execution, computer use, bash, text editor, ...),
- *   documents, search results, containers and MCP servers: rejected (400 unsupported_parameter).
+ *   search results, containers and MCP servers: rejected (400 unsupported_parameter).
  */
 
 const cacheControl = z.object({ type: z.string() }).passthrough().optional();
@@ -40,9 +44,24 @@ const toolResultBlock = z.object({
   is_error: z.boolean().optional(),
   cache_control: cacheControl,
 });
+/** Anthropic document block. Its source is passed through as sent; Anthropic validates it. */
+const documentBlock = z
+  .object({
+    type: z.literal("document"),
+    source: z.looseObject({ type: z.string().min(1) }),
+    title: z.string().nullish(),
+    context: z.string().nullish(),
+    /** Citations are not returned to the client yet, so asking for them is refused rather than silently ignored. */
+    citations: z
+      .object({ enabled: z.literal(false, "citations are not supported yet: Routy does not return citation blocks") })
+      .strict()
+      .nullish(),
+    cache_control: cacheControl,
+  })
+  .strict();
 const thinkingBlock = z.object({ type: z.literal("thinking"), thinking: z.string(), signature: z.string().optional() });
 const redactedThinkingBlock = z.object({ type: z.literal("redacted_thinking"), data: z.string() });
-const block = z.discriminatedUnion("type", [textBlock, imageBlock, toolUseBlock, toolResultBlock, thinkingBlock, redactedThinkingBlock]);
+const block = z.discriminatedUnion("type", [textBlock, imageBlock, documentBlock, toolUseBlock, toolResultBlock, thinkingBlock, redactedThinkingBlock]);
 
 const message = z.object({
   role: z.enum(["user", "assistant"]),
@@ -130,7 +149,7 @@ function checkKeys(body: object, schema: z.ZodObject): void {
       if (!Array.isArray(content)) return;
       content.forEach((b, j) => {
         const type = (b as { type?: unknown } | null)?.type;
-        if (typeof type === "string" && !["text", "image", "tool_use", "tool_result", "thinking", "redacted_thinking"].includes(type)) {
+        if (typeof type === "string" && !["text", "image", "document", "tool_use", "tool_result", "thinking", "redacted_thinking"].includes(type)) {
           throw unsupportedParameter(`messages.${i}.content.${j}`, `content block type '${type}' is not supported`);
         }
       });
@@ -176,6 +195,7 @@ function validate(req: Pick<AnthropicMessagesRequest, "messages" | "tools" | "to
   req.messages.forEach((m, i) => {
     if (typeof m.content === "string") return;
     for (const b of m.content) {
+      if (b.type === "document" && m.role !== "user") throw invalidRequest(`messages[${i}]: document blocks belong to user messages.`, `messages.${i}.content`);
       if (b.type === "tool_use") {
         if (m.role !== "assistant") throw invalidRequest(`messages[${i}]: tool_use blocks belong to assistant messages.`, `messages.${i}.content`);
         issued.add(b.id);
@@ -238,6 +258,12 @@ export function toNormalizedAnthropicMessages(req: Pick<AnthropicMessagesRequest
     for (const b of blocks) {
       if (b.type === "tool_result") out.push({ role: "tool", toolCallId: b.tool_use_id, content: toolResultText(b) });
       else if (b.type === "text" || b.type === "image") rest.push(toPart(b));
+      // Routing and token estimates see a marker (plus a text document's own text, so it is sized);
+      // the document itself only travels in anthropicNative. A PDF's pages are not counted.
+      else if (b.type === "document") {
+        const data = b.source["type"] === "text" && typeof b.source["data"] === "string" ? `\n${b.source["data"]}` : "";
+        rest.push({ type: "text", text: `[document${b.title ? `: ${b.title}` : ""}]${data}` });
+      }
     }
     if (rest.length > 0) out.push({ role: "user", content: partsToContent(rest) });
   }
@@ -275,4 +301,30 @@ export function toAnthropicToolChoice(req: Pick<AnthropicMessagesRequest, "tool_
     case "tool":
       return { type: "function", function: { name: tc.name } };
   }
+}
+
+/**
+ * The request's own blocks for an Anthropic upstream (#136): system, messages and tools as
+ * validated, `cache_control` and documents included. Thinking blocks are removed (reasoning is
+ * never forwarded upstream), and an assistant turn left empty is dropped.
+ */
+export function toAnthropicNativeContent(req: Pick<AnthropicMessagesRequest, "system" | "messages" | "tools">): AnthropicNativeContent {
+  let hasDocuments = false;
+  const messages: AnthropicNativeContent["messages"] = [];
+  for (const m of req.messages) {
+    if (typeof m.content === "string") {
+      messages.push({ role: m.role, content: m.content });
+      continue;
+    }
+    const content = m.content.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking");
+    if (content.some((b) => b.type === "document")) hasDocuments = true;
+    if (content.length === 0) continue;
+    messages.push({ role: m.role, content: content as Record<string, unknown>[] });
+  }
+  return {
+    ...(req.system !== undefined ? { system: req.system as string | Record<string, unknown>[] } : {}),
+    messages,
+    ...(req.tools?.length ? { tools: req.tools.map(({ type: _type, ...t }) => t as Record<string, unknown>) } : {}),
+    hasDocuments,
+  };
 }

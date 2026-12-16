@@ -8,6 +8,7 @@ import type { ProviderRegistry } from "../providers/provider-registry.js";
 import type { LLMProvider, ProviderCallOptions } from "../providers/provider.interface.js";
 import type { InferenceTracker } from "./inference.tracker.js";
 import type {
+  AnthropicNativeContent,
   ChatMessage,
   ModelParameters,
   NormalizedRequest,
@@ -27,6 +28,8 @@ export interface InferenceRequest {
   toolChoice?: ToolChoice;
   user?: string;
   stream: boolean;
+  /** Inbound Anthropic blocks, for an Anthropic upstream (#136). */
+  anthropicNative?: AnthropicNativeContent;
 }
 
 export interface PreparedInference {
@@ -105,11 +108,15 @@ export class InferenceService {
         throw capabilityNotSupported(model.id, "JSON response formats", "response_format");
       case "vision":
         throw capabilityNotSupported(model.id, "image inputs", "messages");
+      case "documents":
+        throw capabilityNotSupported(model.id, "document inputs", "messages");
     }
 
     const provider = this.deps.providers.get(model.providerId);
     // The registry already checks provider availability; this guards against drift.
     if (!provider) throw internalError(new Error(`provider '${model.providerId}' missing for model '${model.id}'`));
+    // Only the native Anthropic provider can send documents; any other would drop them.
+    if (req.anthropicNative?.hasDocuments && provider.kind !== "anthropic") throw capabilityNotSupported(model.id, "document inputs", "messages");
 
     const normalized: NormalizedRequest = {
       providerModelId: model.providerModelId,
@@ -118,6 +125,7 @@ export class InferenceService {
       ...(req.tools ? { tools: req.tools } : {}),
       ...(req.toolChoice !== undefined ? { toolChoice: req.toolChoice } : {}),
       ...(req.user !== undefined ? { user: req.user } : {}),
+      ...(req.anthropicNative ? { anthropicNative: req.anthropicNative } : {}),
     };
     return { model, provider, normalized };
   }

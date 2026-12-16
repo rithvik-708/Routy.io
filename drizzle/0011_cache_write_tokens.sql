@@ -1,0 +1,1 @@
+ALTER TABLE "inference_requests" ADD COLUMN "cache_write_input_tokens" integer;

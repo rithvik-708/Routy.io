@@ -111,6 +111,19 @@ const sessionConfigSchema = z
       .default(["x-opencode-session-id", "x-session-affinity", "x-session-id"]),
     defaultAffinity: z.enum(SESSION_AFFINITY_MODES).default("adaptive"),
     /**
+     * Optional affinity for chat sessions (auto requests without tools) when the client sets none,
+     * e.g. "strict" to keep a conversation, and its prompt-cache prefix, on one model (#137).
+     * Unset: chat uses defaultAffinity, as before.
+     */
+    chatDefaultAffinity: z.enum(SESSION_AFFINITY_MODES).optional(),
+    /**
+     * Keep the current model when a voluntary switch would not save more than the prompt-cache
+     * loss (#137). Only ever adds a reason to stay; never blocks a forced switch, and only acts
+     * when the current model has a cache-read price and the alternative is cheaper. Off by default:
+     * opt in per deployment.
+     */
+    cacheAwareSwitching: z.boolean().default(false),
+    /**
      * Only a request that carries tool definitions (an agent turn) may set a
      * session's first preferred model. Side requests (e.g. a client's title
      * generation sharing the session id) are routed per request until then.
@@ -408,6 +421,33 @@ export const routingConfigSchema = z
          * overall rate, else no adjustment. Boolean on purpose: no tuned threshold.
          */
         truncationAdjustment: z.object({ enabled: z.boolean().default(true) }).strict().prefault({}),
+        /**
+         * Live quality checks (#139). Off by default. When on, a sample of routed requests without
+         * tools is replayed off the request path on `baselineModel`, a `judgeModel` scores the
+         * served answer against the baseline's (the audit rubric), and the pass counts feed routing:
+         * a model's live pass rate for a category (once it has `minSamples` checks) is used before
+         * benchmark scores. Sampled content goes to the baseline and judge models only; just the
+         * scores are stored (quality_checks table). Their calls count toward the daily spend cap.
+         */
+        live: z
+          .object({
+            enabled: z.boolean().default(false),
+            /** Share of eligible requests checked (0.01-0.05 is typical). */
+            sampleRate: z.number().min(0).max(1).default(0.02),
+            /** Public model ids. Both are required when enabled. */
+            baselineModel: z.string().min(1).optional(),
+            judgeModel: z.string().min(1).optional(),
+            /** A judge score (1-5) at or above this passes. */
+            passScore: z.number().int().min(1).max(5).default(4),
+            minSamples: z.number().int().positive().default(5),
+            /** Checks waiting at once; more are dropped (never queued without bound). */
+            maxQueue: z.number().int().positive().default(20),
+            /** Warn in the log when a model's pass rate for a category falls below this. */
+            alertBelow: z.number().min(0).max(1).default(0.6),
+          })
+          .strict()
+          .refine((l) => !l.enabled || (l.baselineModel !== undefined && l.judgeModel !== undefined), "quality.live needs baselineModel and judgeModel when enabled")
+          .prefault({}),
       })
       .strict()
       .prefault({}),
@@ -517,6 +557,11 @@ export function loadRoutingConfigFile(path: string): RoutingConfig {
     json = JSON.parse(raw);
   } catch (err) {
     throw new ConfigError(`Routing configuration file ${abs} is not valid JSON: ${(err as Error).message}`);
+  }
+  // A top-level "$comment" documents the file; it is not a setting.
+  if (json && typeof json === "object" && !Array.isArray(json) && "$comment" in json) {
+    const { $comment: _comment, ...rest } = json as Record<string, unknown>;
+    json = rest;
   }
   return parseRoutingConfig(json, `routing configuration in ${abs}`);
 }

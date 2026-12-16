@@ -61,7 +61,15 @@ const wireUsage = z
     prompt_tokens: z.number().int().nonnegative().nullish(),
     completion_tokens: z.number().int().nonnegative().nullish(),
     total_tokens: z.number().int().nonnegative().nullish(),
-    prompt_tokens_details: z.object({ cached_tokens: z.number().int().nonnegative().nullish() }).nullish(),
+    prompt_tokens_details: z
+      .object({
+        cached_tokens: z.number().int().nonnegative().nullish(),
+        /** Cache writes, as OpenRouter reports them. */
+        cache_write_tokens: z.number().int().nonnegative().nullish(),
+      })
+      .nullish(),
+    /** Cache writes, as LiteLLM and Anthropic-backed OpenAI-compatible proxies report them. */
+    cache_creation_input_tokens: z.number().int().nonnegative().nullish(),
     completion_tokens_details: z.object({ reasoning_tokens: z.number().int().nonnegative().nullish() }).nullish(),
   })
   .nullish();
@@ -195,6 +203,8 @@ export function normalizeUsage(raw: z.infer<typeof wireUsage>): TokenUsage {
   const cached = raw.prompt_tokens_details?.cached_tokens;
   if (typeof reasoning === "number") usage.reasoningTokens = reasoning;
   if (typeof cached === "number") usage.cachedInputTokens = cached;
+  const writes = raw.prompt_tokens_details?.cache_write_tokens ?? raw.cache_creation_input_tokens;
+  if (typeof writes === "number") usage.cacheWriteInputTokens = writes;
   return usage;
 }
 
@@ -236,7 +246,7 @@ function toolChoiceToWire(choice: ToolChoice): unknown {
   return typeof choice === "string" ? choice : { type: "function", function: { name: choice.function.name } };
 }
 
-function retryAfterSeconds(headers: Headers): number | null {
+export function retryAfterSeconds(headers: Headers): number | null {
   const v = headers.get("retry-after");
   if (!v) return null;
   const n = Number(v);
@@ -245,7 +255,7 @@ function retryAfterSeconds(headers: Headers): number | null {
   return Number.isNaN(date) ? null : Math.max(0, Math.round((date - Date.now()) / 1000));
 }
 
-function extractUpstreamMessage(body: string): string | null {
+export function extractUpstreamMessage(body: string): string | null {
   try {
     const json = JSON.parse(body) as Record<string, unknown>;
     const err = json["error"];
@@ -262,10 +272,10 @@ function extractUpstreamMessage(body: string): string | null {
   return null;
 }
 
-type TimeoutPhase = "first_byte" | "idle" | "total";
+export type TimeoutPhase = "first_byte" | "idle" | "total";
 
 /** Abort reason used internally to distinguish provider timeouts from client cancellation. */
-class UpstreamTimeout extends Error {
+export class UpstreamTimeout extends Error {
   constructor(
     readonly phase: TimeoutPhase,
     readonly limitMs: number,
@@ -303,7 +313,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
   protected readonly cfg: Required<Omit<OpenAICompatibleConfig, "headers" | "fetchImpl" | "limits">> & {
     headers: Record<string, string>;
   };
-  private readonly fetchImpl: typeof fetch;
+  protected readonly fetchImpl: typeof fetch;
   /** Null when no limits are configured. */
   readonly limiter: ProviderLimiter | null;
 
@@ -329,7 +339,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
    * queueing never counts against the provider's own time limits. A refused wait is a 429
    * with Retry-After, the same contract as an upstream rate limit.
    */
-  private async admit(signal: AbortSignal, req: NormalizedRequest): Promise<() => void> {
+  protected async admit(signal: AbortSignal, req: NormalizedRequest): Promise<() => void> {
     if (!this.limiter) return () => {};
     this.refuseIfModelHeld(req);
     try {

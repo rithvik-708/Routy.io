@@ -77,6 +77,8 @@ export interface RoutingRequest {
   metadata?: Record<string, unknown>;
   /** Phase 3: structured session context (no conversation content). Absent = request-level routing. */
   session?: SessionRoutingContext;
+  /** The request has Anthropic document blocks: only models with the documents capability qualify (#136). */
+  requiresDocuments?: boolean;
 }
 
 // ---- Analysis results ----------------------------------------------------------------
@@ -197,7 +199,7 @@ export interface LatencyEstimate {
 export interface QualityEstimate {
   /** The score routing uses: the source's score, after the cut-off adjustment when there is one. */
   score: number;
-  source: "benchmark_dev_category" | "benchmark_dev_overall" | "tier_heuristic" | "predictor";
+  source: "live_category" | "live_overall" | "benchmark_dev_category" | "benchmark_dev_overall" | "tier_heuristic" | "predictor";
   sampleCount: number;
   /** Present when `score` was scaled by the model's recent cut-off rate. */
   truncation?: QualityTruncationAdjustment;
@@ -263,6 +265,7 @@ export type RejectionReason =
   | "missing_capability:tool_calling"
   | "missing_capability:json_mode"
   | "missing_capability:vision"
+  | "missing_capability:documents"
   | "context_window_exceeded"
   | "model_down"
   | "low_success_rate"

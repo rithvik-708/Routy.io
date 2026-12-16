@@ -1,7 +1,10 @@
+import { PostgresQualityCheckSink } from "./observability/quality-check.sink.js";
 import { buildApp } from "./app.js";
 import { ConfigError, loadEnv } from "./config/env.js";
 import { firstDataHoldMsFor, loadModelsFile } from "./config/models.js";
-import { createProviderRegistryFromEnv } from "./core/providers/provider-registry.js";
+import { applyPriceSheet, loadPriceSheet } from "./config/price-sheet.js";
+import { createProviderRegistry } from "./core/providers/provider-registry.js";
+import { loadProvidersFile, type ProviderEntry } from "./config/providers.js";
 import { createDatabase, type DatabaseHandle } from "./database/client.js";
 import { createLogger } from "./observability/logger.js";
 import { LogTelemetrySink, PostgresTelemetrySink, type TelemetrySink } from "./observability/telemetry.service.js";
@@ -20,15 +23,19 @@ import { PostgresRoutingStats } from "./observability/routing-stats.postgres.js"
 import { PostgresSessionStore } from "./core/sessions/session-store.postgres.js";
 import type { SessionStore } from "./core/sessions/session-store.js";
 import { TelemetryRetention } from "./observability/telemetry-retention.js";
+import { SpendGuard } from "./core/limits/spend-guard.js";
 
 async function main() {
   let env;
   let models;
   let routing;
   let qualityScores;
+  let qualityCheckSink: PostgresQualityCheckSink | undefined;
+  let providerEntries: ProviderEntry[];
   try {
     env = loadEnv();
-    models = loadModelsFile(env.MODELS_CONFIG_PATH);
+    models = applyPriceSheet(loadModelsFile(env.MODELS_CONFIG_PATH), loadPriceSheet(env.PRICE_SHEET_PATH));
+    providerEntries = env.PROVIDERS_CONFIG_PATH ? loadProvidersFile(env.PROVIDERS_CONFIG_PATH) : [];
     routing = loadRoutingConfigFile(env.ROUTING_CONFIG_PATH);
     qualityScores = loadQualityScoresFile(env.QUALITY_SCORES_PATH);
   } catch (err) {
@@ -40,9 +47,12 @@ async function main() {
   }
 
   const logger = createLogger({ level: env.LOG_LEVEL, pretty: env.LOG_PRETTY });
-  const providers = createProviderRegistryFromEnv(env);
+  const { registry: providers, skipped } = createProviderRegistry(env, providerEntries);
+  for (const s of skipped) {
+    logger.warn({ provider: s.id, apiKeyEnv: s.apiKeyEnv }, "provider skipped: its API key environment variable is not set");
+  }
   if (providers.ids().length === 0) {
-    logger.warn("no providers configured: set NVIDIA_NIM_API_KEY and/or OPENAI_API_KEY");
+    logger.warn("no providers configured: set NVIDIA_NIM_API_KEY and/or OPENAI_API_KEY, or list providers in PROVIDERS_CONFIG_PATH");
   }
 
   let db: DatabaseHandle | null = null;
@@ -79,6 +89,7 @@ async function main() {
     routingStats = new PostgresRoutingStats(analyticsDb, logger, routing.stats);
     analytics = new RoutingAnalyticsService(analyticsDb);
     sessionStore = new PostgresSessionStore(db);
+    qualityCheckSink = new PostgresQualityCheckSink(db);
     sessionAnalytics = new SessionAnalyticsService(analyticsDb);
     retention = new TelemetryRetention(db, logger, { retentionDays: env.TELEMETRY_RETENTION_DAYS });
   } else {
@@ -107,6 +118,26 @@ async function main() {
   let shutdownStartedAt = 0;
   const POOL_CLOSE_MARGIN_MS = 2_000;
 
+  let spendGuard: SpendGuard | undefined;
+  if (env.ROUTY_DAILY_SPEND_CAP_USD !== undefined) {
+    spendGuard = new SpendGuard(env.ROUTY_DAILY_SPEND_CAP_USD);
+    if (db) {
+      // Seed with today's recorded spend so a restart does not reset the cap.
+      try {
+        const midnight = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`;
+        const rows = await db.sql<{ usd: string | null }[]>`
+          select sum(estimated_cost_usd)::text as usd from inference_requests where created_at >= ${midnight}::timestamptz`;
+        spendGuard.seed(Number(rows[0]?.usd ?? 0));
+      } catch (err) {
+        logger.warn({ err }, "could not read today's spend for the daily cap; counting from zero");
+      }
+    }
+    logger.info({ capUsd: env.ROUTY_DAILY_SPEND_CAP_USD, spentTodayUsd: spendGuard.spent }, "daily spend cap enabled");
+  }
+  if (env.ROUTY_PASSTHROUGH) {
+    logger.warn("ROUTY_PASSTHROUGH is on: no routing, shadow, fallback or sessions; every request uses the model it names");
+  }
+
   const { app, abortInFlight } = await buildApp({
     logger,
     routyApiKey: env.ROUTY_API_KEY,
@@ -130,6 +161,10 @@ async function main() {
     analytics,
     ...(sessionStore ? { sessionStore } : {}),
     sessionAnalytics,
+    ...(spendGuard ? { spendGuard } : {}),
+    passthrough: env.ROUTY_PASSTHROUGH,
+    ...(qualityCheckSink ? { qualityCheckSink } : {}),
+    ...(env.QUALITY_SEED_REPLAY_PATH ? { qualitySeedReplayPath: env.QUALITY_SEED_REPLAY_PATH } : {}),
   });
 
   /**

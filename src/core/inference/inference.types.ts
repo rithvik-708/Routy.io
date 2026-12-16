@@ -81,6 +81,20 @@ export interface ModelParameters {
   parallelToolCalls?: boolean;
 }
 
+/**
+ * The client's own Anthropic Messages blocks, kept for an Anthropic upstream (#136): the native
+ * provider sends these instead of re-encoding `messages`, so `cache_control` breakpoints and
+ * document blocks survive. Every other provider ignores it and uses `messages`. Never logged.
+ */
+export interface AnthropicNativeContent {
+  system?: string | Record<string, unknown>[];
+  /** Thinking blocks already removed (reasoning is never forwarded upstream). */
+  messages: { role: "user" | "assistant"; content: string | Record<string, unknown>[] }[];
+  tools?: Record<string, unknown>[];
+  /** The request has document blocks: only a model with the `documents` capability on an Anthropic provider can serve it. */
+  hasDocuments: boolean;
+}
+
 export interface NormalizedRequest {
   /** Upstream model identifier (already resolved from the public Routy model id). */
   providerModelId: string;
@@ -90,11 +104,22 @@ export interface NormalizedRequest {
   toolChoice?: ToolChoice;
   /** End-user identifier forwarded for provider abuse monitoring, never logged. */
   user?: string;
+  /** Inbound Anthropic Messages blocks, for an Anthropic upstream only (see AnthropicNativeContent). */
+  anthropicNative?: AnthropicNativeContent;
 }
 
 export type FinishReason = "stop" | "length" | "tool_calls" | "content_filter" | "error" | "unknown";
 
+/**
+ * Token semantics are normalised to OpenAI's: `inputTokens` is EVERY prompt token, including
+ * tokens read from the prompt cache (`cachedInputTokens`) and tokens written to it
+ * (`cacheWriteInputTokens`). OpenAI's `prompt_tokens` already includes cached tokens.
+ * Anthropic's `input_tokens` EXCLUDES them, so Anthropic usage must go through
+ * `fromAnthropicUsage` (src/core/inference/usage.ts), and Anthropic responses back to clients
+ * subtract them again. Mixing the two counts cached tokens twice or misses them.
+ */
 export interface TokenUsage {
+  /** All prompt tokens, cache reads and cache writes included (see above). */
   inputTokens: number | null;
   outputTokens: number | null;
   totalTokens: number | null;
@@ -102,6 +127,8 @@ export interface TokenUsage {
   reasoningTokens?: number | null;
   /** Subset of inputTokens served from the provider's prompt cache, when reported. */
   cachedInputTokens?: number | null;
+  /** Subset of inputTokens written to the provider's prompt cache (Anthropic), when reported. */
+  cacheWriteInputTokens?: number | null;
   /**
    * "provider": counts were reported by the upstream provider.
    * "unavailable": the provider reported nothing; counts are null (never fabricated).

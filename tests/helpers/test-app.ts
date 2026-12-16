@@ -1,16 +1,18 @@
 import type { AddressInfo } from "node:net";
 import { pino } from "pino";
-import { buildApp, type RoutyApp } from "../../src/app.js";
+import { buildApp, type AppOptions, type RoutyApp } from "../../src/app.js";
 import type { ModelConfigInput } from "../../src/core/models/model.types.js";
 import { NvidiaNimProvider } from "../../src/core/providers/nvidia-nim.provider.js";
 import { OpenAICompatibleProvider } from "../../src/core/providers/openai-compatible.provider.js";
 import { ProviderRegistry } from "../../src/core/providers/provider-registry.js";
+import type { LLMProvider } from "../../src/core/providers/provider.interface.js";
 import type { Logger } from "../../src/observability/logger.js";
 import { InMemoryTelemetrySink, type TelemetrySink } from "../../src/observability/telemetry.service.js";
 import type { RoutingAnalyticsService } from "../../src/analytics/routing-analytics.service.js";
 import type { RoutingPredictor } from "../../src/core/routing/prediction/prediction.types.js";
 import type { QualityScoresFile } from "../../src/core/routing/quality/quality-store.js";
 import type { RoutingConfigInput } from "../../src/core/routing/routing.config.js";
+import type { SpendGuard } from "../../src/core/limits/spend-guard.js";
 import type { SessionStore } from "../../src/core/sessions/session-store.js";
 import type { SessionAnalyticsService } from "../../src/analytics/session-analytics.service.js";
 import {
@@ -68,6 +70,14 @@ export async function startTestApp(opts: {
   /** Defaults to 2 x timeoutMs, as the server uses 2 x REQUEST_TIMEOUT_MS. */
   firstDataHoldMs?: number;
   shutdownFlushMs?: number;
+  spendGuard?: SpendGuard;
+  passthrough?: boolean;
+  /** More upstream providers, registered after nvidia-nim and openai. */
+  extraProviders?: LLMProvider[];
+  qualityBaseline?: AppOptions["qualityBaseline"];
+  qualityJudge?: AppOptions["qualityJudge"];
+  qualityDraw?: AppOptions["qualityDraw"];
+  qualityCheckSink?: AppOptions["qualityCheckSink"];
 }): Promise<TestApp> {
   const timeoutMs = opts.timeoutMs ?? 2_000;
   const providers = new ProviderRegistry()
@@ -75,6 +85,7 @@ export async function startTestApp(opts: {
     .register(
       new OpenAICompatibleProvider({ id: "openai", baseUrl: opts.upstreamUrl, apiKey: "oai-upstream-key-xyz", timeoutMs }),
     );
+  for (const p of opts.extraProviders ?? []) providers.register(p);
   const memory = opts.sink ? null : new InMemoryTelemetrySink();
   const sink = opts.sink ?? memory!;
   const routingMemory = opts.routingSink ? null : new InMemoryRoutingTelemetrySink();
@@ -97,6 +108,12 @@ export async function startTestApp(opts: {
     ...(opts.analytics !== undefined ? { analytics: opts.analytics } : {}),
     ...(opts.sessionStore ? { sessionStore: opts.sessionStore } : {}),
     ...(opts.sessionAnalytics !== undefined ? { sessionAnalytics: opts.sessionAnalytics } : {}),
+    ...(opts.spendGuard ? { spendGuard: opts.spendGuard } : {}),
+    ...(opts.passthrough !== undefined ? { passthrough: opts.passthrough } : {}),
+    ...(opts.qualityBaseline ? { qualityBaseline: opts.qualityBaseline } : {}),
+    ...(opts.qualityJudge ? { qualityJudge: opts.qualityJudge } : {}),
+    ...(opts.qualityDraw ? { qualityDraw: opts.qualityDraw } : {}),
+    ...(opts.qualityCheckSink ? { qualityCheckSink: opts.qualityCheckSink } : {}),
   });
   await routy.app.listen({ host: "127.0.0.1", port: 0 });
   const { port } = routy.app.server.address() as AddressInfo;

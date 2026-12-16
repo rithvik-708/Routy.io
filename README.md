@@ -1,16 +1,45 @@
 # Routy
 
+**Routy shows where your LLM spend goes and which requests a cheaper model can handle at the
+same quality, measured on your own traffic. It then routes those requests for you.**
+It runs in your environment, with your provider keys, and stores no prompt or completion text
+([what Routy stores](docs/DATA_HANDLING.md)).
+
+## Routy LLM Spend Audit: how it works (Measure → Route)
+
+1. **Measure: no install in your request path.**
+   - You download your provider's usage export. Routy breaks your spend down by model, with
+     prompt-cache reads and writes priced separately.
+   - You approve about 200 sample requests. Routy replays them on 2–3
+     cheaper models **on your machine, with your keys**, and scores the answers against your
+     current model.
+   - You get a report. Every number is labelled **measured** (from your export) or
+     **projected** (what a model move would cost). Nothing is uploaded.
+2. **Route: only where the audit showed it holds up.** Point your base URL at Routy. It sends each
+   request to the cheapest model that held up for that kind of request. It starts in shadow
+   mode, which records its choices without changing any request.
+
+**What it asks of your team:** one usage export, an approved sample, and about 30 minutes of an
+engineer's time to run the replay. Afterwards, one step deletes all audit data.
+
+Status: the gateway, the router and the audit tools (`pnpm audit:import`, `audit:replay`,
+`audit:report`; see [docs/AUDIT.md](docs/AUDIT.md)) work today. The per-customer quality checks
+that Route relies on (`routing.quality.live`: sampled answers judged against a baseline model)
+are built and off by default; to install on a server, see [docs/INSTALL.md](docs/INSTALL.md).
+
+## The gateway
+
 Routy is an LLM inference gateway. Applications talk to it in the API they already speak
 (OpenAI Chat Completions `POST /v1/chat/completions`, OpenAI Responses `POST /v1/responses`, or
 Anthropic Messages `POST /v1/messages`), and Routy resolves the model, calls the configured
 upstream provider, streams the result back and records telemetry (latency, tokens, estimated
-cost) for every request.
-
-Phase 1 is the gateway foundation for Routy's later intelligent routing. It ships:
+cost) for every request. It ships:
 
 - OpenAI-compatible Chat Completions API, streaming (SSE) and non-streaming
 - OpenAI Responses and Anthropic Messages APIs on the same pipeline (Codex CLI, Claude Code and the
   official SDKs work with only the base URL and key changed; see [docs/API.md](docs/API.md))
+- upstreams: any OpenAI-compatible API, plus the native Anthropic Messages API (`"kind": "anthropic"`
+  in the providers file; cache reads and writes are recorded with Anthropic's own token counts)
 - tool / function calling passthrough (Routy never executes tools)
 - provider abstraction with two adapters: generic **OpenAI-compatible** and **NVIDIA NIM**
 - model registry with public ids, aliases, capabilities, enable/disable, pricing metadata
@@ -18,7 +47,9 @@ Phase 1 is the gateway foundation for Routy's later intelligent routing. It ship
 - request telemetry persisted to PostgreSQL, cost estimation, passive provider health
 - timeouts, client-disconnect cancellation, conservative retries (non-streaming only)
 
-Phase 2 adds an **intelligent routing engine** on top. It does not change explicit-model behaviour:
+### Routing
+
+A **routing engine** sits on top of the gateway. It does not change explicit-model behaviour:
 
 - `model: "auto"` (or `routy/auto`): Routy picks the model per request. The pipeline is
   deterministic feature extraction, then task classification and complexity estimation,
@@ -33,7 +64,8 @@ Phase 2 adds an **intelligent routing engine** on top. It does not change explic
 - a reproducible benchmark (24 tasks, dev/holdout split, sandboxed code evaluation)
 - an interface for a learned predictor. It is not deployed; see the research doc.
 
-Phase 3 adds **session-aware routing** for coding agents:
+### Session-aware routing for coding agents
+
 
 - **Sessions.** A session is identified by `routing.session_id`, the `X-Routy-Session-ID` header, or an allowlisted client header (OpenCode 2.x's `x-opencode-session-id`; OpenCode 1.x's `x-session-affinity` / `X-Session-Id`). Sessions are persisted in PostgreSQL.
 - **Affinity.** `strict`, `adaptive` (the default) or `disabled`. Switching uses margins, a minimum dwell and a cooldown, and every decision has a recorded explanation. Hard constraints always win.
@@ -43,7 +75,11 @@ Phase 3 adds **session-aware routing** for coding agents:
 - **Cut-off replies.** Agent turns cut off at `max_tokens` (`finish_reason: "length"`, no tool calls) lower a model's routing quality by its recent cut-off rate, and a non-streaming cut-off reply is replaced by the next-ranked model before responding. `max_tokens` is never changed. See [docs/ROUTING_ARCHITECTURE.md](docs/ROUTING_ARCHITECTURE.md).
 - **Benchmark v2.** 20 multi-turn agent tasks on repository fixtures (8 dev, 12 holdout) with hidden tests, mutant-based test-generation scoring and session-level metrics. `pnpm bench:session-overhead` measures the in-process cost.
 
-Docs:
+## Docs
+
+- [docs/DATA_HANDLING.md](docs/DATA_HANDLING.md): what Routy stores, for how long, and where your data goes
+- [docs/AUDIT.md](docs/AUDIT.md): running the LLM spend audit, step by step
+- [docs/INSTALL.md](docs/INSTALL.md): installing Routy on a server (secrets, providers, TLS, spend cap, rollback, upgrades, rotating passwords)
 - [docs/API.md](docs/API.md): the HTTP API
 - [docs/OPENCODE.md](docs/OPENCODE.md): OpenCode integration
 - [docs/BETA_TESTING.md](docs/BETA_TESTING.md): quick-start and feedback template for beta testers
@@ -54,6 +90,7 @@ Docs:
 - [docs/SPLIT_HYGIENE.md](docs/SPLIT_HYGIENE.md): burned and sealed holdouts, dev validation of fixes, the fresh v4 holdout
 - [docs/EXPERIMENT_V3.md](docs/EXPERIMENT_V3.md): the pre-registered session-affinity experiment (dataset v3)
 - [docs/RESEARCH_MODEL_INTEGRATION.md](docs/RESEARCH_MODEL_INTEGRATION.md): the research model's status
+- [docs/history/](docs/history/): the original phase 1 and phase 2 build specs
 
 ## Requirements
 
@@ -135,6 +172,7 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `TELEMETRY_RETENTION_DAYS` | `30` | `inference_requests` and `routing_decisions` rows older than this are deleted hourly, in small batches. `0` keeps everything |
 | `NVIDIA_NIM_API_KEY` / `NVIDIA_NIM_BASE_URL` | – / hosted NIM | NVIDIA NIM provider (hosted or self-hosted) |
 | `OPENAI_API_KEY` / `OPENAI_BASE_URL` | – / api.openai.com | Generic OpenAI-compatible provider (OpenAI, OpenRouter, vLLM, …) |
+| `PROVIDERS_CONFIG_PATH` | – | JSON list of several upstreams, each with `apiKeyEnv` (the name of its key variable). `kind` is `openai-compatible` (default) or `anthropic` for the native Messages API; see `config/providers.example.json` |
 | `OPENAI_MAX_TOKENS_FIELD` | `max_completion_tokens` | Use `max_tokens` for servers that do not know the newer field |
 | `MODELS_CONFIG_PATH` | `config/models.json` | Model registry file |
 | `REQUEST_TIMEOUT_MS` | `60000` | Default upstream timeout. Non-streaming: total time. Streaming: time to the first body byte (headers included), then the max gap between chunks. Models can override it (see Models) |
@@ -148,9 +186,12 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `SHUTDOWN_TIMEOUT_MS` | `25000` | The process exits by then whatever happens (must be at least the drain + 3 s, for the telemetry flush). Keep it below Docker's `stop_grace_period` (30 s in docker-compose.yml) |
 | `LOG_LEVEL`, `LOG_PRETTY` | `info`, `false` | Structured logging (pino). JSON logs are written to stdout asynchronously, each line as soon as the previous write is done (flushed on shutdown and exit), so logging never blocks token streaming |
 | `LOG_REQUEST_CONTENT` | `false` | Debug only: log prompts at debug level. Never stored in the database |
-| `ROUTING_CONFIG_PATH` | `config/routing.json` | Routing engine config (strategies, policy, weights, tiers) |
+| `ROUTING_CONFIG_PATH` | `config/routing.json`; `config/routing.production.json` when `NODE_ENV=production` | Routing engine config (strategies, policy, weights, tiers). For production use `config/routing.production.json`: clients cannot override strategy, constraints, shadow, affinity or fallback |
 | `QUALITY_SCORES_PATH` | `config/quality-scores.json` | Benchmark dev-split quality scores (optional) |
-| `ROUTY_ADMIN_API_KEY` | falls back to `ROUTY_API_KEY` | Bearer key for `/v1/routing/explain` and `/v1/analytics/*` |
+| `QUALITY_SEED_REPLAY_PATH` | – | An audit `replay.json` (`pnpm audit:replay`) whose judged rows seed live quality checks at startup (needs `routing.quality.live`) |
+| `ROUTY_ADMIN_API_KEY` | falls back to `ROUTY_API_KEY`; **required and must differ** when `NODE_ENV=production` | Bearer key for `/v1/routing/explain` and `/v1/analytics/*` |
+| `ROUTY_DAILY_SPEND_CAP_USD` | – (no cap) | Daily ceiling on estimated spend (list prices, UTC day). Over it requests get `429 daily_spend_cap_reached` until midnight UTC. Counts discarded retry attempts; per process, seeded from today's telemetry at startup. Requests in flight when the cap is hit still finish, and a stream cut off before usage is reported is not counted |
+| `ROUTY_PASSTHROUGH` | `false` | Kill switch: every request uses the model it names (no routing, shadow, fallback or sessions; routing controls are ignored); `auto` goes to `routing.safeDefaultModel`. Restart to apply |
 | `RESEARCH_PREDICTOR_URL` | – | Optional learned predictor (`routy.predictor.v1`); unset = disabled |
 | `RESEARCH_PREDICTOR_TIMEOUT_MS` / `RESEARCH_PREDICTOR_SEND_TEXT` | `200` / `false` | Predictor timeout; whether to send prompt text to it |
 
@@ -175,7 +216,15 @@ All options are documented in [.env.example](.env.example). The important ones:
 - `pricing` is `null` when the price is unknown, and then no cost is estimated. To
   enable cost estimates add
   `{"inputPerMillionTokens": n, "outputPerMillionTokens": n, "currency": "USD", "version": "...", "source": "<url>"}`
-  using a price sheet you have verified. Routy never invents prices.
+  using a price sheet you have verified. Routy never invents prices. Add
+  `cacheReadPerMillionTokens` / `cacheWritePerMillionTokens` for models with prompt caching:
+  without them, cached input is priced at the full input price and `cost_status` is
+  `estimated_without_cache_prices`.
+- Or reference the shipped price sheet instead: `"priceRef": "provider:model"` (e.g.
+  `"deepinfra:meta-llama/Llama-3.3-70B-Instruct-Turbo"`) with `pricing` left `null`.
+  `config/price-sheet.json` (`PRICE_SHEET_PATH`) holds list prices for models applications
+  commonly pay for (OpenAI, Anthropic, Google, DeepInfra), each with `sourceUrl` and
+  `verifiedAt`. Check a price against its source before you rely on it: providers change them.
 - Capabilities are enforced: e.g. sending `tools` to a model with `toolCalling: false`
   returns `400 capability_not_supported`.
 - `timeouts` (optional) overrides `REQUEST_TIMEOUT_MS` for one model, in milliseconds
@@ -227,7 +276,12 @@ drop is logged. Graceful shutdown flushes what is buffered.
   never estimated from characters.
 - `estimated_cost_usd` is computed from configured list prices. It is **not** the
   provider's billed amount. `cost_status` explains a `NULL` cost (`pricing_unknown` or
-  `usage_unavailable`).
+  `usage_unavailable`). Cost = uncached input × input price + cache reads × cache-read price
+  + cache writes × cache-write price + output × output price.
+- `input_tokens` counts every prompt token, cache reads (`cached_input_tokens`) and cache
+  writes (`cache_write_input_tokens`) included, as OpenAI reports it. Anthropic reports
+  `input_tokens` without them; Routy adds them on the way in and subtracts them again in
+  Anthropic-format responses.
 - Prompts and completions are never stored.
 - Time to first token is measured to the first output delta, including reasoning deltas.
 

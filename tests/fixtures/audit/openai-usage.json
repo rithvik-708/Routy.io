@@ -1,0 +1,54 @@
+[
+  {
+    "object": "page",
+    "data": [
+      {
+        "object": "bucket",
+        "start_time": 1796083200,
+        "end_time": 1796169600,
+        "results": [
+          {
+            "object": "organization.usage.completions.result",
+            "model": "gpt-4.1-mini-2025-04-14",
+            "num_model_requests": 300,
+            "input_tokens": 600000,
+            "input_cached_tokens": 400000,
+            "output_tokens": 60000
+          },
+          {
+            "object": "organization.usage.completions.result",
+            "model": "ft:gpt-4.1-mini:acme::abc",
+            "num_model_requests": 10,
+            "input_tokens": 1000,
+            "input_cached_tokens": 0,
+            "output_tokens": 100
+          }
+        ]
+      }
+    ],
+    "has_more": true,
+    "next_page": "page_2"
+  },
+  {
+    "object": "page",
+    "data": [
+      {
+        "object": "bucket",
+        "start_time": 1796169600,
+        "end_time": 1796256000,
+        "results": [
+          {
+            "object": "organization.usage.completions.result",
+            "model": "gpt-4.1-mini-2025-04-14",
+            "num_model_requests": 200,
+            "input_tokens": 400000,
+            "input_cached_tokens": 200000,
+            "output_tokens": 40000
+          }
+        ]
+      }
+    ],
+    "has_more": false,
+    "next_page": null
+  }
+]

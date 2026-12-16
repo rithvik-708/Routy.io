@@ -24,6 +24,7 @@ export function staticRejections(opts: {
     toolCalling: opts.requirements.toolCalling || c.requireToolCalling === true,
     jsonMode: opts.requirements.jsonMode || c.requireJsonMode === true,
     vision: opts.requirements.vision,
+    documents: opts.requirements.documents,
   };
   for (const cap of missingCapabilities(model, reqs)) reasons.push(`missing_capability:${cap}`);
   if (model.contextWindow !== undefined && opts.estimatedInputTokens > model.contextWindow) reasons.push("context_window_exceeded");

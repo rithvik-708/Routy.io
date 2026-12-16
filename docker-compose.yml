@@ -1,10 +1,11 @@
 # Routy + PostgreSQL in one command:
 #
-#   cp .env.example .env      # set ROUTY_API_KEY and NVIDIA_NIM_API_KEY
+#   cp .env.example .env      # set ROUTY_API_KEY and a provider key (e.g. NVIDIA_NIM_API_KEY)
 #   docker compose up -d
 #
 # Routy is published on 127.0.0.1:4000 only (not on your network). Telemetry lives in the
-# routy-pg volume; `docker compose down -v` deletes it. See docs/BETA_TESTING.md.
+# routy-pg volume; `docker compose down -v` deletes it. See docs/BETA_TESTING.md, and
+# docs/INSTALL.md for a production install (POSTGRES_PASSWORD, admin key, spend cap, rollback).
 name: routy
 
 services:
@@ -12,7 +13,9 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: routy
-      POSTGRES_PASSWORD: routy
+      # Set POSTGRES_PASSWORD in .env for anything but a laptop (hex only: it goes into a URL).
+      # Postgres reads it when the volume is first created; to change it later see docs/INSTALL.md.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-routy}
       POSTGRES_DB: routy
     volumes:
       - routy-pg:/var/lib/postgresql/data
@@ -36,12 +39,16 @@ services:
     # These win over .env: inside the container Routy must listen on all interfaces and use the
     # bundled database, whatever .env says for a non-Docker setup.
     environment:
+      # This compose file is the local/beta setup. The image defaults to NODE_ENV=production, which
+      # requires ROUTY_ADMIN_API_KEY; set NODE_ENV=production in .env for a production deployment.
+      NODE_ENV: ${NODE_ENV:-development}
       HOST: 0.0.0.0
       PORT: "4000"
       TELEMETRY_SINK: postgres
-      DATABASE_URL: postgresql://routy:routy@postgres:5432/routy
+      DATABASE_URL: postgresql://routy:${POSTGRES_PASSWORD:-routy}@postgres:5432/routy
       ROUTY_API_KEY: ${ROUTY_API_KEY:?Set ROUTY_API_KEY in .env (see docs/BETA_TESTING.md)}
-      NVIDIA_NIM_API_KEY: ${NVIDIA_NIM_API_KEY:?Set NVIDIA_NIM_API_KEY in .env (free at build.nvidia.com)}
+      # Optional: any provider works (OPENAI_API_KEY, or a PROVIDERS_CONFIG_PATH file; see docs/INSTALL.md).
+      NVIDIA_NIM_API_KEY: ${NVIDIA_NIM_API_KEY:-}
     ports:
       - "127.0.0.1:${ROUTY_PORT:-4000}:4000"
     # Routy drains in-flight requests for SHUTDOWN_DRAIN_MS (15 s), then ends them with an

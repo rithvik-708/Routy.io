@@ -65,6 +65,8 @@ export interface RequestTelemetry {
 
   estimatedCostUsd: number | null;
   costStatus: CostStatus;
+  /** Estimated cost of attempts discarded before the served one (not persisted; counted by the spend cap). */
+  discardedAttemptsCostUsd?: number;
   pricingSnapshot: ModelPricing | null;
 
   metadata: Record<string, unknown>;
@@ -164,6 +166,7 @@ export class PostgresTelemetrySink implements TelemetrySink {
       totalTokens: t.usage.totalTokens,
       reasoningTokens: t.usage.reasoningTokens ?? null,
       cachedInputTokens: t.usage.cachedInputTokens ?? null,
+      cacheWriteInputTokens: t.usage.cacheWriteInputTokens ?? null,
       usageSource: t.usage.source,
       latencyMs: t.latencyMs,
       timeToFirstTokenMs: t.timeToFirstTokenMs,
@@ -215,7 +218,21 @@ export class TelemetryService {
     return this.sink.name;
   }
 
+  private readonly observers: Array<(t: RequestTelemetry) => void> = [];
+
+  /** Called with every finished request (e.g. the daily spend cap). Observers must not throw. */
+  addObserver(fn: (t: RequestTelemetry) => void): void {
+    this.observers.push(fn);
+  }
+
   record(t: RequestTelemetry): void {
+    for (const fn of this.observers) {
+      try {
+        fn(t);
+      } catch {
+        // An observer never affects the request or the telemetry write.
+      }
+    }
     this.logger.info(
       {
         requestId: t.requestId,

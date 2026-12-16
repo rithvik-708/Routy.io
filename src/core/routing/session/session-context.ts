@@ -34,6 +34,11 @@ export interface SessionRoutingContext {
    * turn wrote. Absent in contexts built before it existed.
    */
   recentTurnsCurrent?: Array<{ latencyMs: number; outputTokens: number | null }>;
+  /**
+   * Prompt tokens of the current model's last successful turn: the prefix this request most
+   * likely reads from that model's prompt cache. Null when unknown (#137).
+   */
+  cachedPrefixTokensCurrent?: number | null;
   recentLatencyP50Ms: number | null;
   avgOutputTokens: number | null;
   /** Recent turns with provider-reported output tokens (the sample behind avgOutputTokens). */
@@ -179,6 +184,8 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
     consecutiveFailuresCurrent: consecutive,
     recentLatenciesCurrentMs: latencies,
     recentTurnsCurrent,
+    cachedPrefixTokensCurrent:
+      [...recent].reverse().find((t) => current !== null && t.model === current && t.ok && !t.disconnected)?.inputTokens ?? null,
     recentLatencyP50Ms: median(latencies),
     avgOutputTokens: outs.length ? Math.round(outs.reduce((a, b) => a + b, 0) / outs.length) : null,
     outputSamples: outs.length,

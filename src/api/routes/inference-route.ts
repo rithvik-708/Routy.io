@@ -1,3 +1,4 @@
+import type { QualityChecker } from "../../core/routing/quality/quality-checker.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { InferenceTracker, type AttemptSnapshot } from "../../core/inference/inference.tracker.js";
 import type { InferenceRequest, InferenceService, PreparedInference } from "../../core/inference/inference.service.js";
@@ -15,6 +16,7 @@ import { ProviderError, serverShuttingDown, toRoutyError, unsupportedParameter }
 import type { RoutingControls } from "../schemas/chat-completion.schema.js";
 import type { ApiFormat, ParsedWireRequest, WireAdapter } from "../adapters/wire-adapter.js";
 import { REQUEST_ID_HEADER } from "../middleware/request-id.js";
+import type { SpendGuard } from "../../core/limits/spend-guard.js";
 
 export interface InferenceRouteDeps {
   inference: InferenceService;
@@ -37,7 +39,20 @@ export interface InferenceRouteDeps {
    * before the connection is dropped and the upstream released. Defaults to 60 s.
    */
   clientStallMs?: number;
+  /** Daily spend cap (ROUTY_DAILY_SPEND_CAP_USD). */
+  spendGuard?: SpendGuard;
+  /**
+   * Kill switch (ROUTY_PASSTHROUGH): no routing, shadow, fallback or sessions; the named model is
+   * used as is and "auto" goes to routing.safeDefaultModel. Routing controls are ignored, not
+   * rejected, so turning it on never breaks a client.
+   */
+  passthrough?: boolean;
+  /** Live quality checks (routing.quality.live, #139): a sample of routed answers is judged off the request path. */
+  qualityChecker?: QualityChecker;
 }
+
+/** Longest served answer kept in memory for a quality check. */
+const QUALITY_CHECK_MAX_CHARS = 200_000;
 
 const DEFAULT_FIRST_DATA_HOLD_MS = 120_000;
 
@@ -96,6 +111,7 @@ export function toRoutingInput(
     stream: req.stream,
     controls: toClientRoutingControls(controls),
     apiFormat,
+    ...(req.anthropicNative?.hasDocuments ? { requiresDocuments: true } : {}),
   };
 }
 
@@ -213,6 +229,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
     let attemptModels: ModelConfig[];
     const chain: FallbackStep[] = [];
     try {
+      deps.spendGuard?.assertUnderCap();
       parsed = adapter.parse(request.body);
       tracker.streaming = parsed.stream;
       if (deps.logRequestContent) {
@@ -221,7 +238,14 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       }
       inferenceReq = parsed.inference;
       tracker.requestHadTools = (inferenceReq.tools?.length ?? 0) > 0;
-      if (deps.routing) {
+      if (deps.passthrough) {
+        tracker.metadata["passthrough"] = true;
+        const cfg = deps.routing?.config;
+        if (cfg?.enabled && cfg.autoModelIds.includes(inferenceReq.model)) {
+          if (!cfg.safeDefaultModel) throw unsupportedParameter("model", `'${inferenceReq.model}' is unavailable while ROUTY_PASSTHROUGH is on and routing.safeDefaultModel is not set`);
+          inferenceReq = { ...inferenceReq, model: cfg.safeDefaultModel };
+        }
+      } else if (deps.routing) {
         routingInput = toRoutingInput(request.id, parsed.model, parsed.routing, inferenceReq, adapter.format);
         routing = deps.routing.resolve(routingInput);
         const sessionCfg = deps.routing.config.session;
@@ -291,6 +315,21 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
 
     const id = adapter.newId();
     const created = Math.floor(Date.now() / 1000);
+
+    // Live quality check (#139): routed answers without tools, sampled. Submitted only after the
+    // client has the whole answer, and run in the background.
+    const qcCategory =
+      deps.qualityChecker && routing?.mode === "intelligent" && plan?.decision && !tracker.requestHadTools && deps.qualityChecker.shouldSample(request.id)
+        ? plan.decision.classification.primaryCategory
+        : null;
+    let qcText = "";
+    const qcCollect = (ev: NormalizedStreamEvent) => {
+      if (qcCategory !== null && ev.type === "content_delta" && ev.choiceIndex === 0 && qcText.length < QUALITY_CHECK_MAX_CHARS) qcText += ev.text;
+    };
+    const qcSubmit = (modelId: string, answer: string) => {
+      if (qcCategory === null || answer.length >= QUALITY_CHECK_MAX_CHARS) return;
+      deps.qualityChecker!.submit({ requestId: request.id, decisionId: routing?.decisionId ?? null, modelId, category: qcCategory, request: inferenceReq, answer });
+    };
 
     // Non-streaming automatic routing: an unusable agent reply has not reached the client yet,
     // so it can be discarded in favour of the next ranked model (never changing max_tokens):
@@ -368,7 +407,9 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
         if (plan && routing) deps.routing!.noteFallbackForHeaders(session, routing, plan, chain, result.p.model.id);
         tracker.succeed(200);
         void reply.headers(routyHeaders(request.id, result.p, routing, session));
-        return adapter.respond(result.res, parsed, { id, created, model: result.p.model.id });
+        const body = adapter.respond(result.res, parsed, { id, created, model: result.p.model.id });
+        qcSubmit(result.p.model.id, contentText(result.res.choices[0]?.message.content));
+        return body;
       } catch (err) {
         restoreFailedAttempt(err);
         const e = asRoutyError(err);
@@ -478,17 +519,22 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
     try {
       for (const frame of encoder.open()) await sse.sendFrame(frame);
       for (const ev of buffered) {
+        qcCollect(ev);
         for (const frame of encoder.encode(ev)) await sse.sendFrame(frame);
       }
       if (pending) {
         // The first data event was late: the response opened without it.
         const r = await pending;
         if (r.done) upstreamDone = true;
-        else for (const frame of encoder.encode(r.value)) await sse.sendFrame(frame);
+        else {
+          qcCollect(r.value);
+          for (const frame of encoder.encode(r.value)) await sse.sendFrame(frame);
+        }
       }
       if (!upstreamDone) {
         for await (const ev of events) {
           if (sse.isClosed) break;
+          qcCollect(ev);
           for (const frame of encoder.encode(ev)) await sse.sendFrame(frame);
         }
       }
@@ -501,6 +547,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       for (const frame of encoder.close()) await sse.sendFrame(frame);
       sse.end();
       tracker.succeed(200);
+      qcSubmit(prepared.model.id, qcText);
     } catch (err) {
       const e = asRoutyError(err);
       const disconnected = client.signal.aborted || sse.isClosed;

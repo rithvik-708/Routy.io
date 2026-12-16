@@ -58,12 +58,28 @@ export const envSchema = z
     // many other OpenAI-compatible servers only understand max_tokens.
     OPENAI_MAX_TOKENS_FIELD: z.enum(["max_tokens", "max_completion_tokens"]).default("max_completion_tokens"),
 
+    /**
+     * Optional JSON list of upstream providers (several OpenAI-compatible URLs, each with its own
+     * key env var). Unset: only the NVIDIA_NIM_* and OPENAI_* variables below are used.
+     */
+    PROVIDERS_CONFIG_PATH: optionalString,
+
+    /** List prices (config/price-sheet.json) that models.json entries can reference with priceRef. */
+    PRICE_SHEET_PATH: z.preprocess(emptyToUndefined, z.string().default("config/price-sheet.json")),
+
     MODELS_CONFIG_PATH: z.preprocess(emptyToUndefined, z.string().default("config/models.json")),
 
     // ---- Phase 2: routing ----
-    ROUTING_CONFIG_PATH: z.preprocess(emptyToUndefined, z.string().default("config/routing.json")),
+    /** Default: config/routing.production.json when NODE_ENV=production (no client overrides), else config/routing.json. */
+    ROUTING_CONFIG_PATH: optionalString,
     QUALITY_SCORES_PATH: z.preprocess(emptyToUndefined, z.string().default("config/quality-scores.json")),
-    /** Optional separate key for /v1/routing/explain and /v1/analytics/*. Falls back to ROUTY_API_KEY. */
+    /** replay.json from `pnpm audit:replay`: seeds live quality checks (routing.quality.live) at startup. */
+    QUALITY_SEED_REPLAY_PATH: z.preprocess(emptyToUndefined, z.string().optional()),
+    /**
+     * Separate key for /v1/routing/explain and /v1/analytics/*. Outside production it falls back to
+     * ROUTY_API_KEY; in production it is required and must differ, so the key embedded in client
+     * code can never read analytics.
+     */
     ROUTY_ADMIN_API_KEY: z.preprocess(emptyToUndefined, z.string().min(16, "ROUTY_ADMIN_API_KEY must be at least 16 characters").optional()),
     /** Research predictor service (routy.predictor.v1). Unset = research routing disabled. */
     RESEARCH_PREDICTOR_URL: z.preprocess(emptyToUndefined, z.url().optional()),
@@ -94,11 +110,33 @@ export const envSchema = z
     SHUTDOWN_DRAIN_MS: intWithDefault(15_000, 0, 600_000),
     SHUTDOWN_TIMEOUT_MS: intWithDefault(25_000, 1_000, 600_000),
 
+    /**
+     * Daily ceiling on estimated spend (USD at list prices, UTC day). Over it, requests get 429
+     * until midnight UTC. Unset = no cap. Only priced models count toward it.
+     */
+    ROUTY_DAILY_SPEND_CAP_USD: z.preprocess(emptyToUndefined, z.coerce.number().positive().optional()),
+    /**
+     * Kill switch: every request runs in fixed mode on the model it names (no routing, no
+     * shadow, no fallback, no sessions); "auto" requests go to routing.safeDefaultModel.
+     */
+    ROUTY_PASSTHROUGH: booleanFlag(false),
+
     LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
     LOG_PRETTY: booleanFlag(false),
     LOG_REQUEST_CONTENT: booleanFlag(false),
   })
   .superRefine((env, ctx) => {
+    if (env.NODE_ENV === "production") {
+      if (!env.ROUTY_ADMIN_API_KEY) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["ROUTY_ADMIN_API_KEY"],
+          message: "ROUTY_ADMIN_API_KEY is required when NODE_ENV=production (a separate key for analytics and routing explain, so the client key cannot read them)",
+        });
+      } else if (env.ROUTY_ADMIN_API_KEY === env.ROUTY_API_KEY) {
+        ctx.addIssue({ code: "custom", path: ["ROUTY_ADMIN_API_KEY"], message: "ROUTY_ADMIN_API_KEY must differ from ROUTY_API_KEY when NODE_ENV=production" });
+      }
+    }
     if (env.SHUTDOWN_DRAIN_MS + MIN_SHUTDOWN_FLUSH_MS > env.SHUTDOWN_TIMEOUT_MS) {
       ctx.addIssue({ code: "custom", path: ["SHUTDOWN_DRAIN_MS"], message: `SHUTDOWN_TIMEOUT_MS must be at least SHUTDOWN_DRAIN_MS + ${MIN_SHUTDOWN_FLUSH_MS} ms (time to end in-flight requests, flush telemetry and close the pools before the process exits)` });
     }
@@ -113,6 +151,9 @@ export const envSchema = z
 
 export type Env = z.infer<typeof envSchema>;
 
+export const DEFAULT_ROUTING_CONFIG_PATH = "config/routing.json";
+export const PRODUCTION_ROUTING_CONFIG_PATH = "config/routing.production.json";
+
 export class ConfigError extends Error {
   constructor(message: string) {
     super(message);
@@ -121,11 +162,14 @@ export class ConfigError extends Error {
 }
 
 /** Parse and validate configuration. Throws ConfigError with a readable, secret-free message. */
-export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
+export function loadEnv(source: Record<string, string | undefined> = process.env): Env & { ROUTING_CONFIG_PATH: string } {
   const result = envSchema.safeParse(source);
   if (!result.success) {
     const lines = result.error.issues.map((i) => `  - ${i.path.join(".") || "(root)"}: ${i.message}`);
     throw new ConfigError(`Invalid Routy configuration:\n${lines.join("\n")}\nSee .env.example for all options.`);
   }
-  return result.data;
+  const env = result.data;
+  // Production defaults to the locked-down routing policy unless the operator names a file.
+  env.ROUTING_CONFIG_PATH ??= env.NODE_ENV === "production" ? PRODUCTION_ROUTING_CONFIG_PATH : DEFAULT_ROUTING_CONFIG_PATH;
+  return env as Env & { ROUTING_CONFIG_PATH: string };
 }
