@@ -1,12 +1,37 @@
 # Routy
 
+**Routy shows where your LLM spend goes and which requests a cheaper model can handle at the
+same quality, measured on your own traffic. It then routes those requests for you.**
+It runs in your environment, with your provider keys, and stores no prompt or completion text
+([what Routy stores](docs/DATA_HANDLING.md)).
+
+## Routy LLM Spend Audit: how it works (Measure → Route)
+
+1. **Measure: no install in your request path.**
+   - You download your provider's usage export. Routy breaks your spend down by model, with
+     prompt-cache reads and writes priced separately.
+   - You approve about 200 sample requests. Routy replays them on 2–3
+     cheaper models **on your machine, with your keys**, and scores the answers against your
+     current model.
+   - You get a report. Every number is labelled **measured** (from your export) or
+     **projected** (what a model move would cost). Nothing is uploaded.
+2. **Route: only where the audit showed it holds up.** Point your base URL at Routy. It sends each
+   request to the cheapest model that held up for that kind of request. It starts in shadow
+   mode, which records its choices without changing any request.
+
+**What it asks of your team:** one usage export, an approved sample, and about 30 minutes of an
+engineer's time to run the replay. Afterwards, one step deletes all audit data.
+
+Status: the gateway and router below work today. The audit tools (export importer, replay,
+report) and the per-customer quality checks that Route relies on are in progress.
+
+## The gateway
+
 Routy is an LLM inference gateway. Applications talk to it in the API they already speak
 (OpenAI Chat Completions `POST /v1/chat/completions`, OpenAI Responses `POST /v1/responses`, or
 Anthropic Messages `POST /v1/messages`), and Routy resolves the model, calls the configured
 upstream provider, streams the result back and records telemetry (latency, tokens, estimated
-cost) for every request.
-
-Phase 1 is the gateway foundation for Routy's later intelligent routing. It ships:
+cost) for every request. It ships:
 
 - OpenAI-compatible Chat Completions API, streaming (SSE) and non-streaming
 - OpenAI Responses and Anthropic Messages APIs on the same pipeline (Codex CLI, Claude Code and the
@@ -18,7 +43,9 @@ Phase 1 is the gateway foundation for Routy's later intelligent routing. It ship
 - request telemetry persisted to PostgreSQL, cost estimation, passive provider health
 - timeouts, client-disconnect cancellation, conservative retries (non-streaming only)
 
-Phase 2 adds an **intelligent routing engine** on top. It does not change explicit-model behaviour:
+### Routing
+
+A **routing engine** sits on top of the gateway. It does not change explicit-model behaviour:
 
 - `model: "auto"` (or `routy/auto`): Routy picks the model per request. The pipeline is
   deterministic feature extraction, then task classification and complexity estimation,
@@ -33,7 +60,8 @@ Phase 2 adds an **intelligent routing engine** on top. It does not change explic
 - a reproducible benchmark (24 tasks, dev/holdout split, sandboxed code evaluation)
 - an interface for a learned predictor. It is not deployed; see the research doc.
 
-Phase 3 adds **session-aware routing** for coding agents:
+### Session-aware routing for coding agents
+
 
 - **Sessions.** A session is identified by `routing.session_id`, the `X-Routy-Session-ID` header, or an allowlisted client header (OpenCode 2.x's `x-opencode-session-id`; OpenCode 1.x's `x-session-affinity` / `X-Session-Id`). Sessions are persisted in PostgreSQL.
 - **Affinity.** `strict`, `adaptive` (the default) or `disabled`. Switching uses margins, a minimum dwell and a cooldown, and every decision has a recorded explanation. Hard constraints always win.
@@ -43,7 +71,8 @@ Phase 3 adds **session-aware routing** for coding agents:
 - **Cut-off replies.** Agent turns cut off at `max_tokens` (`finish_reason: "length"`, no tool calls) lower a model's routing quality by its recent cut-off rate, and a non-streaming cut-off reply is replaced by the next-ranked model before responding. `max_tokens` is never changed. See [docs/ROUTING_ARCHITECTURE.md](docs/ROUTING_ARCHITECTURE.md).
 - **Benchmark v2.** 20 multi-turn agent tasks on repository fixtures (8 dev, 12 holdout) with hidden tests, mutant-based test-generation scoring and session-level metrics. `pnpm bench:session-overhead` measures the in-process cost.
 
-Docs:
+## Docs
+
 - [docs/DATA_HANDLING.md](docs/DATA_HANDLING.md): what Routy stores, for how long, and where your data goes
 - [docs/API.md](docs/API.md): the HTTP API
 - [docs/OPENCODE.md](docs/OPENCODE.md): OpenCode integration
@@ -55,6 +84,7 @@ Docs:
 - [docs/SPLIT_HYGIENE.md](docs/SPLIT_HYGIENE.md): burned and sealed holdouts, dev validation of fixes, the fresh v4 holdout
 - [docs/EXPERIMENT_V3.md](docs/EXPERIMENT_V3.md): the pre-registered session-affinity experiment (dataset v3)
 - [docs/RESEARCH_MODEL_INTEGRATION.md](docs/RESEARCH_MODEL_INTEGRATION.md): the research model's status
+- [docs/history/](docs/history/): the original phase 1 and phase 2 build specs
 
 ## Requirements
 
