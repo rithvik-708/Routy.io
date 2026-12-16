@@ -211,6 +211,11 @@ All options are documented in [.env.example](.env.example). The important ones:
   `cacheReadPerMillionTokens` / `cacheWritePerMillionTokens` for models with prompt caching:
   without them, cached input is priced at the full input price and `cost_status` is
   `estimated_without_cache_prices`.
+- Or reference the shipped price sheet instead: `"priceRef": "provider:model"` (e.g.
+  `"deepinfra:meta-llama/Llama-3.3-70B-Instruct-Turbo"`) with `pricing` left `null`.
+  `config/price-sheet.json` (`PRICE_SHEET_PATH`) holds list prices for models applications
+  commonly pay for (OpenAI, Anthropic, Google, DeepInfra), each with `sourceUrl` and
+  `verifiedAt`. Check a price against its source before you rely on it: providers change them.
 - Capabilities are enforced: e.g. sending `tools` to a model with `toolCalling: false`
   returns `400 capability_not_supported`.
 - `timeouts` (optional) overrides `REQUEST_TIMEOUT_MS` for one model, in milliseconds

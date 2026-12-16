@@ -64,6 +64,9 @@ export const envSchema = z
      */
     PROVIDERS_CONFIG_PATH: optionalString,
 
+    /** List prices (config/price-sheet.json) that models.json entries can reference with priceRef. */
+    PRICE_SHEET_PATH: z.preprocess(emptyToUndefined, z.string().default("config/price-sheet.json")),
+
     MODELS_CONFIG_PATH: z.preprocess(emptyToUndefined, z.string().default("config/models.json")),
 
     // ---- Phase 2: routing ----

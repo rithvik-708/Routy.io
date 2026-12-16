@@ -1,6 +1,7 @@
 import { buildApp } from "./app.js";
 import { ConfigError, loadEnv } from "./config/env.js";
 import { firstDataHoldMsFor, loadModelsFile } from "./config/models.js";
+import { applyPriceSheet, loadPriceSheet } from "./config/price-sheet.js";
 import { createProviderRegistry } from "./core/providers/provider-registry.js";
 import { loadProvidersFile, type ProviderEntry } from "./config/providers.js";
 import { createDatabase, type DatabaseHandle } from "./database/client.js";
@@ -30,7 +31,7 @@ async function main() {
   let providerEntries: ProviderEntry[];
   try {
     env = loadEnv();
-    models = loadModelsFile(env.MODELS_CONFIG_PATH);
+    models = applyPriceSheet(loadModelsFile(env.MODELS_CONFIG_PATH), loadPriceSheet(env.PRICE_SHEET_PATH));
     providerEntries = env.PROVIDERS_CONFIG_PATH ? loadProvidersFile(env.PROVIDERS_CONFIG_PATH) : [];
     routing = loadRoutingConfigFile(env.ROUTING_CONFIG_PATH);
     qualityScores = loadQualityScoresFile(env.QUALITY_SCORES_PATH);

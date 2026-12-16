@@ -1,0 +1,704 @@
+{
+  "$comment": "List prices (USD per 1M tokens, standard tier) for models applications commonly pay for. Separate from config/models.json, which lists the models Routy serves. Every entry cites its source page and the date it was checked. Models that a page did not list are left out, never guessed.",
+  "entries": [
+    {
+      "provider": "openai",
+      "model": "gpt-4o",
+      "pricing": {
+        "inputPerMillionTokens": 2.5,
+        "outputPerMillionTokens": 10,
+        "cacheReadPerMillionTokens": 1.25,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "OpenAI does not charge cache writes on this model: no cache-write price."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-4o-mini",
+      "pricing": {
+        "inputPerMillionTokens": 0.15,
+        "outputPerMillionTokens": 0.6,
+        "cacheReadPerMillionTokens": 0.075,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "OpenAI does not charge cache writes on this model: no cache-write price."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-4.1",
+      "pricing": {
+        "inputPerMillionTokens": 2,
+        "outputPerMillionTokens": 8,
+        "cacheReadPerMillionTokens": 0.5,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "OpenAI does not charge cache writes on this model: no cache-write price."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-4.1-mini",
+      "pricing": {
+        "inputPerMillionTokens": 0.4,
+        "outputPerMillionTokens": 1.6,
+        "cacheReadPerMillionTokens": 0.1,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "OpenAI does not charge cache writes on this model: no cache-write price."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.1",
+      "pricing": {
+        "inputPerMillionTokens": 1.25,
+        "outputPerMillionTokens": 10,
+        "cacheReadPerMillionTokens": 0.125,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "OpenAI does not charge cache writes on this model: no cache-write price."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.2",
+      "pricing": {
+        "inputPerMillionTokens": 1.75,
+        "outputPerMillionTokens": 14,
+        "cacheReadPerMillionTokens": 0.175,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "OpenAI does not charge cache writes on this model: no cache-write price."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.4",
+      "pricing": {
+        "inputPerMillionTokens": 2.5,
+        "outputPerMillionTokens": 15,
+        "cacheReadPerMillionTokens": 0.25,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "OpenAI does not charge cache writes on this model: no cache-write price. Short-context tier (up to 272k input tokens); longer prompts cost more."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.4-mini",
+      "pricing": {
+        "inputPerMillionTokens": 0.75,
+        "outputPerMillionTokens": 4.5,
+        "cacheReadPerMillionTokens": 0.075,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "OpenAI does not charge cache writes on this model: no cache-write price."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.4-nano",
+      "pricing": {
+        "inputPerMillionTokens": 0.2,
+        "outputPerMillionTokens": 1.25,
+        "cacheReadPerMillionTokens": 0.02,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "OpenAI does not charge cache writes on this model: no cache-write price."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.5",
+      "pricing": {
+        "inputPerMillionTokens": 5,
+        "outputPerMillionTokens": 30,
+        "cacheReadPerMillionTokens": 0.5,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "OpenAI does not charge cache writes on this model: no cache-write price. Short-context tier (up to 272k input tokens); longer prompts cost more."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.6-sol",
+      "pricing": {
+        "inputPerMillionTokens": 5,
+        "outputPerMillionTokens": 30,
+        "cacheReadPerMillionTokens": 0.5,
+        "cacheWritePerMillionTokens": 6.25,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 30-minute cache write. Short-context tier (up to 272k input tokens)."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.6-terra",
+      "pricing": {
+        "inputPerMillionTokens": 2,
+        "outputPerMillionTokens": 12,
+        "cacheReadPerMillionTokens": 0.2,
+        "cacheWritePerMillionTokens": 2.5,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 30-minute cache write. Short-context tier (up to 272k input tokens)."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.6-luna",
+      "pricing": {
+        "inputPerMillionTokens": 0.2,
+        "outputPerMillionTokens": 1.2,
+        "cacheReadPerMillionTokens": 0.02,
+        "cacheWritePerMillionTokens": 0.25,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 30-minute cache write. Short-context tier (up to 272k input tokens)."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "pricing": {
+        "inputPerMillionTokens": 0.1,
+        "outputPerMillionTokens": 0.5,
+        "cacheReadPerMillionTokens": 0.01,
+        "cacheWritePerMillionTokens": 0.125,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 30-minute cache write. Short-context tier (up to 272k input tokens)."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6-sol",
+      "pricing": {
+        "inputPerMillionTokens": 2,
+        "outputPerMillionTokens": 10,
+        "cacheReadPerMillionTokens": 0.2,
+        "cacheWritePerMillionTokens": 2.5,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 30-minute cache write. Short-context tier (up to 272k input tokens)."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6.1-terra",
+      "pricing": {
+        "inputPerMillionTokens": 1,
+        "outputPerMillionTokens": 5,
+        "cacheReadPerMillionTokens": 0.05,
+        "cacheWritePerMillionTokens": 1.25,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 30-minute cache write. Short-context tier (up to 272k input tokens)."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6.1-sol",
+      "pricing": {
+        "inputPerMillionTokens": 2,
+        "outputPerMillionTokens": 10,
+        "cacheReadPerMillionTokens": 0.1,
+        "cacheWritePerMillionTokens": 2.5,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 30-minute cache write. Short-context tier (up to 272k input tokens)."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "pricing": {
+        "inputPerMillionTokens": 2,
+        "outputPerMillionTokens": 10,
+        "cacheReadPerMillionTokens": 0.1,
+        "cacheWritePerMillionTokens": 2.5,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 30-minute cache write. Short-context tier (up to 272k input tokens)."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6-astra",
+      "pricing": {
+        "inputPerMillionTokens": 10,
+        "outputPerMillionTokens": 50,
+        "cacheReadPerMillionTokens": 1,
+        "cacheWritePerMillionTokens": 12.5,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 30-minute cache write. Short-context tier (up to 272k input tokens)."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6.2-astra",
+      "pricing": {
+        "inputPerMillionTokens": 8,
+        "outputPerMillionTokens": 40,
+        "cacheReadPerMillionTokens": 0.4,
+        "cacheWritePerMillionTokens": 10,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 30-minute cache write. Short-context tier (up to 272k input tokens)."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6.3-astra",
+      "pricing": {
+        "inputPerMillionTokens": 8,
+        "outputPerMillionTokens": 40,
+        "cacheReadPerMillionTokens": 0.4,
+        "cacheWritePerMillionTokens": 10,
+        "currency": "USD",
+        "version": "openai-2026-12-16",
+        "source": "openai pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://developers.openai.com/api/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 30-minute cache write. Short-context tier (up to 272k input tokens)."
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-opus-5-5",
+      "pricing": {
+        "inputPerMillionTokens": 4,
+        "outputPerMillionTokens": 20,
+        "cacheReadPerMillionTokens": 0.2,
+        "cacheWritePerMillionTokens": 5,
+        "currency": "USD",
+        "version": "anthropic-2026-12-16",
+        "source": "anthropic pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 5-minute cache write."
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "pricing": {
+        "inputPerMillionTokens": 2,
+        "outputPerMillionTokens": 10,
+        "cacheReadPerMillionTokens": 0.1,
+        "cacheWritePerMillionTokens": 2.5,
+        "currency": "USD",
+        "version": "anthropic-2026-12-16",
+        "source": "anthropic pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 5-minute cache write."
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5",
+      "pricing": {
+        "inputPerMillionTokens": 0.1,
+        "outputPerMillionTokens": 0.5,
+        "cacheReadPerMillionTokens": 0.01,
+        "cacheWritePerMillionTokens": 0.125,
+        "currency": "USD",
+        "version": "anthropic-2026-12-16",
+        "source": "anthropic pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Prompts up to 100k tokens. Over 100k the whole request costs 0.50 / 0.625 / 0.05 / 2.50. Cache-write price is the 5-minute cache write."
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-fable-5-2",
+      "pricing": {
+        "inputPerMillionTokens": 8,
+        "outputPerMillionTokens": 40,
+        "cacheReadPerMillionTokens": 0.2,
+        "cacheWritePerMillionTokens": 10,
+        "currency": "USD",
+        "version": "anthropic-2026-12-16",
+        "source": "anthropic pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 5-minute cache write."
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-sonnet-4-6",
+      "pricing": {
+        "inputPerMillionTokens": 3,
+        "outputPerMillionTokens": 15,
+        "cacheReadPerMillionTokens": 0.3,
+        "cacheWritePerMillionTokens": 3.75,
+        "currency": "USD",
+        "version": "anthropic-2026-12-16",
+        "source": "anthropic pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 5-minute cache write."
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-haiku-4-5",
+      "pricing": {
+        "inputPerMillionTokens": 1,
+        "outputPerMillionTokens": 5,
+        "cacheReadPerMillionTokens": 0.1,
+        "cacheWritePerMillionTokens": 1.25,
+        "currency": "USD",
+        "version": "anthropic-2026-12-16",
+        "source": "anthropic pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Cache-write price is the 5-minute cache write."
+    },
+    {
+      "provider": "google",
+      "model": "gemini-3.8-flash",
+      "pricing": {
+        "inputPerMillionTokens": 0.75,
+        "outputPerMillionTokens": 3.75,
+        "cacheReadPerMillionTokens": 0.075,
+        "currency": "USD",
+        "version": "google-2026-12-16",
+        "source": "google pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://aistudio.google.com/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "No per-token cache-write price; cached context also has an hourly storage fee (not included). Doubles to 1.50 / 0.15 / 7.50 from 2027-01-01."
+    },
+    {
+      "provider": "google",
+      "model": "gemini-3.6-flash",
+      "pricing": {
+        "inputPerMillionTokens": 0.75,
+        "outputPerMillionTokens": 3.75,
+        "cacheReadPerMillionTokens": 0.075,
+        "currency": "USD",
+        "version": "google-2026-12-16",
+        "source": "google pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://aistudio.google.com/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "No per-token cache-write price; cached context also has an hourly storage fee (not included). Doubles to 1.50 / 0.15 / 7.50 from 2027-01-01."
+    },
+    {
+      "provider": "google",
+      "model": "gemini-3.5-flash-lite",
+      "pricing": {
+        "inputPerMillionTokens": 0.3,
+        "outputPerMillionTokens": 2.5,
+        "cacheReadPerMillionTokens": 0.03,
+        "currency": "USD",
+        "version": "google-2026-12-16",
+        "source": "google pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://aistudio.google.com/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "No per-token cache-write price; cached context also has an hourly storage fee (not included)."
+    },
+    {
+      "provider": "google",
+      "model": "gemini-3.1-pro-preview",
+      "pricing": {
+        "inputPerMillionTokens": 2,
+        "outputPerMillionTokens": 12,
+        "cacheReadPerMillionTokens": 0.2,
+        "currency": "USD",
+        "version": "google-2026-12-16",
+        "source": "google pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://aistudio.google.com/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "No per-token cache-write price; cached context also has an hourly storage fee (not included). Up to 200k-token prompts; above that 4.00 / 0.40 / 18.00."
+    },
+    {
+      "provider": "google",
+      "model": "gemini-3.1-flash-lite",
+      "pricing": {
+        "inputPerMillionTokens": 0.25,
+        "outputPerMillionTokens": 1.5,
+        "cacheReadPerMillionTokens": 0.025,
+        "currency": "USD",
+        "version": "google-2026-12-16",
+        "source": "google pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://aistudio.google.com/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "No per-token cache-write price; cached context also has an hourly storage fee (not included). Text/image/video input; audio input costs 0.50."
+    },
+    {
+      "provider": "google",
+      "model": "gemini-3-flash-preview",
+      "pricing": {
+        "inputPerMillionTokens": 0.5,
+        "outputPerMillionTokens": 3,
+        "cacheReadPerMillionTokens": 0.05,
+        "currency": "USD",
+        "version": "google-2026-12-16",
+        "source": "google pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://aistudio.google.com/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "No per-token cache-write price; cached context also has an hourly storage fee (not included). Text/image/video input; audio input costs 1.00."
+    },
+    {
+      "provider": "google",
+      "model": "gemini-4-carbon",
+      "pricing": {
+        "inputPerMillionTokens": 4,
+        "outputPerMillionTokens": 20,
+        "cacheReadPerMillionTokens": 0.2,
+        "currency": "USD",
+        "version": "google-2026-12-16",
+        "source": "google pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://aistudio.google.com/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Implicit caching only. From 2027-01-12 Google charges cache writes at 1.25x input on Gemini 4."
+    },
+    {
+      "provider": "google",
+      "model": "gemini-4-neon",
+      "pricing": {
+        "inputPerMillionTokens": 3,
+        "outputPerMillionTokens": 15,
+        "cacheReadPerMillionTokens": 0.15,
+        "currency": "USD",
+        "version": "google-2026-12-16",
+        "source": "google pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://aistudio.google.com/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Implicit caching only. From 2027-01-12 Google charges cache writes at 1.25x input on Gemini 4."
+    },
+    {
+      "provider": "google",
+      "model": "gemini-4-hydrogen",
+      "pricing": {
+        "inputPerMillionTokens": 1.5,
+        "outputPerMillionTokens": 7.5,
+        "cacheReadPerMillionTokens": 0.075,
+        "currency": "USD",
+        "version": "google-2026-12-16",
+        "source": "google pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://aistudio.google.com/docs/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "Implicit caching only. From 2027-01-12 Google charges cache writes at 1.25x input on Gemini 4."
+    },
+    {
+      "provider": "deepinfra",
+      "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+      "pricing": {
+        "inputPerMillionTokens": 0.1,
+        "outputPerMillionTokens": 0.32,
+        "currency": "USD",
+        "version": "deepinfra-2026-12-16",
+        "source": "deepinfra pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://deepinfra.com/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "No cache prices listed."
+    },
+    {
+      "provider": "deepinfra",
+      "model": "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo",
+      "pricing": {
+        "inputPerMillionTokens": 0.02,
+        "outputPerMillionTokens": 0.04,
+        "currency": "USD",
+        "version": "deepinfra-2026-12-16",
+        "source": "deepinfra pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://deepinfra.com/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "No cache prices listed."
+    },
+    {
+      "provider": "deepinfra",
+      "model": "Qwen/Qwen2.5-72B-Instruct",
+      "pricing": {
+        "inputPerMillionTokens": 0.36,
+        "outputPerMillionTokens": 0.4,
+        "currency": "USD",
+        "version": "deepinfra-2026-12-16",
+        "source": "deepinfra pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://deepinfra.com/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "No cache prices listed."
+    },
+    {
+      "provider": "deepinfra",
+      "model": "Qwen/Qwen3-32B",
+      "pricing": {
+        "inputPerMillionTokens": 0.08,
+        "outputPerMillionTokens": 0.28,
+        "currency": "USD",
+        "version": "deepinfra-2026-12-16",
+        "source": "deepinfra pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://deepinfra.com/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "No cache prices listed."
+    },
+    {
+      "provider": "deepinfra",
+      "model": "Qwen/Qwen3-235B-A22B-Instruct-2507",
+      "pricing": {
+        "inputPerMillionTokens": 0.09,
+        "outputPerMillionTokens": 0.55,
+        "currency": "USD",
+        "version": "deepinfra-2026-12-16",
+        "source": "deepinfra pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://deepinfra.com/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "No cache prices listed."
+    },
+    {
+      "provider": "deepinfra",
+      "model": "deepseek-ai/DeepSeek-V3",
+      "pricing": {
+        "inputPerMillionTokens": 0.32,
+        "outputPerMillionTokens": 0.89,
+        "currency": "USD",
+        "version": "deepinfra-2026-12-16",
+        "source": "deepinfra pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://deepinfra.com/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "No cache prices listed."
+    },
+    {
+      "provider": "deepinfra",
+      "model": "deepseek-ai/DeepSeek-V3.2",
+      "pricing": {
+        "inputPerMillionTokens": 0.26,
+        "outputPerMillionTokens": 0.38,
+        "cacheReadPerMillionTokens": 0.13,
+        "currency": "USD",
+        "version": "deepinfra-2026-12-16",
+        "source": "deepinfra pricing page, standard tier, read 2026-12-16",
+        "sourceUrl": "https://deepinfra.com/pricing",
+        "verifiedAt": "2026-12-16",
+        "verificationStatus": "verified"
+      },
+      "note": "No cache-write price listed."
+    }
+  ]
+}
