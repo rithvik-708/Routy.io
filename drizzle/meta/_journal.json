@@ -78,6 +78,13 @@
       "when": 1797017353460,
       "tag": "0010_tool_call_as_text",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797421459183,
+      "tag": "0011_cache_write_tokens",
+      "breakpoints": true
     }
   ]
 }

@@ -164,6 +164,7 @@ export class PostgresTelemetrySink implements TelemetrySink {
       totalTokens: t.usage.totalTokens,
       reasoningTokens: t.usage.reasoningTokens ?? null,
       cachedInputTokens: t.usage.cachedInputTokens ?? null,
+      cacheWriteInputTokens: t.usage.cacheWriteInputTokens ?? null,
       usageSource: t.usage.source,
       latencyMs: t.latencyMs,
       timeToFirstTokenMs: t.timeToFirstTokenMs,

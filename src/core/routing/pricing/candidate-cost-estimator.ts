@@ -1,4 +1,5 @@
 import type { ModelPricing } from "../../models/model.types.js";
+import { priceTokens } from "../../../pricing/cost-calculator.js";
 import { DEFAULT_OUTPUT_TOKENS, type RoutingConfig } from "../routing.config.js";
 import type { ComplexityLevel, CostEstimate, OutputLengthEstimate, TaskCategory } from "../routing.types.js";
 import { outputKey, type RoutingStatsSnapshot } from "../stats/routing-stats.js";
@@ -56,21 +57,27 @@ export function estimateOutputLength(opts: {
   };
 }
 
-const usd = (inTok: number, outTok: number, p: ModelPricing) =>
-  (inTok / 1_000_000) * p.inputPerMillionTokens + (outTok / 1_000_000) * p.outputPerMillionTokens;
+const usd = (inTok: number, outTok: number, p: ModelPricing, cachedInputTokens: number) =>
+  priceTokens({ inputTokens: inTok, outputTokens: outTok, cachedInputTokens }, p).usd;
 
 /**
  * Pre-inference cost estimate (spec formula). Unknown pricing yields
  * `known: false` and no numbers: unknown is never treated as free.
  */
-export function estimateCandidateCost(inputTokens: number, output: OutputLengthEstimate, pricing: ModelPricing | null): CostEstimate {
+export function estimateCandidateCost(
+  inputTokens: number,
+  output: OutputLengthEstimate,
+  pricing: ModelPricing | null,
+  /** Of inputTokens, how many are expected to be read from this model's prompt cache. */
+  cachedInputTokens = 0,
+): CostEstimate {
   if (!pricing) return { known: false };
   const round = (n: number) => Math.round(n * 1e10) / 1e10;
   return {
     known: true,
-    expectedUsd: round(usd(inputTokens, output.expectedTokens, pricing)),
-    lowerUsd: round(usd(inputTokens, output.lowerBound, pricing)),
-    upperUsd: round(usd(inputTokens, output.upperBound, pricing)),
+    expectedUsd: round(usd(inputTokens, output.expectedTokens, pricing, cachedInputTokens)),
+    lowerUsd: round(usd(inputTokens, output.lowerBound, pricing, cachedInputTokens)),
+    upperUsd: round(usd(inputTokens, output.upperBound, pricing, cachedInputTokens)),
     pricingVersion: pricing.version,
   };
 }
