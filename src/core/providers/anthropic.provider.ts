@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type {
+  AnthropicNativeContent,
   ChatMessage,
   ContentPart,
   FinishReason,
@@ -171,6 +172,18 @@ export function toAnthropicMessages(messages: ChatMessage[]): { system?: string;
   return { ...(joined ? { system: joined } : {}), messages: turns };
 }
 
+/** Messages requires alternating roles: merge consecutive same-role turns (e.g. after a dropped thinking-only turn). */
+function mergeTurns(turns: AnthropicNativeContent["messages"]): WireTurn[] {
+  const out: WireTurn[] = [];
+  for (const t of turns) {
+    const blocks = typeof t.content === "string" ? [{ type: "text", text: t.content }] : t.content;
+    const last = out[out.length - 1];
+    if (last && last.role === t.role) last.content.push(...blocks);
+    else out.push({ role: t.role, content: [...blocks] });
+  }
+  return out;
+}
+
 function toolChoiceToWire(choice: ToolChoice | undefined, parallel: boolean | undefined): Record<string, unknown> | undefined {
   let wire: Record<string, unknown> | undefined;
   if (choice === undefined) wire = parallel === false ? { type: "auto" } : undefined;
@@ -207,7 +220,10 @@ export class AnthropicProvider extends OpenAICompatibleProvider {
   /** The Messages request body. Exposed for contract tests. */
   override buildBody(req: NormalizedRequest, stream: boolean): Record<string, unknown> {
     const p = req.params;
-    const { system, messages } = toAnthropicMessages(req.messages);
+    // An Anthropic client's own blocks go through unchanged (cache_control, documents: #136);
+    // anything else is re-encoded from the normalized messages.
+    const native = req.anthropicNative;
+    const { system, messages } = native ? { system: native.system, messages: mergeTurns(native.messages) } : toAnthropicMessages(req.messages);
     const body: Record<string, unknown> = {
       model: req.providerModelId,
       max_tokens: p.maxTokens ?? this.defaultMaxTokens,
@@ -219,7 +235,9 @@ export class AnthropicProvider extends OpenAICompatibleProvider {
     if (p.temperature !== undefined) body["temperature"] = Math.min(1, p.temperature);
     else if (p.topP !== undefined) body["top_p"] = p.topP;
     if (p.stop !== undefined && p.stop.length > 0) body["stop_sequences"] = p.stop;
-    if (req.tools && req.tools.length > 0) {
+    if (native?.tools?.length) {
+      body["tools"] = native.tools;
+    } else if (req.tools && req.tools.length > 0) {
       body["tools"] = req.tools.map((t) => ({
         name: t.function.name,
         ...(t.function.description !== undefined ? { description: t.function.description } : {}),

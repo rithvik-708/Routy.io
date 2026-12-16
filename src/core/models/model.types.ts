@@ -67,6 +67,8 @@ export const modelConfigSchema = z
         toolCalling: z.boolean(),
         jsonMode: z.boolean(),
         vision: z.boolean().default(false),
+        /** Anthropic document blocks (PDFs, text documents). Only honoured on a provider of kind "anthropic" (#136). */
+        documents: z.boolean().default(false),
       })
       .strict(),
     contextWindow: z.number().int().positive().optional(),

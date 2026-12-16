@@ -15,7 +15,7 @@ const CLAUDE: ModelConfigInput = {
   id: "claude-test",
   providerId: "anthropic-up",
   providerModelId: "claude-haiku-test",
-  capabilities: caps,
+  capabilities: { ...caps, documents: true },
   pricing: { inputPerMillionTokens: 1, outputPerMillionTokens: 5, cacheReadPerMillionTokens: 0.1, cacheWritePerMillionTokens: 1.25, currency: "USD", version: "t", source: "test" },
 };
 
@@ -205,6 +205,63 @@ describe("native Anthropic upstream through Routy (#135)", () => {
       await expect(anthropic.messages.stream({ model: "claude-test", max_tokens: 5, messages: [{ role: "user", content: "x" }] }).finalMessage()).rejects.toBeInstanceOf(Error);
       await settled(app);
       expect(app.memory!.records[0]!.status).not.toBe("success");
+    });
+  });
+
+  describe("Anthropic to Anthropic passthrough (#136)", () => {
+    const system: Anthropic.TextBlockParam[] = [{ type: "text", text: "Long shared instructions. ".repeat(50), cache_control: { type: "ephemeral" } }];
+
+    it("cache_control reaches the upstream, and the second identical call reads the cache", async () => {
+      // The mock caches like Anthropic: a prefix marked with cache_control is written once, then read.
+      let cached = false;
+      upstream.setHandlers((r, res) => {
+        const marked = JSON.stringify(r.body).includes('"cache_control"');
+        const usage = marked
+          ? cached
+            ? { input_tokens: 5, output_tokens: 2, cache_read_input_tokens: 400, cache_creation_input_tokens: 0 }
+            : { input_tokens: 5, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 400 }
+          : { input_tokens: 405, output_tokens: 2 };
+        if (marked) cached = true;
+        sendJson(res, 200, anthropicMessage({ text: "ok", usage }));
+      });
+      const call = () => anthropic.messages.create({ model: "claude-test", max_tokens: 20, system, messages: [{ role: "user", content: [{ type: "text", text: "hi", cache_control: { type: "ephemeral" } }] }] });
+      await call();
+      const second = await call();
+      expect(upstream.requests[0]!.body.system).toEqual(system);
+      expect(upstream.requests[0]!.body.messages).toEqual([{ role: "user", content: [{ type: "text", text: "hi", cache_control: { type: "ephemeral" } }] }]);
+      expect(second.usage.cache_read_input_tokens).toBe(400);
+      await settled(app, 2);
+      expect(app.memory!.records[1]).toMatchObject({ status: "success", usage: { cachedInputTokens: 400, inputTokens: 405 } });
+    });
+
+    it("a PDF document request succeeds, and the document reaches the upstream unchanged", async () => {
+      upstream.setHandlers((_r, res) => sendJson(res, 200, anthropicMessage({ text: "It is an invoice." })));
+      const pdf: Anthropic.DocumentBlockParam = { type: "document", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0xLjQK" }, title: "invoice.pdf", cache_control: { type: "ephemeral" } };
+      const m = await anthropic.messages.create({ model: "claude-test", max_tokens: 20, messages: [{ role: "user", content: [pdf, { type: "text", text: "What is this?" }] }] });
+      expect(m.content).toEqual([{ type: "text", text: "It is an invoice." }]);
+      expect(upstream.requests[0]!.body.messages[0].content[0]).toEqual(pdf);
+    });
+
+    it("auto routing sends a document only to a model that can read it", async () => {
+      upstream.setHandlers((_r, res) => sendJson(res, 200, anthropicMessage({ text: "ok" })));
+      const res = await anthropic.messages.create({ model: "auto", max_tokens: 20, messages: [{ role: "user", content: [{ type: "document", source: { type: "text", media_type: "text/plain", data: "hello" } }, { type: "text", text: "Summarize." }] }] });
+      expect(res.content).toEqual([{ type: "text", text: "ok" }]);
+      expect(upstream.requests).toHaveLength(1);
+      expect(upstream.requests[0]!.url).toBe("/v1/messages");
+    });
+
+    it("thinking blocks in history are not forwarded, and roles stay alternating", async () => {
+      upstream.setHandlers((_r, res) => sendJson(res, 200, anthropicMessage({ text: "ok" })));
+      await anthropic.messages.create({
+        model: "claude-test",
+        max_tokens: 20,
+        messages: [
+          { role: "user", content: "a" },
+          { role: "assistant", content: [{ type: "thinking", thinking: "hmm", signature: "sig" }] },
+          { role: "user", content: "b" },
+        ],
+      });
+      expect(upstream.requests[0]!.body.messages).toEqual([{ role: "user", content: [{ type: "text", text: "a" }, { type: "text", text: "b" }] }]);
     });
   });
 });

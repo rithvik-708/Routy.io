@@ -38,6 +38,8 @@ export interface RoutingInput {
   controls?: ClientRoutingControls | undefined;
   /** The wire format the request arrived in (telemetry). Default chat_completions. */
   apiFormat?: "chat_completions" | "responses" | "messages";
+  /** Anthropic document blocks in the request (#136). */
+  requiresDocuments?: boolean;
 }
 
 export interface ResolvedRouting {
@@ -348,6 +350,7 @@ export class RoutingService {
       ...(input.toolChoice !== undefined ? { toolChoice: input.toolChoice } : {}),
       ...(input.responseFormat ? { responseFormat: input.responseFormat } : {}),
       ...(input.maxTokens !== undefined ? { maxTokens: input.maxTokens } : {}),
+      ...(input.requiresDocuments ? { requiresDocuments: true } : {}),
       constraints: resolved.constraints,
     };
   }
@@ -652,6 +655,7 @@ export class RoutingService {
       stream: input.stream,
       tools: input.tools,
       messages: input.messages,
+      documents: input.requiresDocuments,
       params: input.responseFormat ? { responseFormat: { type: input.responseFormat } as never } : {},
     });
     const safeId = this.config.safeDefaultModel;

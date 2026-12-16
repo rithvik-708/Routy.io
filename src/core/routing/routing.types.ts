@@ -77,6 +77,8 @@ export interface RoutingRequest {
   metadata?: Record<string, unknown>;
   /** Phase 3: structured session context (no conversation content). Absent = request-level routing. */
   session?: SessionRoutingContext;
+  /** The request has Anthropic document blocks: only models with the documents capability qualify (#136). */
+  requiresDocuments?: boolean;
 }
 
 // ---- Analysis results ----------------------------------------------------------------
@@ -263,6 +265,7 @@ export type RejectionReason =
   | "missing_capability:tool_calling"
   | "missing_capability:json_mode"
   | "missing_capability:vision"
+  | "missing_capability:documents"
   | "context_window_exceeded"
   | "model_down"
   | "low_success_rate"

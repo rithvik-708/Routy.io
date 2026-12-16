@@ -81,6 +81,20 @@ export interface ModelParameters {
   parallelToolCalls?: boolean;
 }
 
+/**
+ * The client's own Anthropic Messages blocks, kept for an Anthropic upstream (#136): the native
+ * provider sends these instead of re-encoding `messages`, so `cache_control` breakpoints and
+ * document blocks survive. Every other provider ignores it and uses `messages`. Never logged.
+ */
+export interface AnthropicNativeContent {
+  system?: string | Record<string, unknown>[];
+  /** Thinking blocks already removed (reasoning is never forwarded upstream). */
+  messages: { role: "user" | "assistant"; content: string | Record<string, unknown>[] }[];
+  tools?: Record<string, unknown>[];
+  /** The request has document blocks: only a model with the `documents` capability on an Anthropic provider can serve it. */
+  hasDocuments: boolean;
+}
+
 export interface NormalizedRequest {
   /** Upstream model identifier (already resolved from the public Routy model id). */
   providerModelId: string;
@@ -90,6 +104,8 @@ export interface NormalizedRequest {
   toolChoice?: ToolChoice;
   /** End-user identifier forwarded for provider abuse monitoring, never logged. */
   user?: string;
+  /** Inbound Anthropic Messages blocks, for an Anthropic upstream only (see AnthropicNativeContent). */
+  anthropicNative?: AnthropicNativeContent;
 }
 
 export type FinishReason = "stop" | "length" | "tool_calls" | "content_filter" | "error" | "unknown";

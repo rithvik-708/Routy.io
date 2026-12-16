@@ -1,6 +1,7 @@
 import { newAnthropicMessageId } from "../../utils/ids.js";
 import {
   parseAnthropicMessagesRequest,
+  toAnthropicNativeContent,
   toAnthropicModelParameters,
   toAnthropicToolChoice,
   toAnthropicToolDefinitions,
@@ -38,6 +39,7 @@ export const anthropicMessagesAdapter: WireAdapter<ParsedAnthropicMessages> = {
         ...(toolChoice !== undefined ? { toolChoice } : {}),
         ...(user ? { user } : {}),
         stream: body.stream === true,
+        anthropicNative: toAnthropicNativeContent(body),
       },
       logContent: () => ({ system: body.system, messages: body.messages, tools: body.tools?.map((t) => t.name) }),
     };
