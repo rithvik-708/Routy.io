@@ -47,8 +47,19 @@ export function loadQualityScoresFile(path: string): QualityScoresFile | null {
   return parsed.data;
 }
 
+export interface LiveCount {
+  modelId: string;
+  /** A task category, or "*" for checks without one (e.g. seeded from an audit replay). */
+  category: string;
+  passed: number;
+  total: number;
+}
+
 /**
  * Resolves a quality score per (model, category) with explicit backoff:
+ *   0. live checks on this deployment's own traffic (#139), when enabled: the category's pass
+ *      rate, then the model's uncategorized ("*", audit replay) rate, each once it has
+ *      live.minSamples checks
  *   1. benchmark dev pass rate for that category, if >= minSamples tasks
  *   2. benchmark dev pass rate overall, if >= minSamples tasks
  *   3. the configured tier prior (a provisional heuristic, not measured correctness)
@@ -61,6 +72,29 @@ export class QualityStore {
     private readonly cfg: RoutingConfig["quality"],
     private readonly modelCfg: RoutingConfig["models"],
   ) {}
+
+  /** model -> category ("*" included) -> counts. */
+  private readonly live = new Map<string, Map<string, { passed: number; total: number }>>();
+
+  recordLive(modelId: string, category: string, passed: boolean, count = 1): void {
+    this.addLive(modelId, category, passed ? count : 0, count);
+  }
+
+  addLive(modelId: string, category: string, passed: number, total: number): void {
+    let m = this.live.get(modelId);
+    if (!m) this.live.set(modelId, (m = new Map()));
+    const c = m.get(category) ?? { passed: 0, total: 0 };
+    m.set(category, { passed: c.passed + passed, total: c.total + total });
+  }
+
+  /** Live pass counts per model and category (for the admin endpoint). */
+  liveCounts(): LiveCount[] {
+    return [...this.live].flatMap(([modelId, cats]) => [...cats].map(([category, c]) => ({ modelId, category, ...c })));
+  }
+
+  liveFor(modelId: string, category: string): { passed: number; total: number } | undefined {
+    return this.live.get(modelId)?.get(category);
+  }
 
   get datasetVersion(): string | null {
     return this.file?.datasetVersion ?? null;
@@ -83,6 +117,14 @@ export class QualityStore {
       if (prior === undefined || this.cfg.priorStrength === 0) return passed / total;
       return (passed + this.cfg.priorStrength * prior) / (total + this.cfg.priorStrength);
     };
+    if (this.cfg.live.enabled) {
+      const lc = this.liveFor(modelId, category);
+      if (lc && lc.total >= this.cfg.live.minSamples) return { score: round3(smooth(lc.passed, lc.total)), source: "live_category", sampleCount: lc.total };
+      // "*": checks without a category (seeded from an audit replay). Other categories' checks
+      // never stand in for this one: a model failing extraction says nothing about its chat.
+      const lo = this.liveFor(modelId, "*");
+      if (lo && lo.total >= this.cfg.live.minSamples) return { score: round3(smooth(lo.passed, lo.total)), source: "live_overall", sampleCount: lo.total };
+    }
     const cat = entry?.categories[category];
     if (cat && cat.total >= this.cfg.minSamples) {
       return { score: round3(smooth(cat.passed, cat.total)), source: "benchmark_dev_category", sampleCount: cat.total };

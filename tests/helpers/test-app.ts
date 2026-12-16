@@ -1,6 +1,6 @@
 import type { AddressInfo } from "node:net";
 import { pino } from "pino";
-import { buildApp, type RoutyApp } from "../../src/app.js";
+import { buildApp, type AppOptions, type RoutyApp } from "../../src/app.js";
 import type { ModelConfigInput } from "../../src/core/models/model.types.js";
 import { NvidiaNimProvider } from "../../src/core/providers/nvidia-nim.provider.js";
 import { OpenAICompatibleProvider } from "../../src/core/providers/openai-compatible.provider.js";
@@ -74,6 +74,10 @@ export async function startTestApp(opts: {
   passthrough?: boolean;
   /** More upstream providers, registered after nvidia-nim and openai. */
   extraProviders?: LLMProvider[];
+  qualityBaseline?: AppOptions["qualityBaseline"];
+  qualityJudge?: AppOptions["qualityJudge"];
+  qualityDraw?: AppOptions["qualityDraw"];
+  qualityCheckSink?: AppOptions["qualityCheckSink"];
 }): Promise<TestApp> {
   const timeoutMs = opts.timeoutMs ?? 2_000;
   const providers = new ProviderRegistry()
@@ -106,6 +110,10 @@ export async function startTestApp(opts: {
     ...(opts.sessionAnalytics !== undefined ? { sessionAnalytics: opts.sessionAnalytics } : {}),
     ...(opts.spendGuard ? { spendGuard: opts.spendGuard } : {}),
     ...(opts.passthrough !== undefined ? { passthrough: opts.passthrough } : {}),
+    ...(opts.qualityBaseline ? { qualityBaseline: opts.qualityBaseline } : {}),
+    ...(opts.qualityJudge ? { qualityJudge: opts.qualityJudge } : {}),
+    ...(opts.qualityDraw ? { qualityDraw: opts.qualityDraw } : {}),
+    ...(opts.qualityCheckSink ? { qualityCheckSink: opts.qualityCheckSink } : {}),
   });
   await routy.app.listen({ host: "127.0.0.1", port: 0 });
   const { port } = routy.app.server.address() as AddressInfo;

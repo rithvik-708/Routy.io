@@ -116,7 +116,7 @@ describe.skipIf(!url)("telemetry persistence (PostgreSQL)", () => {
              ('rd-new', 'y', 'intelligent', 'balanced', 'success', now())`;
 
     const retention = new TelemetryRetention(db, pino({ level: "silent" }), { retentionDays: 30, batchSize: 2 });
-    expect(await retention.run()).toEqual({ inference_requests: 7, routing_decisions: 1 });
+    expect(await retention.run()).toEqual({ inference_requests: 7, routing_decisions: 1, quality_checks: 0 });
     const [{ n }] = (await db.sql`select count(*)::int as n from inference_requests`) as unknown as [{ n: number }];
     expect(n).toBe(3);
     const rd = await db.sql`select decision_id from routing_decisions`;

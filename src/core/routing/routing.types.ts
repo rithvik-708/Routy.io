@@ -199,7 +199,7 @@ export interface LatencyEstimate {
 export interface QualityEstimate {
   /** The score routing uses: the source's score, after the cut-off adjustment when there is one. */
   score: number;
-  source: "benchmark_dev_category" | "benchmark_dev_overall" | "tier_heuristic" | "predictor";
+  source: "live_category" | "live_overall" | "benchmark_dev_category" | "benchmark_dev_overall" | "tier_heuristic" | "predictor";
   sampleCount: number;
   /** Present when `score` was scaled by the model's recent cut-off rate. */
   truncation?: QualityTruncationAdjustment;

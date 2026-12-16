@@ -153,6 +153,29 @@ The optional research predictor is the only async step.
    - the estimates, confidence, ranking and every candidate's evaluation (capped at 64)
    - reasons (clipped), features, and `decisionLatencyMs`
 
+## Live quality checks (#139)
+
+Off by default. With `routing.quality.live` enabled (`baselineModel` and `judgeModel` required):
+
+- **Sampling.** `sampleRate` (default 0.02) of `auto` requests without tools, chosen
+  deterministically from the request id. Answers from the baseline model itself are not checked.
+- **Off the request path.** After the client has the whole answer (streamed or not), the request
+  is replayed on the baseline at temperature 0. The judge scores the served answer against the
+  baseline's with the audit rubric (`routy-judge-v1`, `src/audit/replay/scoring.ts`), and a score
+  of `passScore` (default 4) or more passes. Checks run one at a time from a queue of at most
+  `maxQueue`; when it is full, checks are dropped (`dropped_checks`). Their cost counts toward
+  the daily spend cap.
+- **Into routing.** Once a model has `minSamples` (default 5) checks for a task category, its
+  smoothed live pass rate for that category replaces the benchmark score (`quality_source:
+  live_category`). Other categories keep their own evidence. Rows seeded from an audit replay
+  (`QUALITY_SEED_REPLAY_PATH`) have no category and are used as `live_overall` when a category has
+  too few checks.
+- **Storage and alerts.** Scores and ids go to `quality_checks` (never content). The last 30
+  days are reloaded at startup. A warning is logged once when a model's rate for a category
+  falls below `alertBelow` (default 0.6).
+- **Inspect.** `GET /v1/routing/quality` (admin key) lists pass rate, checks and
+  `used_by_routing` per model and category.
+
 ## Execution and reliability
 
 - **Pre-response fallback** (`reliability/routing-fallback.ts`): if the selected model

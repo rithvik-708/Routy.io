@@ -17,18 +17,20 @@ What Routy stores, for how long, what it logs, and where your data goes. Each cl
 | The upstream provider you configured (OpenAI-compatible URL, NVIDIA NIM, Anthropic) | The full request, as any LLM client sends it | Every request |
 | Your Postgres (`DATABASE_URL`) | Metadata only (see below) | Every request, unless `TELEMETRY_SINK=log` |
 | Your stdout logs | Request lines and a telemetry summary. No content unless you opt in (see Logs) | Every request |
+| Your baseline and judge models (live quality checks) | A sampled request (`routing.quality.live.sampleRate`, default 2%) and the answer it got, sent to `baselineModel` and `judgeModel` on your own configured providers, after the client has its answer | Only if you set `routing.quality.live.enabled` (off by default) |
 | A research predictor service | Counts, flags, the task category and the candidate models. The latest user message (≤ 8,000 chars) is sent **only** if `RESEARCH_PREDICTOR_SEND_TEXT=true` | Only if you set `RESEARCH_PREDICTOR_URL` (unset by default) |
 
 Sources: provider calls in `src/core/providers/openai-compatible.provider.ts`; predictor body and the text opt-in in `src/core/routing/prediction/research-model.adapter.ts:70-86`; defaults in `src/config/env.ts:69-71` (URL unset, `RESEARCH_PREDICTOR_SEND_TEXT` false).
 
 ## What is stored
 
-Three tables, all in `src/database/schema.ts`. None has a column for prompt, message, completion or tool-output text.
+Four tables, all in `src/database/schema.ts`. None has a column for prompt, message, completion or tool-output text.
 
 | Table | One row per | Holds | Source |
 |---|---|---|---|
 | `inference_requests` | request | request id; requested, resolved and provider model; status, HTTP and error codes; finish reason; tool-call count; token counts (input, output, reasoning, cached); latency and time to first token; estimated cost and the price used; API format; session id; timestamps | `schema.ts:17-88` |
 | `routing_decisions` | routing decision | mode and strategy; selected and executed model; task category and complexity; estimated tokens, cost and latency; per-candidate scores and rejection reasons; fallback chain; shadow deltas; session action and task phase | `schema.ts:93-188` |
+| `quality_checks` | live quality check (only with `routing.quality.live`) | request and decision id; served, baseline and judge model ids; task category; judge score 1-5 and pass/fail; rubric version | `src/database/schema.ts` (`qualityChecks`), written by `src/observability/quality-check.sink.ts` |
 | `routing_sessions` | agent session | session id and its source; current model and phase; counters (requests, switches, errors, tokens, latency); recent turns (model, ok, error code, latency, token and tool-call counts); up to 8 labels you send yourself | `schema.ts:192-251` |
 
 Details worth knowing:
@@ -40,7 +42,7 @@ Details worth knowing:
 
 ## How long it is kept
 
-- `inference_requests` and `routing_decisions` rows older than `TELEMETRY_RETENTION_DAYS` (default **30**; `0` = keep forever) are deleted hourly, in batches, off the request path: `src/config/env.ts:49-50`, `src/observability/telemetry-retention.ts:15-92`, started in `src/server.ts:83`.
+- `inference_requests`, `routing_decisions` and `quality_checks` rows older than `TELEMETRY_RETENTION_DAYS` (default **30**; `0` = keep forever) are deleted hourly, in batches, off the request path: `src/config/env.ts:49-50`, `src/observability/telemetry-retention.ts:15-92`, started in `src/server.ts:83`.
 - Ended sessions are deleted after `session.retentionDays` (default **30**) in the routing config: `src/core/routing/routing.config.ts:132`, `src/core/sessions/session-manager.ts:541-542`.
 - With `TELEMETRY_SINK=log`, no database is used and telemetry goes to stdout only: `src/config/env.ts:38`, `:105-111`.
 

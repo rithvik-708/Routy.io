@@ -256,3 +256,24 @@ export const routingSessions = pgTable(
 );
 
 export type RoutingSessionRow = typeof routingSessions.$inferSelect;
+
+/**
+ * Live quality checks (#139): one row per judged sample. Scores and ids only, never content.
+ */
+export const qualityChecks = pgTable(
+  "quality_checks",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    requestId: text("request_id").notNull(),
+    decisionId: text("decision_id"),
+    modelId: text("model_id").notNull(),
+    baselineModelId: text("baseline_model_id").notNull(),
+    judgeModelId: text("judge_model_id").notNull(),
+    category: text("category").notNull(),
+    score: integer("score").notNull(),
+    passed: boolean("passed").notNull(),
+    rubricVersion: text("rubric_version").notNull(),
+  },
+  (t) => [index("quality_checks_created_at_idx").on(t.createdAt), index("quality_checks_model_category_idx").on(t.modelId, t.category)],
+);

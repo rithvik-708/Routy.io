@@ -186,6 +186,7 @@ All options are documented in [.env.example](.env.example). The important ones:
 | `LOG_REQUEST_CONTENT` | `false` | Debug only: log prompts at debug level. Never stored in the database |
 | `ROUTING_CONFIG_PATH` | `config/routing.json`; `config/routing.production.json` when `NODE_ENV=production` | Routing engine config (strategies, policy, weights, tiers). For production use `config/routing.production.json`: clients cannot override strategy, constraints, shadow, affinity or fallback |
 | `QUALITY_SCORES_PATH` | `config/quality-scores.json` | Benchmark dev-split quality scores (optional) |
+| `QUALITY_SEED_REPLAY_PATH` | – | An audit `replay.json` (`pnpm audit:replay`) whose judged rows seed live quality checks at startup (needs `routing.quality.live`) |
 | `ROUTY_ADMIN_API_KEY` | falls back to `ROUTY_API_KEY`; **required and must differ** when `NODE_ENV=production` | Bearer key for `/v1/routing/explain` and `/v1/analytics/*` |
 | `ROUTY_DAILY_SPEND_CAP_USD` | – (no cap) | Daily ceiling on estimated spend (list prices, UTC day). Over it requests get `429 daily_spend_cap_reached` until midnight UTC. Counts discarded retry attempts; per process, seeded from today's telemetry at startup. Requests in flight when the cap is hit still finish, and a stream cut off before usage is reported is not counted |
 | `ROUTY_PASSTHROUGH` | `false` | Kill switch: every request uses the model it names (no routing, shadow, fallback or sessions; routing controls are ignored); `auto` goes to `routing.safeDefaultModel`. Restart to apply |

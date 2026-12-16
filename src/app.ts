@@ -18,7 +18,12 @@ import { InMemorySessionStore, type SessionStore } from "./core/sessions/session
 import type { RoutingAnalyticsService } from "./analytics/routing-analytics.service.js";
 import { DisabledResearchPredictor } from "./core/routing/prediction/research-model.adapter.js";
 import type { RoutingPredictor } from "./core/routing/prediction/prediction.types.js";
-import { QualityStore, type QualityScoresFile } from "./core/routing/quality/quality-store.js";
+import { QualityStore, type LiveCount, type QualityScoresFile } from "./core/routing/quality/quality-store.js";
+import { ModelJudge, ProviderAnswerer, QualityChecker, type QualityAnswerer, type QualityCheckSink, type QualityJudge } from "./core/routing/quality/quality-checker.js";
+import { JUDGE_RUBRIC_VERSION } from "./audit/replay/scoring.js";
+import { priceTokens } from "./pricing/cost-calculator.js";
+import { registerQualityRoute } from "./api/routes/quality.js";
+import { replaySeedCounts } from "./core/routing/quality/replay-seed.js";
 import { parseRoutingConfig, type RoutingConfig, type RoutingConfigInput } from "./core/routing/routing.config.js";
 import { RoutingEngine } from "./core/routing/routing.engine.js";
 import { RoutingService } from "./core/routing/routing.service.js";
@@ -79,6 +84,16 @@ export interface AppOptions {
   spendGuard?: SpendGuard;
   /** ROUTY_PASSTHROUGH: every request in fixed mode on the model it names. */
   passthrough?: boolean;
+
+  // ---- Live quality checks (routing.quality.live, #139) ----
+  /** Where check results go (Postgres in production) and, if it can, where startup counts come from. */
+  qualityCheckSink?: QualityCheckSink & { loadCounts?(days: number, rubricVersion: string): Promise<LiveCount[]> };
+  /** Test overrides; by default the baseline and the judge are called through the providers. */
+  qualityBaseline?: QualityAnswerer;
+  qualityJudge?: QualityJudge;
+  qualityDraw?: (requestId: string) => number;
+  /** QUALITY_SEED_REPLAY_PATH: an audit replay.json whose judged rows seed the live counts. */
+  qualitySeedReplayPath?: string;
 }
 
 export interface RoutyApp {
@@ -91,6 +106,9 @@ export interface RoutyApp {
   routingTelemetry: RoutingTelemetryService;
   routingStats: RoutingStatsSource;
   sessions: SessionManager;
+  quality: QualityStore;
+  /** Null unless routing.quality.live.enabled. */
+  qualityChecker: QualityChecker | null;
   /** End every in-flight request now (graceful shutdown past its drain deadline): streams end with an in-band error. */
   abortInFlight(): void;
 }
@@ -138,6 +156,42 @@ export function warnIfBalancedHasNoCostSignal(cfg: RoutingConfig, models: ModelR
     { models: enabled.map((m) => m.id) },
     "balanced routing has no cost signal: no enabled model has verified pricing (config/models.json) or a declared relativeCost (routing config models.<id>.relativeCost), so its cost term is dropped and cheap requests are not steered to cheaper models",
   );
+}
+
+/** Days of quality_checks loaded into the quality store at startup. */
+const QUALITY_SEED_DAYS = 30;
+
+async function createQualityChecker(opts: AppOptions, cfg: RoutingConfig, models: ModelRegistry, store: QualityStore, spendGuard: SpendGuard | undefined): Promise<QualityChecker | null> {
+  const live = cfg.quality.live;
+  if (!live.enabled) return null;
+  for (const [key, id] of [["baselineModel", live.baselineModel], ["judgeModel", live.judgeModel]] as const) {
+    if (!id || !models.find(id)) throw new ConfigError(`routing.quality.live.${key} '${id ?? ""}' is not a configured model`);
+  }
+  if (opts.qualityCheckSink?.loadCounts) {
+    try {
+      for (const c of await opts.qualityCheckSink.loadCounts(QUALITY_SEED_DAYS, JUDGE_RUBRIC_VERSION)) store.addLive(c.modelId, c.category, c.passed, c.total);
+    } catch (err) {
+      opts.logger.warn({ err: err instanceof Error ? err.message : String(err) }, "could not load past quality checks; starting from none");
+    }
+  }
+  if (opts.qualitySeedReplayPath) {
+    const { counts, skipped } = replaySeedCounts(opts.qualitySeedReplayPath, models.listAll(), live.passScore);
+    for (const c of counts) store.addLive(c.modelId, c.category, c.passed, c.total);
+    opts.logger.info({ models: counts.length, skipped }, "live quality seeded from the audit replay");
+  }
+  const answerer = new ProviderAnswerer(models, opts.providers, (model, u) => {
+    if (!spendGuard || !model.pricing || u.inputTokens === null || u.outputTokens === null) return;
+    spendGuard.add(priceTokens({ inputTokens: u.inputTokens, outputTokens: u.outputTokens, cachedInputTokens: u.cachedInputTokens, cacheWriteInputTokens: u.cacheWriteInputTokens }, model.pricing).usd);
+  });
+  return new QualityChecker({
+    config: live,
+    store,
+    baseline: opts.qualityBaseline ?? answerer,
+    judge: opts.qualityJudge ?? new ModelJudge(answerer, live.judgeModel!),
+    sink: opts.qualityCheckSink,
+    logger: opts.logger,
+    ...(opts.qualityDraw ? { draw: opts.qualityDraw } : {}),
+  });
 }
 
 export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
@@ -200,6 +254,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   });
   const sessions = new SessionManager({ store: opts.sessionStore ?? new InMemorySessionStore(), config: routingConfig.session, logger: opts.logger });
   const routing = new RoutingService({ engine, models, telemetry: routingTelemetry, stats: routingStats, logger: opts.logger, sessions });
+  const qualityChecker = await createQualityChecker(opts, routingConfig, models, quality, spendGuard);
   routingStats.start();
   sessions.start();
 
@@ -234,6 +289,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
       inference,
       telemetry,
       logRequestContent: opts.logRequestContent ?? false,
+      ...(qualityChecker ? { qualityChecker } : {}),
       routing,
       ...(spendGuard ? { spendGuard } : {}),
       passthrough: opts.passthrough ?? false,
@@ -255,6 +311,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     registerRoutingAnalyticsRoutes(admin, { analytics: opts.analytics ?? null });
     registerSessionAnalyticsRoutes(admin, { analytics: opts.sessionAnalytics ?? null });
     registerSessionExplainRoute(admin, { routing });
+    registerQualityRoute(admin, { quality, checker: qualityChecker, config: routingConfig.quality.live });
   });
 
   // Bounded: a stuck database must not hold the process open on shutdown.
@@ -263,6 +320,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     const flushMs = Math.max(0, typeof budget === "function" ? budget() : budget);
     let timer: NodeJS.Timeout | undefined;
     const flushed = (async () => {
+      qualityChecker?.stop();
       await routingStats.stop();
       await telemetry.flush();
       await routingTelemetry.flush();
@@ -284,5 +342,5 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     const force = setTimeout(() => app.server.closeAllConnections(), FORCE_CLOSE_AFTER_MS);
     force.unref();
   };
-  return { app, telemetry, health, models, modelHealth, routing, routingTelemetry, routingStats, sessions, abortInFlight };
+  return { app, telemetry, health, models, modelHealth, routing, routingTelemetry, routingStats, sessions, quality, qualityChecker, abortInFlight };
 }

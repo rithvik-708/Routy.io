@@ -1,3 +1,4 @@
+import { PostgresQualityCheckSink } from "./observability/quality-check.sink.js";
 import { buildApp } from "./app.js";
 import { ConfigError, loadEnv } from "./config/env.js";
 import { firstDataHoldMsFor, loadModelsFile } from "./config/models.js";
@@ -29,6 +30,7 @@ async function main() {
   let models;
   let routing;
   let qualityScores;
+  let qualityCheckSink: PostgresQualityCheckSink | undefined;
   let providerEntries: ProviderEntry[];
   try {
     env = loadEnv();
@@ -87,6 +89,7 @@ async function main() {
     routingStats = new PostgresRoutingStats(analyticsDb, logger, routing.stats);
     analytics = new RoutingAnalyticsService(analyticsDb);
     sessionStore = new PostgresSessionStore(db);
+    qualityCheckSink = new PostgresQualityCheckSink(db);
     sessionAnalytics = new SessionAnalyticsService(analyticsDb);
     retention = new TelemetryRetention(db, logger, { retentionDays: env.TELEMETRY_RETENTION_DAYS });
   } else {
@@ -160,6 +163,8 @@ async function main() {
     sessionAnalytics,
     ...(spendGuard ? { spendGuard } : {}),
     passthrough: env.ROUTY_PASSTHROUGH,
+    ...(qualityCheckSink ? { qualityCheckSink } : {}),
+    ...(env.QUALITY_SEED_REPLAY_PATH ? { qualitySeedReplayPath: env.QUALITY_SEED_REPLAY_PATH } : {}),
   });
 
   /**

@@ -73,6 +73,8 @@ export const envSchema = z
     /** Default: config/routing.production.json when NODE_ENV=production (no client overrides), else config/routing.json. */
     ROUTING_CONFIG_PATH: optionalString,
     QUALITY_SCORES_PATH: z.preprocess(emptyToUndefined, z.string().default("config/quality-scores.json")),
+    /** replay.json from `pnpm audit:replay`: seeds live quality checks (routing.quality.live) at startup. */
+    QUALITY_SEED_REPLAY_PATH: z.preprocess(emptyToUndefined, z.string().optional()),
     /**
      * Separate key for /v1/routing/explain and /v1/analytics/*. Outside production it falls back to
      * ROUTY_API_KEY; in production it is required and must differ, so the key embedded in client
