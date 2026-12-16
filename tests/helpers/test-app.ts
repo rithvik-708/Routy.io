@@ -5,6 +5,7 @@ import type { ModelConfigInput } from "../../src/core/models/model.types.js";
 import { NvidiaNimProvider } from "../../src/core/providers/nvidia-nim.provider.js";
 import { OpenAICompatibleProvider } from "../../src/core/providers/openai-compatible.provider.js";
 import { ProviderRegistry } from "../../src/core/providers/provider-registry.js";
+import type { LLMProvider } from "../../src/core/providers/provider.interface.js";
 import type { Logger } from "../../src/observability/logger.js";
 import { InMemoryTelemetrySink, type TelemetrySink } from "../../src/observability/telemetry.service.js";
 import type { RoutingAnalyticsService } from "../../src/analytics/routing-analytics.service.js";
@@ -71,6 +72,8 @@ export async function startTestApp(opts: {
   shutdownFlushMs?: number;
   spendGuard?: SpendGuard;
   passthrough?: boolean;
+  /** More upstream providers, registered after nvidia-nim and openai. */
+  extraProviders?: LLMProvider[];
 }): Promise<TestApp> {
   const timeoutMs = opts.timeoutMs ?? 2_000;
   const providers = new ProviderRegistry()
@@ -78,6 +81,7 @@ export async function startTestApp(opts: {
     .register(
       new OpenAICompatibleProvider({ id: "openai", baseUrl: opts.upstreamUrl, apiKey: "oai-upstream-key-xyz", timeoutMs }),
     );
+  for (const p of opts.extraProviders ?? []) providers.register(p);
   const memory = opts.sink ? null : new InMemoryTelemetrySink();
   const sink = opts.sink ?? memory!;
   const routingMemory = opts.routingSink ? null : new InMemoryRoutingTelemetrySink();

@@ -6,7 +6,10 @@
       "apiKeyEnv": "DEEPINFRA_API_KEY",
       "maxTokensField": "max_tokens",
       "rateLimitScope": "key",
-      "limits": { "requestsPerMinute": 0, "maxConcurrent": 0 }
+      "limits": {
+        "requestsPerMinute": 0,
+        "maxConcurrent": 0
+      }
     },
     {
       "id": "together",
@@ -19,6 +22,12 @@
       "baseUrl": "http://127.0.0.1:8000/v1",
       "apiKeyEnv": "LOCAL_VLLM_API_KEY",
       "maxTokensField": "max_tokens"
+    },
+    {
+      "id": "anthropic",
+      "kind": "anthropic",
+      "baseUrl": "https://api.anthropic.com/v1",
+      "apiKeyEnv": "ANTHROPIC_API_KEY"
     }
   ]
 }

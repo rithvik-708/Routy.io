@@ -246,7 +246,7 @@ function toolChoiceToWire(choice: ToolChoice): unknown {
   return typeof choice === "string" ? choice : { type: "function", function: { name: choice.function.name } };
 }
 
-function retryAfterSeconds(headers: Headers): number | null {
+export function retryAfterSeconds(headers: Headers): number | null {
   const v = headers.get("retry-after");
   if (!v) return null;
   const n = Number(v);
@@ -255,7 +255,7 @@ function retryAfterSeconds(headers: Headers): number | null {
   return Number.isNaN(date) ? null : Math.max(0, Math.round((date - Date.now()) / 1000));
 }
 
-function extractUpstreamMessage(body: string): string | null {
+export function extractUpstreamMessage(body: string): string | null {
   try {
     const json = JSON.parse(body) as Record<string, unknown>;
     const err = json["error"];
@@ -272,10 +272,10 @@ function extractUpstreamMessage(body: string): string | null {
   return null;
 }
 
-type TimeoutPhase = "first_byte" | "idle" | "total";
+export type TimeoutPhase = "first_byte" | "idle" | "total";
 
 /** Abort reason used internally to distinguish provider timeouts from client cancellation. */
-class UpstreamTimeout extends Error {
+export class UpstreamTimeout extends Error {
   constructor(
     readonly phase: TimeoutPhase,
     readonly limitMs: number,
@@ -313,7 +313,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
   protected readonly cfg: Required<Omit<OpenAICompatibleConfig, "headers" | "fetchImpl" | "limits">> & {
     headers: Record<string, string>;
   };
-  private readonly fetchImpl: typeof fetch;
+  protected readonly fetchImpl: typeof fetch;
   /** Null when no limits are configured. */
   readonly limiter: ProviderLimiter | null;
 
@@ -339,7 +339,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
    * queueing never counts against the provider's own time limits. A refused wait is a 429
    * with Retry-After, the same contract as an upstream rate limit.
    */
-  private async admit(signal: AbortSignal, req: NormalizedRequest): Promise<() => void> {
+  protected async admit(signal: AbortSignal, req: NormalizedRequest): Promise<() => void> {
     if (!this.limiter) return () => {};
     this.refuseIfModelHeld(req);
     try {
