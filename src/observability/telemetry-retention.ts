@@ -12,7 +12,7 @@ export interface RetentionOptions {
   maxBatchesPerRun?: number;
 }
 
-const TABLES = ["inference_requests", "routing_decisions"] as const;
+const TABLES = ["inference_requests", "routing_decisions", "quality_checks"] as const;
 
 /**
  * Deletes telemetry rows older than TELEMETRY_RETENTION_DAYS from the append-only tables,
@@ -61,7 +61,7 @@ export class TelemetryRetention {
     const p = this.prune(now)
       .catch((err: unknown) => {
         this.logger.warn({ err }, "telemetry retention prune failed; will retry on the next run");
-        return { inference_requests: 0, routing_decisions: 0 };
+        return { inference_requests: 0, routing_decisions: 0, quality_checks: 0 };
       })
       .finally(() => {
         if (this.running === p) this.running = null;
@@ -75,7 +75,7 @@ export class TelemetryRetention {
     const batch = this.opts.batchSize ?? 5_000;
     const maxBatches = this.opts.maxBatchesPerRun ?? 200;
     const sql = this.handle.sql;
-    const deleted = { inference_requests: 0, routing_decisions: 0 };
+    const deleted = { inference_requests: 0, routing_decisions: 0, quality_checks: 0 };
     for (const table of TABLES) {
       for (let i = 0; i < maxBatches && !this.stopped; i++) {
         const { count } = await sql`
@@ -85,7 +85,7 @@ export class TelemetryRetention {
         if (count < batch) break;
       }
     }
-    if (deleted.inference_requests + deleted.routing_decisions > 0) {
+    if (deleted.inference_requests + deleted.routing_decisions + deleted.quality_checks > 0) {
       this.logger.info({ ...deleted, retentionDays: this.opts.retentionDays }, "pruned old telemetry");
     }
     return deleted;

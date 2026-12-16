@@ -1,3 +1,13 @@
+import type { ChatMessage, MessageContent } from "../../core/inference/inference.types.js";
+
+export const textOf = (c: MessageContent | null | undefined): string =>
+  c == null ? "" : typeof c === "string" ? c : c.map((p) => (p.type === "text" ? p.text : "")).join("");
+
+/** The conversation as plain text, given to the judge as the request. */
+export function requestTextForJudge(messages: ChatMessage[]): string {
+  return messages.map((m) => `${m.role.toUpperCase()}: ${textOf(m.content)}`).join("\n\n");
+}
+
 /** Text of a model answer: strips a single surrounding ```json fence. */
 export function stripFence(text: string): string {
   const m = /^\s*```(?:json|JSON)?\s*\n([\s\S]*?)\n?```\s*$/.exec(text);

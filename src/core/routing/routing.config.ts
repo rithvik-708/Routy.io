@@ -421,6 +421,33 @@ export const routingConfigSchema = z
          * overall rate, else no adjustment. Boolean on purpose: no tuned threshold.
          */
         truncationAdjustment: z.object({ enabled: z.boolean().default(true) }).strict().prefault({}),
+        /**
+         * Live quality checks (#139). Off by default. When on, a sample of routed requests without
+         * tools is replayed off the request path on `baselineModel`, a `judgeModel` scores the
+         * served answer against the baseline's (the audit rubric), and the pass counts feed routing:
+         * a model's live pass rate for a category (once it has `minSamples` checks) is used before
+         * benchmark scores. Sampled content goes to the baseline and judge models only; just the
+         * scores are stored (quality_checks table). Their calls count toward the daily spend cap.
+         */
+        live: z
+          .object({
+            enabled: z.boolean().default(false),
+            /** Share of eligible requests checked (0.01-0.05 is typical). */
+            sampleRate: z.number().min(0).max(1).default(0.02),
+            /** Public model ids. Both are required when enabled. */
+            baselineModel: z.string().min(1).optional(),
+            judgeModel: z.string().min(1).optional(),
+            /** A judge score (1-5) at or above this passes. */
+            passScore: z.number().int().min(1).max(5).default(4),
+            minSamples: z.number().int().positive().default(5),
+            /** Checks waiting at once; more are dropped (never queued without bound). */
+            maxQueue: z.number().int().positive().default(20),
+            /** Warn in the log when a model's pass rate for a category falls below this. */
+            alertBelow: z.number().min(0).max(1).default(0.6),
+          })
+          .strict()
+          .refine((l) => !l.enabled || (l.baselineModel !== undefined && l.judgeModel !== undefined), "quality.live needs baselineModel and judgeModel when enabled")
+          .prefault({}),
       })
       .strict()
       .prefault({}),

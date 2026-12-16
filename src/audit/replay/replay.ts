@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } fr
 import { join, resolve } from "node:path";
 import { parseChatCompletionRequest, toModelParameters, toNormalizedMessages, toToolChoice, toToolDefinitions } from "../../api/schemas/chat-completion.schema.js";
 import type { PriceSheet } from "../../config/price-sheet.js";
-import type { ChatMessage, MessageContent, NormalizedRequest, TokenUsage } from "../../core/inference/inference.types.js";
+import type { NormalizedRequest, TokenUsage } from "../../core/inference/inference.types.js";
 import type { ProviderRegistry } from "../../core/providers/provider-registry.js";
 import { priceTokens } from "../../pricing/cost-calculator.js";
 import { toCsv } from "../csv.js";
 import { resolvePrice } from "../import/summarize.js";
-import { JUDGE_RUBRIC, JUDGE_RUBRIC_VERSION, fieldMatch, parseJudgeReply } from "./scoring.js";
+import { JUDGE_RUBRIC, JUDGE_RUBRIC_VERSION, fieldMatch, parseJudgeReply, requestTextForJudge, textOf } from "./scoring.js";
 
 /** One sample: an OpenAI Chat Completions request body and the answer the application shipped. */
 export interface ReplaySample {
@@ -72,8 +72,6 @@ export function readSamples(path: string): ReplaySample[] {
   });
 }
 
-const textOf = (c: MessageContent | null | undefined): string =>
-  c == null ? "" : typeof c === "string" ? c : c.map((p) => (p.type === "text" ? p.text : "")).join("");
 
 function toRequest(sample: ReplaySample, model: string): NormalizedRequest {
   const body = parseChatCompletionRequest({ ...sample.request, model, stream: false });
@@ -90,10 +88,6 @@ function toRequest(sample: ReplaySample, model: string): NormalizedRequest {
   return req;
 }
 
-/** The conversation as plain text, given to the judge as the request. */
-function requestTextForJudge(messages: ChatMessage[]): string {
-  return messages.map((m) => `${m.role.toUpperCase()}: ${m.role === "tool" ? textOf(m.content) : textOf(m.content as MessageContent)}`).join("\n\n");
-}
 
 interface CachedAnswer {
   output: string;
