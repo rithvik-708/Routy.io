@@ -111,6 +111,19 @@ const sessionConfigSchema = z
       .default(["x-opencode-session-id", "x-session-affinity", "x-session-id"]),
     defaultAffinity: z.enum(SESSION_AFFINITY_MODES).default("adaptive"),
     /**
+     * Optional affinity for chat sessions (auto requests without tools) when the client sets none,
+     * e.g. "strict" to keep a conversation, and its prompt-cache prefix, on one model (#137).
+     * Unset: chat uses defaultAffinity, as before.
+     */
+    chatDefaultAffinity: z.enum(SESSION_AFFINITY_MODES).optional(),
+    /**
+     * Keep the current model when a voluntary switch would not save more than the prompt-cache
+     * loss (#137). Only ever adds a reason to stay; never blocks a forced switch, and only acts
+     * when the current model has a cache-read price and the alternative is cheaper. Off by default:
+     * opt in per deployment.
+     */
+    cacheAwareSwitching: z.boolean().default(false),
+    /**
      * Only a request that carries tool definitions (an agent turn) may set a
      * session's first preferred model. Side requests (e.g. a client's title
      * generation sharing the session id) are routed per request until then.
