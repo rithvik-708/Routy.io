@@ -22,8 +22,9 @@ It runs in your environment, with your provider keys, and stores no prompt or co
 **What it asks of your team:** one usage export, an approved sample, and about 30 minutes of an
 engineer's time to run the replay. Afterwards, one step deletes all audit data.
 
-Status: the gateway and router below work today. The audit tools (export importer, replay,
-report) and the per-customer quality checks that Route relies on are in progress.
+Status: the gateway, the router and the audit tools (`pnpm audit:import`, `audit:replay`,
+`audit:report`; see [docs/AUDIT.md](docs/AUDIT.md)) work today. The per-customer quality checks
+that Route relies on are in progress.
 
 ## The gateway
 
@@ -74,6 +75,7 @@ A **routing engine** sits on top of the gateway. It does not change explicit-mod
 ## Docs
 
 - [docs/DATA_HANDLING.md](docs/DATA_HANDLING.md): what Routy stores, for how long, and where your data goes
+- [docs/AUDIT.md](docs/AUDIT.md): running the LLM spend audit, step by step
 - [docs/API.md](docs/API.md): the HTTP API
 - [docs/OPENCODE.md](docs/OPENCODE.md): OpenCode integration
 - [docs/BETA_TESTING.md](docs/BETA_TESTING.md): quick-start and feedback template for beta testers
