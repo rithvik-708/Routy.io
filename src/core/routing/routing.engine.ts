@@ -130,6 +130,7 @@ export class RoutingEngine {
       stream: request.stream,
       tools: request.tools,
       messages: request.messages,
+      documents: request.requiresDocuments,
       params: request.responseFormat ? { responseFormat: { type: request.responseFormat } as never } : {},
     });
     const lc = this.deps.config.lifecycle;

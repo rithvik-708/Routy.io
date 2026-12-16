@@ -105,6 +105,7 @@ export function toRoutingInput(
     stream: req.stream,
     controls: toClientRoutingControls(controls),
     apiFormat,
+    ...(req.anthropicNative?.hasDocuments ? { requiresDocuments: true } : {}),
   };
 }
 

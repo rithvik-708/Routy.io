@@ -187,7 +187,7 @@ describe("Anthropic Messages API (R-37)", () => {
     for (const [extra, param] of [
       [{ top_k: 5 }, "top_k"],
       [{ tools: [{ type: "web_search_20250305", name: "web_search" }] }, "tools.0"],
-      [{ messages: [{ role: "user", content: [{ type: "document", source: { type: "text", data: "x" } }] }] }, "messages.0.content.0"],
+      [{ messages: [{ role: "user", content: [{ type: "search_result", source: "x", title: "t", content: [] }] }] }, "messages.0.content.0"],
       [{ mcp_servers: [{ url: "x" }] }, "mcp_servers"],
       [{ frequency_penalty: 1 }, "frequency_penalty"],
     ] as const) {
@@ -195,6 +195,9 @@ describe("Anthropic Messages API (R-37)", () => {
       expect(res.status, JSON.stringify(extra)).toBe(400);
       expect(((await res.json()) as any).error).toMatchObject({ type: "invalid_request_error", routy_code: "unsupported_parameter", param });
     }
+    // A document needs a model with the documents capability on an Anthropic provider (#136).
+    const doc = await messages({ ...base, messages: [{ role: "user", content: [{ type: "document", source: { type: "text", media_type: "text/plain", data: "x" } }] }] });
+    expect(doc.status).toBe(400);
     const orphan = await messages({ ...base, messages: [{ role: "user", content: [{ type: "tool_result", tool_use_id: "nope", content: "x" }] }] });
     expect(orphan.status).toBe(400);
   });

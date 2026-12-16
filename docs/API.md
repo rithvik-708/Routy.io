@@ -205,12 +205,14 @@ Anthropic Messages API compatible (R-37).
 | `stream` | Anthropic SSE events (below) |
 | `metadata.user_id` | forwarded as the end-user id |
 | `thinking` | accepted. When enabled, the model's own reasoning (if it returns any) comes back as `thinking` blocks with an empty `signature`. Routy can't set a thinking budget upstream |
-| `cache_control` (any block), `service_tier` | accepted and **ignored**: caching hints |
+| `cache_control` (any block) | **kept** when the model's provider is `"kind": "anthropic"`: the request's blocks go upstream unchanged, so prompt caching works and cache reads/writes are billed and recorded as Anthropic reports them. Dropped for any other upstream |
+| `document` blocks (PDF, text) | user turns only. Served only by a model with `"documents": true` in its capabilities on an Anthropic provider: `auto` routing picks only such models; any other explicit model is a `400`. `citations` must be absent or disabled (citation blocks are not returned yet). Routing sizes a text document by its text; a PDF's pages are not in the token estimate, so the upstream enforces its context window |
+| `service_tier` | accepted and **ignored** |
 | `routing` | Routy's routing controls (with the SDKs: `extra_body`) |
 
 **Rejected** (`400`): `top_k` (Chat Completions upstreams have none); server tools
 (`web_search`, `web_fetch`, `code_execution`, `computer`, `bash`, `text_editor`, `memory`, …);
-other block types (`document`, `search_result`, …); `container`, `mcp_servers`,
+other block types (`search_result`, …); `container`, `mcp_servers`,
 `context_management`; any unknown field.
 
 **Response:** `type: "message"`:
