@@ -29,7 +29,8 @@
     "bench:classifier": "tsx benchmarks/classifier-eval.ts",
     "bench:holdout": "tsx benchmarks/holdout.ts",
     "bench:show": "tsx benchmarks/show-session.ts",
-    "audit:import": "tsx src/audit/import/cli.ts"
+    "audit:import": "tsx src/audit/import/cli.ts",
+    "audit:replay": "tsx --env-file-if-exists=.env src/audit/replay/cli.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
