@@ -5,7 +5,7 @@
  */
 import type { TenantIds } from "../../observability/tenant-ids.js";
 import type { SessionAffinityMode, TaskPhase } from "../routing/routing.config.js";
-import type { ComplexityLevel, TaskCategory } from "../routing/routing.types.js";
+import type { ComplexityLevel, RoutingMode, TaskCategory } from "../routing/routing.types.js";
 
 export type { SessionAffinityMode } from "../routing/routing.config.js";
 
@@ -62,7 +62,7 @@ export interface FailedAttempt {
 
 export interface SessionTurn {
   requestNumber: number;
-  mode: "fixed" | "intelligent" | "shadow";
+  mode: RoutingMode;
   model: string | null;
   ok: boolean;
   errorCode: string | null;

@@ -29,6 +29,10 @@
     "allowClientAffinity": false,
     "allowClientFallbackModels": false
   },
+  "cloud": {
+    "maxQualityDrop": 0.0,
+    "requireMeasuredQuality": true
+  },
   "quality": {
     "tierScores": {
       "small": 0.55,

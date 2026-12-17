@@ -12,7 +12,14 @@ import type { SessionRoutingContext } from "./session/session-context.js";
 import type { SessionRoutingOutcome } from "./session/session-affinity.js";
 import type { SessionAffinityMode } from "./routing.config.js";
 
-export type RoutingMode = "fixed" | "intelligent" | "shadow";
+/**
+ * intelligent: the client asked for "auto". routed: it named a model, and routing may serve a
+ * cheaper one that passes the quality guard (Routy Cloud, mode auto).
+ */
+export type RoutingMode = "fixed" | "intelligent" | "shadow" | "routed";
+
+/** Routing decides which model is executed (in shadow mode it only records what it would do). */
+export const routingExecutes = (mode: RoutingMode): boolean => mode === "intelligent" || mode === "routed";
 
 export const TASK_CATEGORIES = [
   "simple_qa",
@@ -49,7 +56,7 @@ export interface RoutingConstraints {
 
 /** Per-request routing controls from the client (validated by the API layer). */
 export interface ClientRoutingControls {
-  mode?: RoutingMode;
+  mode?: Exclude<RoutingMode, "routed">;
   strategy?: "balanced" | "cheapest" | "quality_first" | "research";
   maxCostUsd?: number;
   maxLatencyMs?: number;
@@ -273,7 +280,9 @@ export type RejectionReason =
   | "cost_exceeds_limit"
   | "latency_exceeds_limit"
   | "quality_unknown_under_quality_constraint"
-  | "quality_below_minimum";
+  | "quality_below_minimum"
+  /** Routing of a named model: lower, unknown or unmeasured quality, or no known saving. */
+  | "quality_guard";
 
 export interface ScoreComponents {
   [name: string]: number | null;

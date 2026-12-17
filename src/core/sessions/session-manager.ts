@@ -1,6 +1,6 @@
 import type { Logger } from "../../observability/logger.js";
 import type { SessionConfig } from "../routing/routing.config.js";
-import { COMPLEXITY_LEVELS, type ComplexityLevel, type TaskCategory } from "../routing/routing.types.js";
+import { COMPLEXITY_LEVELS, routingExecutes, type ComplexityLevel, type TaskCategory } from "../routing/routing.types.js";
 import { cloneState, type SessionStore } from "./session-store.js";
 import {
   MAX_MODEL_SEGMENTS,
@@ -427,7 +427,7 @@ export class SessionManager {
     if ((this.activeRequests.get(id) ?? 0) === 0) this.activeRequests.delete(id);
 
     s.completedCount += 1;
-    if (t.mode === "intelligent") s.autoRequestCount += 1;
+    if (routingExecutes(t.mode)) s.autoRequestCount += 1;
     if (!t.ok && !t.disconnected) s.errorCount += 1;
     s.fallbackCount += t.fallbacks;
     s.toolCallCount += t.toolCalls;

@@ -128,7 +128,7 @@ export const routingDecisions = pgTable(
     id: bigserial("id", { mode: "number" }).primaryKey(),
     decisionId: text("decision_id").notNull(),
     requestId: text("request_id").notNull(),
-    mode: text("mode", { enum: ["fixed", "intelligent", "shadow"] }).notNull(),
+    mode: text("mode", { enum: ["fixed", "intelligent", "shadow", "routed"] }).notNull(),
     strategy: text("strategy").notNull(),
 
     requestedModel: text("requested_model"),
