@@ -11,6 +11,7 @@ import { Catalogue } from "../../src/cloud/catalogue.js";
 import { PriceSheet } from "../../src/config/price-sheet.js";
 import { CLOUD_ROUTING_CONFIG_PATH } from "../../src/config/env.js";
 import { loadRoutingConfigFile } from "../../src/core/routing/routing.config.js";
+import { stubSql } from "../helpers/cloud-app.js";
 import { UsageCounter } from "../../src/cloud/usage-counter.js";
 import { ProviderRegistry } from "../../src/core/providers/provider-registry.js";
 import { InMemoryTelemetrySink } from "../../src/observability/telemetry.service.js";
@@ -118,7 +119,7 @@ beforeAll(async () => {
     cloud: true,
     authenticator: new CloudKeyAuthenticator({ lookup, logger, appUrl: APP, cacheMax: 100, positiveTtlMs: 60_000, negativeTtlMs: 10_000 }),
     tenants: runtime,
-    usage: new UsageCounter({ sql: (() => Promise.resolve([])) as never, logger, flushMs: 60_000 }),
+    usage: new UsageCounter({ sql: stubSql(), logger, flushMs: 60_000 }),
     providers: new ProviderRegistry(),
     models: [],
     telemetrySink: new InMemoryTelemetrySink(),

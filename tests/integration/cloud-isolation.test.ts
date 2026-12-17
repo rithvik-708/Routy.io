@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { answer, APP_URL, makeTenant, startCloudApp, upstreamError, type CloudTestApp, type TestTenant } from "../helpers/cloud-app.js";
+import { answer, APP_URL, makeTenant, startCloudApp, stubSql, upstreamError, type CloudTestApp, type TestTenant } from "../helpers/cloud-app.js";
 
 // GW-4 through the real app in cloud mode, without a database: per-tenant routing and shadow,
 // and the isolation checklist (contract C9, C11.3-C11.5; issue #168).
@@ -224,7 +224,7 @@ describe("our own failures never fail a request", () => {
     const down = () => Promise.reject(new Error("database is down"));
     const broken = await startCloudApp({
       tenants: [t],
-      sql: down as never,
+      sql: stubSql(down),
       telemetrySink: { name: "down", record: () => new Promise(() => {}), flush: async () => {}, healthy: async () => false },
       routingSink: { name: "down", record: down, flush: async () => {} },
       app: {

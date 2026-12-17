@@ -134,6 +134,16 @@ export const cloudModelNotFound = (appUrl: string, projectSlug: string, model: s
     message: `Routy can't tell which provider serves "${model}". Use "<provider>/${model}" (for example "deepinfra/${model}"), or add the provider at ${appUrl}/p/${projectSlug}/providers`,
   });
 
+/** 429: over 10 times the project's daily limit (C10, C11.5). `n` is the project's count today. */
+export const planLimitExceeded = (appUrl: string, n: number, limit: number, retryAfterSeconds: number) =>
+  new RetryAfterError({
+    status: 429,
+    type: "rate_limit_error",
+    code: "plan_limit_exceeded",
+    message: `This project sent ${n} requests today, 10× its daily limit of ${limit}. Requests resume at 00:00 UTC (05:30 IST). Upgrade at ${appUrl}/billing`,
+    retryAfterSeconds,
+  });
+
 /** 429: the environment's daily spend cap (C11.5). `$12.50`, or `$25` for a whole amount. */
 export const cloudSpendCapReached = (appUrl: string, projectSlug: string, capUsd: number, retryAfterSeconds: number) =>
   new RetryAfterError({

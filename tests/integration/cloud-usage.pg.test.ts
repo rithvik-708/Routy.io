@@ -28,7 +28,7 @@ describe.skipIf(!url)("cloud usage and telemetry (PostgreSQL)", () => {
   it("adds up across instances, restarts and the UTC day change", async () => {
     let now = Date.parse("2026-12-17T23:59:50Z");
     const lines: string[] = [];
-    const scope = { projectId: randomUUID(), environmentId: randomUUID() };
+    const scope = { projectId: randomUUID(), environmentId: randomUUID(), keyId: randomUUID(), dailyRequestLimit: null };
     const [one, two] = [counter(() => now, lines), counter(() => now, lines)];
     for (const c of [one, two]) {
       await c.ready(scope);
@@ -65,11 +65,18 @@ describe.skipIf(!url)("cloud usage and telemetry (PostgreSQL)", () => {
   });
 
   it("a failed write keeps the counts for the next flush, without double counting", async () => {
-    const scope = { projectId: randomUUID(), environmentId: randomUUID() };
+    const scope = { projectId: randomUUID(), environmentId: randomUUID(), keyId: randomUUID(), dailyRequestLimit: null };
     const lines: string[] = [];
     let fail = true;
     const real = cloudDb.gateway.sql;
-    const flaky = ((...args: Parameters<typeof real>) => (fail ? Promise.reject(new Error("connection lost")) : real(...args))) as unknown as typeof real;
+    // Fails inside the transaction, after the first table was written: nothing of it may stay.
+    const flaky = Object.assign((...args: Parameters<typeof real>) => (fail ? Promise.reject(new Error("connection lost")) : real(...args)), {
+      begin: (fn: (tx: typeof real) => Promise<void>) =>
+        real.begin(async (tx) => {
+          await fn(tx as unknown as typeof real);
+          if (fail) throw new Error("connection lost");
+        }),
+    }) as unknown as typeof real;
     const c = new UsageCounter({ sql: flaky, logger: pino({ level: "warn" }, { write: (s: string) => void lines.push(s) }), flushMs: 60_000 });
     await c.ready(scope);
     c.countRequest(scope);

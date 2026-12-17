@@ -177,7 +177,9 @@ export interface CloudTestOptions {
   app?: Partial<AppOptions>;
 }
 
-const emptySql = (() => Promise.resolve([])) as never;
+/** A stand-in for postgres.js: every query answers `rows`; `begin` runs its callback on the same stand-in. */
+export const stubSql = (query: (...args: unknown[]) => Promise<unknown[]> = () => Promise.resolve([])) =>
+  Object.assign((...args: unknown[]) => query(...args), { begin: (fn: (tx: unknown) => Promise<unknown>) => fn((...args: unknown[]) => query(...args)) }) as never;
 
 export async function startCloudApp(opts: CloudTestOptions): Promise<CloudTestApp> {
   const calls: UpstreamCall[] = [];
@@ -211,7 +213,7 @@ export async function startCloudApp(opts: CloudTestOptions): Promise<CloudTestAp
     providerCacheMax: 100,
     fetchImpl,
   });
-  const usage = opts.usage ?? new UsageCounter({ sql: opts.sql ?? emptySql, logger, flushMs: 60_000 });
+  const usage = opts.usage ?? new UsageCounter({ sql: opts.sql ?? stubSql(), logger, flushMs: 60_000 });
   const records = new InMemoryTelemetrySink();
   const decisions = new InMemoryRoutingTelemetrySink();
   const authenticator = new CloudKeyAuthenticator({
