@@ -2,8 +2,40 @@
 
 **Routy shows where your LLM spend goes and which requests a cheaper model can handle at the
 same quality, measured on your own traffic. It then routes those requests for you.**
-It runs in your environment, with your provider keys, and stores no prompt or completion text
-([what Routy stores](docs/DATA_HANDLING.md)).
+Use it hosted (Routy Cloud) or run it in your own environment. Either way it calls providers with
+your own keys and stores no prompt or completion text ([what Routy stores](docs/DATA_HANDLING.md)).
+
+## Routy Cloud
+
+The hosted gateway. Sign up on the Routy dashboard, save your provider keys there, create a Routy key,
+and change two environment variables. No code change, no SDK to install:
+
+```bash
+# OpenAI SDKs
+OPENAI_BASE_URL=https://<Routy API origin>/v1
+OPENAI_API_KEY=rty_prod_…
+
+# Anthropic SDKs (no /v1: the SDK adds it)
+ANTHROPIC_BASE_URL=https://<Routy API origin>
+ANTHROPIC_API_KEY=rty_prod_…
+```
+
+The dashboard shows both values for your project.
+
+- **Nothing changes at first.** A new environment runs in shadow mode: every request is served by the
+  model it names, and Routy records which cheaper model it would have picked and what that would save.
+- **Any model your provider serves works**, listed by Routy or not. Embeddings, files, audio and every
+  other `/v1/*` call are passed through.
+- **Over your daily limit requests keep working**; they just aren't analysed. Only at ten times the
+  limit are they refused.
+- **Spend by feature:** send `x-routy-tag: <feature>` with a request.
+
+How it differs from the self-hosted API (base URLs, headers, errors, model names):
+[docs/API.md](docs/API.md#routy-cloud). What is stored, where and for how long:
+[docs/DATA_HANDLING.md](docs/DATA_HANDLING.md#routy-cloud-hosted).
+
+Everything below is about running Routy yourself, which stays fully supported: the hosted gateway is
+this same code in another mode, and self-hosting is the default.
 
 ## Routy LLM Spend Audit: how it works (Measure → Route)
 
@@ -80,7 +112,9 @@ A **routing engine** sits on top of the gateway. It does not change explicit-mod
 - [docs/DATA_HANDLING.md](docs/DATA_HANDLING.md): what Routy stores, for how long, and where your data goes
 - [docs/AUDIT.md](docs/AUDIT.md): running the LLM spend audit, step by step
 - [docs/INSTALL.md](docs/INSTALL.md): installing Routy on a server (secrets, providers, TLS, spend cap, rollback, upgrades, rotating passwords)
-- [docs/API.md](docs/API.md): the HTTP API
+- [docs/API.md](docs/API.md): the HTTP API, self-hosted and Routy Cloud
+- [docs/CLOUD.md](docs/CLOUD.md): for Routy's operators: setting up, deploying and operating the hosted gateway
+- [docs/CLOUD_CONTRACT.md](docs/CLOUD_CONTRACT.md): the contract between the hosted gateway and its dashboard
 - [docs/OPENCODE.md](docs/OPENCODE.md): OpenCode integration
 - [docs/BETA_TESTING.md](docs/BETA_TESTING.md): quick-start and feedback template for beta testers
 - [docs/ROUTING_ARCHITECTURE.md](docs/ROUTING_ARCHITECTURE.md): how routing works
@@ -343,6 +377,7 @@ src/
   core/routing/   routing engine: features, classifier, complexity, candidates, estimators,
                   strategies, decision builder, predictor interface, fallback, RoutingService
   analytics/      routing analytics queries
+  cloud/          Routy Cloud (ROUTY_MODE=cloud): tenants, their keys and credentials, limits, retention
   core/streaming/ upstream SSE parser, downstream SSE writer
   observability/  logger, telemetry sinks
   pricing/        cost estimator
