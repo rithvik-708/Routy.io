@@ -17,6 +17,7 @@ import type { RoutingControls } from "../schemas/chat-completion.schema.js";
 import type { ApiFormat, ParsedWireRequest, WireAdapter } from "../adapters/wire-adapter.js";
 import { REQUEST_ID_HEADER } from "../middleware/request-id.js";
 import type { SpendGuard } from "../../core/limits/spend-guard.js";
+import type { TenantRuntime } from "../../cloud/tenant-runtime.js";
 
 export interface InferenceRouteDeps {
   inference: InferenceService;
@@ -49,6 +50,8 @@ export interface InferenceRouteDeps {
   passthrough?: boolean;
   /** Live quality checks (routing.quality.live, #139): a sample of routed answers is judged off the request path. */
   qualityChecker?: QualityChecker;
+  /** Routy Cloud: tenants' credentials and provider instances. Requests by a cloud principal use them. */
+  tenants?: TenantRuntime;
 }
 
 /** Longest served answer kept in memory for a quality check. */
@@ -238,7 +241,16 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       }
       inferenceReq = parsed.inference;
       tracker.requestHadTools = (inferenceReq.tools?.length ?? 0) > 0;
-      if (deps.passthrough) {
+      const principal = request.principal;
+      if (deps.tenants && principal?.kind === "cloud") {
+        // Routy Cloud: the model the tenant names, on the tenant's own credential, built from a
+        // context passed explicitly (no "current tenant" global). Per-tenant routing, shadow and
+        // sessions arrive with GW-3/GW-4; until then a cloud request runs as passthrough.
+        if (parsed.routing !== undefined) throw unsupportedParameter("routing", "routing controls are not available in Routy Cloud yet");
+        const tenant = await deps.tenants.contextFor(principal);
+        const target = deps.tenants.target(tenant, inferenceReq.model);
+        fixedPrepared = deps.inference.prepareForModel(target.model, inferenceReq, tracker, target);
+      } else if (deps.passthrough) {
         tracker.metadata["passthrough"] = true;
         const cfg = deps.routing?.config;
         if (cfg?.enabled && cfg.autoModelIds.includes(inferenceReq.model)) {
@@ -264,7 +276,10 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
         throw unsupportedParameter("routing", "routing is not enabled on this gateway");
       }
 
-      if (routing?.mode === "intelligent") {
+      if (fixedPrepared) {
+        // Routy Cloud: prepared above, no fallbacks.
+        attemptModels = [fixedPrepared.model];
+      } else if (routing?.mode === "intelligent") {
         plan = await deps.routing!.planIntelligent(routingInput!, routing, session);
         attemptModels = plan.models;
         tracker.metadata["routing"] = { decisionId: routing.decisionId, mode: routing.mode, strategy: routing.strategy };

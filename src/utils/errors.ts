@@ -80,6 +80,29 @@ export const keyVerificationUnavailable = () =>
     retryAfterSeconds: 5,
   });
 
+/** 502: the saved provider key can't be decrypted (C6). */
+export const providerCredentialUnreadable = (appUrl: string, provider: string, projectSlug: string) =>
+  new RoutyError({
+    status: 502,
+    type: "upstream_error",
+    code: "provider_credential_unreadable",
+    message: `Routy couldn't read the saved ${provider} key. Re-add it at ${appUrl}/p/${projectSlug}/providers`,
+  });
+
+/** The cloud message for an upstream 401/403 on a tenant's saved key (code provider_authentication_failed). */
+export const tenantProviderRejectedKeyMessage = (appUrl: string, provider: string, last4: string, projectSlug: string) =>
+  `${provider} rejected the key saved in Routy (ending ${last4}). Update it at ${appUrl}/p/${projectSlug}/providers`;
+
+/** 400: no provider can be told apart for the requested model (C11.6). */
+export const cloudModelNotFound = (appUrl: string, projectSlug: string, model: string) =>
+  new RoutyError({
+    status: 400,
+    type: "invalid_request_error",
+    code: "model_not_found",
+    param: "model",
+    message: `Routy can't tell which provider serves "${model}". Use "<provider>/${model}" (for example "deepinfra/${model}"), or add the provider at ${appUrl}/p/${projectSlug}/providers`,
+  });
+
 export const invalidRequest = (message: string, param?: string | null, code = "invalid_request") =>
   new RoutyError({ status: 400, type: "invalid_request_error", code, message, param: param ?? null });
 

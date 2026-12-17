@@ -25,6 +25,7 @@ import type { SessionStore } from "./core/sessions/session-store.js";
 import { TelemetryRetention } from "./observability/telemetry-retention.js";
 import { SpendGuard } from "./core/limits/spend-guard.js";
 import { CloudKeyAuthenticator, PostgresKeyLookup } from "./cloud/key-authenticator.js";
+import { PostgresCredentialSource, TenantRuntime } from "./cloud/tenant-runtime.js";
 import { runCloudStartupChecks } from "./cloud/startup-checks.js";
 import { randomBytes } from "node:crypto";
 
@@ -188,6 +189,17 @@ async function main() {
             cacheMax: env.CLOUD_AUTH_CACHE_MAX,
             positiveTtlMs: env.CLOUD_AUTH_CACHE_TTL_MS,
             negativeTtlMs: env.CLOUD_AUTH_NEGATIVE_TTL_MS,
+          }),
+          tenants: new TenantRuntime({
+            source: new PostgresCredentialSource(db!.sql),
+            keys: env.credentialKeys,
+            logger,
+            appUrl: env.ROUTY_DASHBOARD_URL!,
+            timeoutMs: env.REQUEST_TIMEOUT_MS,
+            queueTimeoutMs: env.PROVIDER_QUEUE_TIMEOUT_MS,
+            allowPrivateUpstreams: env.ROUTY_ALLOW_PRIVATE_UPSTREAMS,
+            credentialsTtlMs: env.CLOUD_CONFIG_CACHE_TTL_MS,
+            providerCacheMax: env.CLOUD_PROVIDER_CACHE_MAX,
           }),
         }
       : {}),

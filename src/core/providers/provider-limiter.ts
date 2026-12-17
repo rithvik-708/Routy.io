@@ -18,6 +18,11 @@ export interface ProviderLimits {
   queueTimeoutMs: number;
   /** Requests allowed to wait at once (beyond it, refused immediately). */
   maxQueued?: number;
+  /**
+   * Hold calls back for an upstream 429's Retry-After even with no rate or concurrency cap
+   * (Routy Cloud: each tenant credential is unlimited but honours its own 429s).
+   */
+  holdOnRateLimit?: boolean;
 }
 
 export class LimiterRejected extends Error {
@@ -62,7 +67,7 @@ export class ProviderLimiter {
   }
 
   get enabled(): boolean {
-    return this.limits.maxConcurrent > 0 || this.limits.requestsPerMinute > 0;
+    return this.limits.maxConcurrent > 0 || this.limits.requestsPerMinute > 0 || this.limits.holdOnRateLimit === true;
   }
 
   stats(): { inFlight: number; queued: number } {

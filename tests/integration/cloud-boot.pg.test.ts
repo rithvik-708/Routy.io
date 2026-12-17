@@ -8,6 +8,9 @@ import { runMigrations } from "../../src/database/migrate.js";
 import { checkControlSchemaReadable, CONTROL_SCHEMA_UNREADABLE, runCloudStartupChecks } from "../../src/cloud/startup-checks.js";
 import { PostgresKeyLookup } from "../../src/cloud/key-authenticator.js";
 import { displayPrefix, generateApiKey, sha256Hex, type EnvironmentName } from "../../src/cloud/keys.js";
+import { PostgresCredentialSource } from "../../src/cloud/tenant-runtime.js";
+import { seedDemoTenant } from "../../scripts/cloud-seed.js";
+import { startFakeUpstream } from "../../scripts/fake-upstream.js";
 
 /**
  * GW-0 done-when: "cloud mode boots against a DB with C4.1 + C4.2 applied". GW-1: tenant keys
@@ -130,7 +133,7 @@ async function seedTenant(dashboard: postgres.Sql): Promise<Seeded> {
   return { orgId: org!.id, projectId: demo.id, devEnvironmentId: demo.env("development"), keys, liveKeyId };
 }
 
-describe.skipIf(!url)("cloud mode boots against the contract schema (GW-0, GW-1)", () => {
+describe.skipIf(!url)("cloud mode boots against the contract schema (GW-0, GW-1, GW-2)", () => {
   let admin: postgres.Sql;
 
   beforeAll(async () => {
@@ -318,6 +321,68 @@ describe.skipIf(!url)("cloud mode boots against the contract schema (GW-0, GW-1)
       expect(out).not.toContain(sha256Hex(key).slice(0, 12));
     }
     expect(out).not.toContain("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=");
+  }, 60_000);
+
+  it("GW-2: a seeded key gets a completion from the fake upstream, streaming and not", async () => {
+    const upstream = await startFakeUpstream({ port: 0 });
+    const dashboard = postgres(withDb(url!, CLOUD_DB, DASHBOARD), { max: 1, onnotice: () => {} });
+    let seeded: Awaited<ReturnType<typeof seedDemoTenant>>;
+    try {
+      // The same code paths as pnpm cloud:seed (C5 keys, C6 encryption), as the dashboard role.
+      seeded = await seedDemoTenant(dashboard, {
+        key: Buffer.from("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", "base64"),
+        keyVersion: 1,
+        fakeUpstreamUrl: upstream.url,
+        providerKey: "sk-seeded-provider-key-9876",
+        projectSlug: "seeded",
+      });
+    } finally {
+      await dashboard.end({ timeout: 5 });
+    }
+
+    // The C4.3 credential query, as routy_gateway under row level security.
+    const gateway = postgres(withDb(url!, CLOUD_DB, GATEWAY), { max: 1, onnotice: () => {} });
+    try {
+      const rows = await new PostgresCredentialSource(gateway).activeCredentials(seeded.projectId, seeded.environments.development);
+      expect(rows.map((r) => [r.id, r.slug, r.provider, r.last4])).toEqual([[seeded.credentialId, "fake", "custom", "9876"]]);
+    } finally {
+      await gateway.end({ timeout: 5 });
+    }
+
+    const port = await freePort();
+    const env = { ...cloudEnv(withDb(url!, CLOUD_DB, GATEWAY), port), ROUTY_ALLOW_PRIVATE_UPSTREAMS: "true" };
+    const server = await startServer(env, "Routy listening");
+    const post = (body: object) =>
+      fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${seeded.keys.development}`, "content-type": "application/json" },
+        body: JSON.stringify({ messages: [{ role: "user", content: "hi" }], ...body }),
+      });
+    try {
+      const plain = await post({ model: "fake/fake-small" });
+      expect(plain.status, server.output().split("\n").filter((l) => /"level":(40|50|60)/.test(l)).join("\n")).toBe(200);
+      expect(((await plain.json()) as { choices: { message: { content: string } }[] }).choices[0]!.message.content).toBe(
+        "Hello from the fake upstream (model fake-small).",
+      );
+      const streamed = await post({ model: "fake-large", stream: true });
+      expect(streamed.status).toBe(200);
+      const text = await streamed.text();
+      expect(text).toContain('"content":"Hello "');
+      expect(text.trim().endsWith("data: [DONE]")).toBe(true);
+      // Production and staging keys of the same project reach the same project-wide credential.
+      const prod = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${seeded.keys.production}`, "content-type": "application/json" },
+        body: JSON.stringify({ model: "fake/fake-small", messages: [{ role: "user", content: "hi" }] }),
+      });
+      expect(prod.status).toBe(200);
+    } finally {
+      await server.stop();
+      await upstream.close();
+    }
+    const out = server.output();
+    expect(out).not.toContain("sk-seeded-provider-key-9876");
+    for (const key of Object.values(seeded.keys)) expect(out).not.toContain(key);
   }, 60_000);
 
   it("the real server refuses to start in cloud mode when the control schema is missing", async () => {

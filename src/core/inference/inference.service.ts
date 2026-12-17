@@ -36,6 +36,17 @@ export interface PreparedInference {
   model: ModelConfig;
   provider: LLMProvider;
   normalized: NormalizedRequest;
+  /** Key for provider health (Routy Cloud: the tenant's credential id). Default: provider.id. */
+  healthKey?: string;
+  /** Key for model health (Routy Cloud: credential id and model). Default: model.id. */
+  modelHealthKey?: string;
+}
+
+/** An explicit provider for a model (Routy Cloud: the tenant's credential), bypassing the registries. */
+export interface InferenceTarget {
+  provider: LLMProvider;
+  healthKey: string;
+  modelHealthKey: string;
 }
 
 export interface InferenceServiceDeps {
@@ -94,7 +105,7 @@ export class InferenceService {
    * Prepare a call to an already-selected model (used by routing). Never touches
    * tracker.requestedModel, so telemetry keeps what the client asked for (e.g. "auto").
    */
-  prepareForModel(model: ModelConfig, req: InferenceRequest, tracker: InferenceTracker): PreparedInference {
+  prepareForModel(model: ModelConfig, req: InferenceRequest, tracker: InferenceTracker, target?: InferenceTarget): PreparedInference {
     tracker.streaming = req.stream;
     tracker.model = model;
 
@@ -112,7 +123,7 @@ export class InferenceService {
         throw capabilityNotSupported(model.id, "document inputs", "messages");
     }
 
-    const provider = this.deps.providers.get(model.providerId);
+    const provider = target ? target.provider : this.deps.providers.get(model.providerId);
     // The registry already checks provider availability; this guards against drift.
     if (!provider) throw internalError(new Error(`provider '${model.providerId}' missing for model '${model.id}'`));
     // Only the native Anthropic provider can send documents; any other would drop them.
@@ -127,7 +138,7 @@ export class InferenceService {
       ...(req.user !== undefined ? { user: req.user } : {}),
       ...(req.anthropicNative ? { anthropicNative: req.anthropicNative } : {}),
     };
-    return { model, provider, normalized };
+    return { model, provider, normalized, ...(target ? { healthKey: target.healthKey, modelHealthKey: target.modelHealthKey } : {}) };
   }
 
   /**
@@ -170,13 +181,13 @@ export class InferenceService {
   }
 
   private recordSuccess(p: PreparedInference) {
-    this.deps.health.recordSuccess(p.provider.id);
-    this.deps.modelHealth?.recordSuccess(p.model.id);
+    this.deps.health.recordSuccess(p.healthKey ?? p.provider.id);
+    this.deps.modelHealth?.recordSuccess(p.modelHealthKey ?? p.model.id);
   }
 
   private recordFailure(p: PreparedInference, err: ProviderError) {
-    this.deps.health.recordFailure(p.provider.id, err.kind);
-    this.deps.modelHealth?.recordFailure(p.model.id, err.kind);
+    this.deps.health.recordFailure(p.healthKey ?? p.provider.id, err.kind);
+    this.deps.modelHealth?.recordFailure(p.modelHealthKey ?? p.model.id, err.kind);
   }
 
   /** Non-streaming generation with bounded retries on transient provider errors. */

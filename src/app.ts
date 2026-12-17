@@ -3,6 +3,7 @@ import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 import { createAuthHook, StaticKeyAuthenticator, type Authenticator } from "./api/middleware/authentication.js";
 import { registerErrorHandling } from "./api/middleware/error-handler.js";
 import { notFoundRoute } from "./utils/errors.js";
+import type { TenantRuntime } from "./cloud/tenant-runtime.js";
 import { genRequestId, REQUEST_ID_HEADER } from "./api/middleware/request-id.js";
 import { registerChatCompletionsRoute } from "./api/routes/chat-completions.js";
 import { registerAnthropicMessagesRoutes } from "./api/routes/anthropic-messages.js";
@@ -51,6 +52,8 @@ export interface AppOptions {
    * analytics, routing explain/info/quality, session lifecycle) are not registered and answer 404.
    */
   cloud?: boolean;
+  /** Routy Cloud: tenants' credentials and provider instances (required for cloud inference). */
+  tenants?: TenantRuntime;
   providers: ProviderRegistry;
   models: ModelConfigInput[];
   telemetrySink: TelemetrySink;
@@ -309,6 +312,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
       routing,
       ...(spendGuard ? { spendGuard } : {}),
       passthrough: opts.passthrough ?? false,
+      ...(opts.tenants ? { tenants: opts.tenants } : {}),
       shutdownSignal: shutdown.signal,
       ...(opts.firstDataHoldMs !== undefined ? { firstDataHoldMs: opts.firstDataHoldMs } : {}),
       ...(opts.clientStallMs !== undefined ? { clientStallMs: opts.clientStallMs } : {}),
