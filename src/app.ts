@@ -6,7 +6,7 @@ import { notFoundRoute } from "./utils/errors.js";
 import type { TenantRuntime } from "./cloud/tenant-runtime.js";
 import type { ProxiedRequestCounter } from "./cloud/proxied-counter.js";
 import { registerCloudModelsRoutes, registerCloudProxyRoute } from "./api/routes/cloud.js";
-import { genRequestId, REQUEST_ID_HEADER } from "./api/middleware/request-id.js";
+import { genCloudRequestId, genRequestId, REQUEST_ID_HEADER } from "./api/middleware/request-id.js";
 import { registerChatCompletionsRoute } from "./api/routes/chat-completions.js";
 import { registerAnthropicMessagesRoutes } from "./api/routes/anthropic-messages.js";
 import { registerResponsesRoutes } from "./api/routes/responses.js";
@@ -216,7 +216,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   const app = Fastify({
     // pino.Logger and FastifyBaseLogger differ only in optional typing details.
     loggerInstance: opts.logger as unknown as FastifyBaseLogger,
-    genReqId: genRequestId,
+    genReqId: opts.cloud ? genCloudRequestId : genRequestId,
     bodyLimit: opts.bodyLimit ?? 20 * 1024 * 1024,
   });
 

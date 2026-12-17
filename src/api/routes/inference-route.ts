@@ -15,6 +15,7 @@ import type { TelemetryService } from "../../observability/telemetry.service.js"
 import { ProviderError, serverShuttingDown, toRoutyError, unsupportedParameter } from "../../utils/errors.js";
 import type { RoutingControls } from "../schemas/chat-completion.schema.js";
 import type { ApiFormat, ParsedWireRequest, WireAdapter } from "../adapters/wire-adapter.js";
+import { parseTag, TAG_HEADER } from "../../cloud/tags.js";
 import { REQUEST_ID_HEADER } from "../middleware/request-id.js";
 import type { SpendGuard } from "../../core/limits/spend-guard.js";
 import type { TenantRuntime } from "../../cloud/tenant-runtime.js";
@@ -221,6 +222,14 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
     const asRoutyError = (err: unknown) => (shuttingDown() ? serverShuttingDown() : toRoutyError(err));
     const rawModel = (request.body as { model?: unknown } | null)?.model;
     tracker.requestedModel = typeof rawModel === "string" ? rawModel.slice(0, 256) : "";
+    const tenantPrincipal = request.principal?.kind === "cloud" ? request.principal : null;
+    if (tenantPrincipal) {
+      tracker.tenant = { projectId: tenantPrincipal.projectId, environmentId: tenantPrincipal.environmentId, apiKeyId: tenantPrincipal.keyId };
+      const { tag, invalid } = parseTag(request.headers[TAG_HEADER]);
+      tracker.tag = tag;
+      // C11.3: ignored, not an error. Its value is not logged (it is whatever the client sent).
+      if (invalid) request.log.warn({ header: TAG_HEADER }, "ignored an invalid x-routy-tag (1-64 characters of A-Z a-z 0-9 . _ : -)");
+    }
 
     let parsed: P;
     let inferenceReq: InferenceRequest;

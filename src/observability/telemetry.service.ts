@@ -7,6 +7,7 @@ import type { CostStatus } from "../pricing/cost-calculator.js";
 import type { RateLimitScope } from "../utils/errors.js";
 import { BatchWriter, type BatchWriterOptions } from "./batch-writer.js";
 import type { Logger } from "./logger.js";
+import { DropLogLimiter, tenantLog, tenantRow, type TenantIds } from "./tenant-ids.js";
 
 export interface RequestTelemetry {
   requestId: string;
@@ -72,6 +73,9 @@ export interface RequestTelemetry {
   metadata: Record<string, unknown>;
   /** Phase 3: agent session id, when the request carried one. */
   sessionId?: string | null;
+  /** Routy Cloud: the tenant and the request's x-routy-tag. Absent in selfhosted mode. */
+  tenant?: TenantIds;
+  tag?: string | null;
 
   startedAt: Date;
   timestamp: Date;
@@ -128,6 +132,7 @@ export class PostgresTelemetrySink implements TelemetrySink {
   ) {
     this.writer = new BatchWriter({
       name: "inference_requests",
+      projectOf: (row) => row.projectId ?? undefined,
       logger: opts.logger ?? pino({ level: "silent" }),
       ...opts.batch,
       write: async (rows) => {
@@ -181,6 +186,8 @@ export class PostgresTelemetrySink implements TelemetrySink {
       apiFormat: t.apiFormat ?? "chat_completions",
       startedAt: t.startedAt,
       createdAt: t.timestamp,
+      ...tenantRow(t.tenant),
+      tag: t.tag ?? null,
     });
   }
 
@@ -200,7 +207,7 @@ export class PostgresTelemetrySink implements TelemetrySink {
 export class TelemetryService {
   private readonly pending = new Set<Promise<void>>();
   private droppedCount = 0;
-  private lastDropLog = 0;
+  private readonly dropLog = new DropLogLimiter();
 
   constructor(
     private readonly sink: TelemetrySink,
@@ -236,6 +243,7 @@ export class TelemetryService {
     this.logger.info(
       {
         requestId: t.requestId,
+        ...tenantLog(t.tenant),
         requestedModel: t.requestedModel,
         resolvedModel: t.resolvedModel,
         providerId: t.providerId,
@@ -259,11 +267,9 @@ export class TelemetryService {
     );
     if (this.pending.size >= this.maxPending) {
       this.droppedCount++;
-      const now = Date.now();
-      // At most one warning per 10 s: a dropping sink must not also flood the log.
-      if (now - this.lastDropLog >= 10_000) {
-        this.lastDropLog = now;
-        this.logger.warn({ sink: this.sink.name, pending: this.pending.size, droppedTotal: this.droppedCount }, "telemetry sink is not keeping up: record dropped");
+      // At most one warning per 10 s (per project): a dropping sink must not also flood the log.
+      if (this.dropLog.due(t.tenant?.projectId)) {
+        this.logger.warn({ ...tenantLog(t.tenant), sink: this.sink.name, pending: this.pending.size, droppedTotal: this.droppedCount }, "telemetry sink is not keeping up: record dropped");
       }
       return;
     }

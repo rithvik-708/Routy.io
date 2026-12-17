@@ -2,6 +2,7 @@ import type { Logger } from "../../observability/logger.js";
 import { measuredShadowDelta } from "./pricing/shadow-delta.js";
 import type { RoutingTelemetryRecord, RoutingTelemetryService } from "../../observability/routing-telemetry.service.js";
 import type { RequestTelemetry } from "../../observability/telemetry.service.js";
+import type { TenantIds } from "../../observability/tenant-ids.js";
 import { invalidRoutingControl, noEligibleModel, strategyUnavailable, type RoutyError } from "../../utils/errors.js";
 import { newDecisionId } from "../../utils/ids.js";
 import type { InferenceTracker } from "../inference/inference.tracker.js";
@@ -40,6 +41,8 @@ export interface RoutingInput {
   apiFormat?: "chat_completions" | "responses" | "messages";
   /** Anthropic document blocks in the request (#136). */
   requiresDocuments?: boolean;
+  /** Routy Cloud: whose request this is (telemetry columns). */
+  tenant?: TenantIds;
 }
 
 export interface ResolvedRouting {
@@ -532,6 +535,7 @@ export class RoutingService {
             session: session ?? null,
           }),
         ),
+        input.tenant,
       );
     });
   }
@@ -580,6 +584,7 @@ export class RoutingService {
             session: session ?? null,
           });
         }),
+        input.tenant,
       );
     });
   }
@@ -701,6 +706,7 @@ export class RoutingService {
           session,
         }),
       ),
+      input.tenant,
     );
   }
 
@@ -805,6 +811,7 @@ export class RoutingService {
       sessionRequestNumber: o.session?.lease?.requestNumber ?? null,
       sessionStartedAt: o.session?.lease?.state.createdAt ?? null,
       apiFormat: o.input.apiFormat ?? "chat_completions",
+      ...(o.input.tenant ? { tenant: o.input.tenant } : {}),
       createdAt: new Date(),
     };
   }

@@ -1,4 +1,5 @@
 import type { Logger } from "./logger.js";
+import { DropLogLimiter } from "./tenant-ids.js";
 
 export interface BatchWriterOptions<T> {
   /** Writes one batch (one multi-row INSERT). */
@@ -17,6 +18,8 @@ export interface BatchWriterOptions<T> {
   /** Wait after the first failed write; it doubles per consecutive failure, up to retryMaxMs. */
   retryBaseMs?: number;
   retryMaxMs?: number;
+  /** Routy Cloud: the project a row belongs to, named in the warning when it is dropped. */
+  projectOf?: (row: T) => string | undefined;
 }
 
 /**
@@ -49,7 +52,7 @@ export class BatchWriter<T> {
   private timer: NodeJS.Timeout | null = null;
   private writing: Promise<void> | null = null;
   private droppedCount = 0;
-  private lastDropLog = 0;
+  private readonly dropLog = new DropLogLimiter();
   private lastErrorLog = 0;
   private suppressedErrors = 0;
   private consecutiveFailures = 0;
@@ -81,7 +84,7 @@ export class BatchWriter<T> {
 
   add(row: T): void {
     if (this.buffer.length >= this.maxBuffered) {
-      this.drop(1, "buffer full");
+      this.drop([row], "buffer full");
       return;
     }
     this.buffer.push({ row, attempts: 0, solo: false });
@@ -150,9 +153,11 @@ export class BatchWriter<T> {
         const room = Math.max(0, this.maxBuffered - this.buffer.length);
         const kept = retry.slice(0, room);
         this.buffer.unshift(...kept);
-        const lost = batch.length - kept.length;
+        const keptRows = new Set(kept.map((b) => b.row));
+        const lostRows = batch.filter((b) => !keptRows.has(b.row)).map((b) => b.row);
+        const lost = lostRows.length;
         this.logError(err, { rows: batch.length, retrying: kept.length, dropped: lost, rowError });
-        if (lost > 0) this.drop(lost, rowError ? "row refused by the database" : "write failed");
+        if (lost > 0) this.drop(lostRows, rowError ? "row refused by the database" : "write failed");
       })
       .finally(() => {
         this.writing = null;
@@ -177,13 +182,12 @@ export class BatchWriter<T> {
     this.opts.logger.error({ err, ...detail, sink: this.opts.name, ...(suppressed > 0 ? { suppressed } : {}) }, "failed to write telemetry batch");
   }
 
-  private drop(n: number, reason: string): void {
-    this.droppedCount += n;
-    const now = Date.now();
-    // At most one warning per 10 s: a dropping writer must not also flood the log.
-    if (now - this.lastDropLog >= 10_000) {
-      this.lastDropLog = now;
-      this.opts.logger.warn({ sink: this.opts.name, reason, droppedTotal: this.droppedCount }, "telemetry rows dropped");
+  private drop(rows: readonly T[], reason: string): void {
+    this.droppedCount += rows.length;
+    // At most one warning per 10 s (per project): a dropping writer must not also flood the log.
+    for (const project of new Set(rows.map((r) => this.opts.projectOf?.(r)))) {
+      if (!this.dropLog.due(project)) continue;
+      this.opts.logger.warn({ ...(project ? { project_id: project } : {}), sink: this.opts.name, reason, droppedTotal: this.droppedCount }, "telemetry rows dropped");
     }
   }
 }
