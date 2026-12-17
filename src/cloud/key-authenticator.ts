@@ -86,6 +86,8 @@ const isOneOf = <T extends string>(values: readonly T[], v: string): v is T => (
 export class CloudKeyAuthenticator implements Authenticator {
   readonly #cache: TtlLruCache<string, CloudPrincipal | null>;
   readonly #inflight = new Map<string, Promise<CloudPrincipal | null>>();
+  /** Grows with every invalidation: a lookup that started before one must not be cached after it. */
+  #epoch = 0;
 
   constructor(private readonly opts: CloudKeyAuthenticatorOptions) {
     this.#cache = new TtlLruCache(opts.cacheMax, opts.now);
@@ -109,24 +111,33 @@ export class CloudKeyAuthenticator implements Authenticator {
 
     let pending = this.#inflight.get(keyHash);
     if (!pending) {
-      pending = this.#load(keyHash, shortForm).finally(() => this.#inflight.delete(keyHash));
-      this.#inflight.set(keyHash, pending);
+      const load = this.#load(keyHash, shortForm).finally(() => {
+        if (this.#inflight.get(keyHash) === load) this.#inflight.delete(keyHash);
+      });
+      this.#inflight.set(keyHash, (pending = load));
     }
     return pending;
   }
 
-  /** Drop cached keys (NOTIFY handling, GW-7): all, or those matching. */
-  invalidate(match?: (p: CloudPrincipal | null, keyHash: string) => boolean): number {
-    if (!match) {
-      const n = this.#cache.size;
-      this.#cache.clear();
-      return n;
-    }
-    return this.#cache.deleteWhere(match);
+  /**
+   * Drop cached keys (control notifications): all, or those matching. Returns the projects of the
+   * dropped keys. Lookups already running are not joined by later requests, and not cached.
+   */
+  invalidate(match: (p: CloudPrincipal | null, keyHash: string) => boolean = () => true): Set<string> {
+    this.#epoch += 1;
+    this.#inflight.clear();
+    const projects = new Set<string>();
+    this.#cache.deleteWhere((p, keyHash) => {
+      if (!match(p, keyHash)) return false;
+      if (p) projects.add(p.projectId);
+      return true;
+    });
+    return projects;
   }
 
   async #load(keyHash: string, shortForm: string): Promise<CloudPrincipal | null> {
     let row: KeyRow | null;
+    const epoch = this.#epoch;
     try {
       row = await this.opts.lookup.findByHash(keyHash);
     } catch (err) {
@@ -137,7 +148,7 @@ export class CloudKeyAuthenticator implements Authenticator {
       throw keyVerificationUnavailable();
     }
     const principal = row ? this.#toPrincipal(row, shortForm) : null;
-    this.#cache.set(keyHash, principal, principal ? this.opts.positiveTtlMs : this.opts.negativeTtlMs);
+    if (epoch === this.#epoch) this.#cache.set(keyHash, principal, principal ? this.opts.positiveTtlMs : this.opts.negativeTtlMs);
     return principal;
   }
 

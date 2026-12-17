@@ -257,7 +257,9 @@ type ProviderEntry = { provider: TenantProvider; projectId: string; credentialId
 export class TenantRuntime {
   readonly #credentials: TtlLruCache<string, { projectId: string; list: TenantCredential[]; rows: Map<string, CredentialRow> }>;
   readonly #providers: TtlLruCache<string, ProviderEntry>;
-  readonly #unhealthyUntil = new Map<string, number>();
+  readonly #unhealthy = new Map<string, { until: number; projectId: string }>();
+  /** Grows with every eviction: a credential read that started before one must not be cached after it. */
+  #epoch = 0;
   readonly #now: () => number;
 
   constructor(private readonly opts: TenantRuntimeOptions) {
@@ -327,26 +329,29 @@ export class TenantRuntime {
   }
 
   isHealthy(credentialId: string): boolean {
-    const until = this.#unhealthyUntil.get(credentialId);
-    if (until === undefined) return true;
-    if (until <= this.#now()) {
-      this.#unhealthyUntil.delete(credentialId);
+    const entry = this.#unhealthy.get(credentialId);
+    if (!entry) return true;
+    if (entry.until <= this.#now()) {
+      this.#unhealthy.delete(credentialId);
       return true;
     }
     return false;
   }
 
-  /** `credential_changed` / `project_deleted` (wired to NOTIFY in GW-7): drop the project's credential lists and provider instances. */
+  /** Control notifications: drop the project's credential lists and provider instances; a replaced key starts healthy. */
   evictCredentials(projectId: string): void {
+    this.#epoch += 1;
+    for (const [id, e] of this.#unhealthy) if (e.projectId === projectId) this.#unhealthy.delete(id);
     this.#credentials.deleteWhere((v) => v.projectId === projectId);
     this.#providers.deleteWhere((v) => v.projectId === projectId);
   }
 
-  /** Reconnect or unknown notification (GW-7): drop everything. */
+  /** Reconnect or unknown notification: drop everything. */
   clear(): void {
+    this.#epoch += 1;
     this.#credentials.clear();
     this.#providers.clear();
-    this.#unhealthyUntil.clear();
+    this.#unhealthy.clear();
   }
 
   async #scope(principal: CloudPrincipal) {
@@ -354,6 +359,7 @@ export class TenantRuntime {
     const cached = this.#credentials.get(key);
     if (cached) return cached;
     let rows: CredentialRow[];
+    const epoch = this.#epoch;
     try {
       rows = await this.opts.source.activeCredentials(principal.projectId, principal.environmentId);
     } catch (err) {
@@ -364,7 +370,7 @@ export class TenantRuntime {
     }
     const list = inScope(rows, this.opts.logger);
     const scope = { projectId: principal.projectId, list, rows: new Map(rows.map((r) => [r.id, r])) };
-    this.#credentials.set(key, scope, this.opts.credentialsTtlMs);
+    if (epoch === this.#epoch) this.#credentials.set(key, scope, this.opts.credentialsTtlMs);
     return scope;
   }
 
@@ -416,7 +422,7 @@ export class TenantRuntime {
       }
     }
     const authMessage = tenantProviderRejectedKeyMessage(this.opts.appUrl, credential.displayName, credential.last4, principal.projectSlug);
-    const onAuthFailure = () => this.#unhealthyUntil.set(row.id, this.#now() + AUTH_FAILURE_COOLDOWN_MS);
+    const onAuthFailure = () => this.#unhealthy.set(row.id, { until: this.#now() + AUTH_FAILURE_COOLDOWN_MS, projectId: row.project_id });
     const authHeader: [string, string] = preset.kind === "anthropic" ? ["x-api-key", apiKey] : ["authorization", `Bearer ${apiKey}`];
     const forward = (pathAndQuery: string, init: RequestInit) => {
       const headers = new Headers(init.headers);
