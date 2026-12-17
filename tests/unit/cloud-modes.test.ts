@@ -23,6 +23,7 @@ describe("effectiveMode", () => {
   it.each(table)("%s / %s → %s (GW-9: %s)", (plan, mode, before, after) => {
     expect(effectiveMode({ plan, mode, killSwitch: false, explicitRouting: false })).toBe(before);
     expect(effectiveMode({ plan, mode, killSwitch: false, explicitRouting: true })).toBe(after);
+    expect(effectiveMode({ plan, mode, killSwitch: false })).toBe(after); // shipped
     for (const explicitRouting of [false, true]) expect(effectiveMode({ plan, mode, killSwitch: true, explicitRouting })).toBe("passthrough");
   });
 });

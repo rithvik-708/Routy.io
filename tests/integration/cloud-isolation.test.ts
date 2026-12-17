@@ -67,11 +67,9 @@ describe("modes (C9)", () => {
     expect(cloud.records).toHaveLength(2); // the rows are still written
   });
 
-  it("auto environment: behaves as shadow on Free, and on Pro until GW-9", async () => {
-    for (const t of [free, autoEnv]) {
-      const res = await cloud.chat(t, { model: "gpt-big" });
-      expect([res.headers["x-routy-model"], res.headers["x-routy-routing-mode"]]).toEqual(["gpt-big", "shadow"]);
-    }
+  it("auto environment: shadow on Free, routed on Pro (cloud-explicit-routing.test.ts)", async () => {
+    const mode = async (t: TestTenant) => (await cloud.chat(t, { model: "gpt-big" })).headers["x-routy-routing-mode"];
+    expect([await mode(free), await mode(autoEnv)]).toEqual(["shadow", "routed"]);
   });
 
   it('model "auto": routed on Pro with the environment\'s strategy and the tenant\'s own keys; 403 on Free', async () => {
