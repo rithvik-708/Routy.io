@@ -2,7 +2,7 @@ import type { SessionLease } from "../../sessions/session-manager.js";
 import type { SessionTurn } from "../../sessions/session.types.js";
 import { PROVIDER_FAILURE_CODES } from "../stats/routing-stats.js";
 import type { SessionAffinityMode, TaskPhase } from "../routing.config.js";
-import { COMPLEXITY_LEVELS, type ComplexityLevel, type TaskCategory } from "../routing.types.js";
+import { COMPLEXITY_LEVELS, routingExecutes, type ComplexityLevel, type TaskCategory } from "../routing.types.js";
 
 /**
  * Structured session context handed to the routing engine. Derived from session
@@ -149,7 +149,7 @@ export function buildSessionContext(lease: SessionLease, affinity: SessionAffini
   // auto-routed turns, completed and not cut off at max_tokens (that length is the client's
   // cap, not the model's). Side requests on fixed models and other models' turns are left out.
   const outs = recent
-    .filter((t) => current !== null && t.model === current && t.mode === "intelligent" && t.ok && !t.disconnected && t.truncated !== true)
+    .filter((t) => current !== null && t.model === current && routingExecutes(t.mode) && t.ok && !t.disconnected && t.truncated !== true)
     .map((t) => t.outputTokens)
     .filter((x): x is number => x !== null);
   const last = [...recent].reverse().find((t) => !t.disconnected);

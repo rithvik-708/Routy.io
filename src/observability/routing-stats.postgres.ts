@@ -57,6 +57,13 @@ export interface PostgresRoutingStatsOptions {
    * long window instead (low-traffic models would otherwise lose them). Default 5.
    */
   minSamples?: number;
+  /** Routy Cloud: only this project's rows. Unset (selfhosted): every row. */
+  projectId?: string;
+  /**
+   * Routy Cloud: no timer. snapshot() starts a background refresh when the last one is older
+   * than refreshMs, so idle projects cost no queries. The caller never waits for it.
+   */
+  onDemand?: boolean;
 }
 
 const EMPTY_LONG: LongStats = {
@@ -94,6 +101,7 @@ export class PostgresRoutingStats implements RoutingStatsSource {
   private readonly recentHours: number;
   private readonly longRefreshMs: number;
   private readonly minSamples: number;
+  private lastDemandAt = 0;
 
   constructor(
     private readonly handle: DatabaseHandle,
@@ -106,7 +114,17 @@ export class PostgresRoutingStats implements RoutingStatsSource {
   }
 
   snapshot(): RoutingStatsSnapshot {
+    if (this.opts.onDemand && !this.inFlight && Date.now() - this.lastDemandAt >= this.opts.refreshMs) {
+      this.lastDemandAt = Date.now();
+      void this.tick();
+    }
     return this.current;
+  }
+
+  /** `and <alias>.project_id = …` for a project's stats; nothing in selfhosted mode. */
+  private scope(alias: "ir" | "rd") {
+    const sql = this.handle.sql;
+    return this.opts.projectId ? sql`and ${sql(`${alias}.project_id`)} = ${this.opts.projectId}` : sql``;
   }
 
   observe(): void {
@@ -114,6 +132,7 @@ export class PostgresRoutingStats implements RoutingStatsSource {
   }
 
   start(): void {
+    if (this.opts.onDemand) return;
     void this.refresh();
     this.timer = setInterval(() => void this.tick(), this.opts.refreshMs);
     this.timer.unref();
@@ -173,8 +192,8 @@ export class PostgresRoutingStats implements RoutingStatsSource {
              count(*) filter (where request_had_tools and finish_reason = 'length' and tool_call_count = 0)::int as cut_off,
              -- tool calls written as text (R-54)
              count(*) filter (where request_had_tools and tool_call_as_text)::int as text_tool
-      from inference_requests
-      where created_at > now() - make_interval(secs => ${secs})
+      from inference_requests ir
+      where created_at > now() - make_interval(secs => ${secs}) ${this.scope("ir")}
         and resolved_model is not null and status = 'success' and not client_disconnected
       group by resolved_model`,
       sql<Array<{ model: string; category: string; n: number; p10: number; p50: number; p90: number }>>`
@@ -184,7 +203,7 @@ export class PostgresRoutingStats implements RoutingStatsSource {
              (percentile_cont(0.9) within group (order by ir.output_tokens))::float8 as p90
       from inference_requests ir
       join routing_decisions rd on rd.request_id = ir.request_id
-      where ir.created_at > now() - make_interval(secs => ${secs})
+      where ir.created_at > now() - make_interval(secs => ${secs}) ${this.scope("ir")}
         and ir.status = 'success' and ir.output_tokens is not null and rd.task_category is not null
       group by ir.resolved_model, rd.task_category`,
       sql<Array<{ model: string; category: string; n: number; cut_off: number; text_tool: number }>>`
@@ -194,7 +213,7 @@ export class PostgresRoutingStats implements RoutingStatsSource {
              count(*) filter (where ir.tool_call_as_text)::int as text_tool
       from inference_requests ir
       join routing_decisions rd on rd.request_id = ir.request_id
-      where ir.created_at > now() - make_interval(secs => ${secs})
+      where ir.created_at > now() - make_interval(secs => ${secs}) ${this.scope("ir")}
         and ir.status = 'success' and ir.request_had_tools and not ir.client_disconnected
         and ir.resolved_model is not null and rd.task_category is not null
       group by ir.resolved_model, rd.task_category`,
@@ -204,7 +223,7 @@ export class PostgresRoutingStats implements RoutingStatsSource {
              count(*) filter (where (step->>'errorCode') = ${LENGTH_TRUNCATION_CODE})::int as cut,
              count(*) filter (where (step->>'errorCode') = ${TOOL_CALL_AS_TEXT_CODE})::int as text
       from routing_decisions rd, jsonb_array_elements(rd.fallback_chain) as step
-      where rd.created_at > now() - make_interval(secs => ${secs})
+      where rd.created_at > now() - make_interval(secs => ${secs}) ${this.scope("rd")}
         and rd.fallback_occurred
         and (step->>'errorCode') in (${LENGTH_TRUNCATION_CODE}, ${TOOL_CALL_AS_TEXT_CODE})
       group by 1, 2`,
@@ -251,15 +270,15 @@ export class PostgresRoutingStats implements RoutingStatsSource {
                coalesce(generation_ms, latency_ms) as lat,
                coalesce(attempt_ttft_ms, ttft_ms) as ttft,
                output_tokens, input_tokens, true as is_row
-        from inference_requests
-        where created_at > now() - make_interval(secs => ${secs})
+        from inference_requests ir
+        where created_at > now() - make_interval(secs => ${secs}) ${this.scope("ir")}
           and resolved_model is not null
           and not client_disconnected
           and (status = 'success' or error_code = any(${failureCodes}))
         union all
         select step->>'fromModel', 'error', 'provider_timeout', (step->>'latencyMs')::int, null, null, null, false
         from routing_decisions rd, jsonb_array_elements(rd.fallback_chain) as step
-        where rd.created_at > now() - make_interval(secs => ${secs})
+        where rd.created_at > now() - make_interval(secs => ${secs}) ${this.scope("rd")}
           and rd.fallback_occurred
           and (step->>'errorCode') = 'provider_timeout'
           and (step->>'latencyMs') is not null
@@ -295,7 +314,7 @@ export class PostgresRoutingStats implements RoutingStatsSource {
     return this.handle.sql<Array<{ model: string; n: number }>>`
       select step->>'fromModel' as model, count(*)::int as n
       from routing_decisions rd, jsonb_array_elements(rd.fallback_chain) as step
-      where rd.created_at > now() - make_interval(secs => ${secs})
+      where rd.created_at > now() - make_interval(secs => ${secs}) ${this.scope("rd")}
         and rd.fallback_occurred
         and (step->>'errorCode') is distinct from ${LENGTH_TRUNCATION_CODE}
         -- a discarded tool call written as text is evidence about the reply's quality (R-54), not a provider failure

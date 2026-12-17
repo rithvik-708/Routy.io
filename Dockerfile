@@ -1,5 +1,6 @@
 # Routy gateway image. Used by docker-compose.yml (Routy + Postgres in one command); see
-# docs/BETA_TESTING.md. Build context: the repository root.
+# docs/BETA_TESTING.md. Also the Routy Cloud image on Cloud Run, which sets PORT (docs/CLOUD.md).
+# Build context: the repository root.
 
 FROM node:24-alpine AS base
 WORKDIR /app
@@ -31,5 +32,5 @@ COPY docker/entrypoint.mjs ./docker/entrypoint.mjs
 USER node
 EXPOSE 4000
 HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=6 \
-  CMD node -e "fetch('http://127.0.0.1:4000/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 4000) + '/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
 CMD ["node", "docker/entrypoint.mjs"]

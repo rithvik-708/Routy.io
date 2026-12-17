@@ -12,6 +12,7 @@ export function rowToState(r: Row): SessionState {
   const aff = (r["affinity_state"] ?? {}) as Partial<SessionState["affinity"]>;
   return {
     sessionId: String(r["session_id"]),
+    ...(r["project_id"] ? { tenant: { projectId: String(r["project_id"]), environmentId: String(r["environment_id"]), apiKeyId: String(r["api_key_id"]) } } : {}),
     source: String(r["source"]) as SessionState["source"],
     status: String(r["status"]) as SessionState["status"],
     generation: num(r["generation"]),
@@ -160,7 +161,8 @@ export class PostgresSessionStore implements SessionStore {
         initial_routing, current_strategy, affinity_mode, current_model, current_provider, current_model_since,
         current_phase, affinity_state, request_count, completed_count, auto_request_count, model_switches,
         forced_switches, error_count, fallback_count, tool_call_count, total_input_tokens, total_output_tokens,
-        total_reasoning_tokens, total_latency_ms, model_history, recent, task_metadata, version
+        total_reasoning_tokens, total_latency_ms, model_history, recent, task_metadata, version,
+        project_id, environment_id, api_key_id
       ) values (
         ${s.sessionId}, ${s.source}, ${s.status}, ${s.generation}, ${s.createdAt.toISOString()}::timestamptz,
         ${s.lastActivityAt.toISOString()}::timestamptz, ${s.expiresAt.toISOString()}::timestamptz,
@@ -170,7 +172,8 @@ export class PostgresSessionStore implements SessionStore {
         ${s.completedCount}, ${s.autoRequestCount}, ${s.modelSwitches}, ${s.forcedSwitches}, ${s.errorCount},
         ${s.fallbackCount}, ${s.toolCallCount}, ${s.totalInputTokens}, ${s.totalOutputTokens},
         ${s.totalReasoningTokens}, ${s.totalLatencyMs}, ${json.model_history}::jsonb, ${json.recent}::jsonb,
-        ${json.task_metadata}::jsonb, ${s.version}
+        ${json.task_metadata}::jsonb, ${s.version},
+        ${s.tenant?.projectId ?? null}, ${s.tenant?.environmentId ?? null}, ${s.tenant?.apiKeyId ?? null}
       )
       on conflict (session_id) do update set
         source = excluded.source, status = excluded.status, generation = excluded.generation,

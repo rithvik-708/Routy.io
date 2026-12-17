@@ -9,15 +9,16 @@ import type { ModelConfig } from "../../core/models/model.types.js";
 import { executeWithFallback, type FallbackStep, type ResultRejection } from "../../core/routing/reliability/routing-fallback.js";
 import type { IntelligentPlan, RequestSession, ResolvedRouting, RoutingInput, RoutingService } from "../../core/routing/routing.service.js";
 import { resolveSessionRef } from "../../core/sessions/session-id.js";
-import type { ClientRoutingControls } from "../../core/routing/routing.types.js";
+import { routingExecutes, type ClientRoutingControls } from "../../core/routing/routing.types.js";
 import { SseWriter } from "../../core/streaming/sse.js";
 import type { TelemetryService } from "../../observability/telemetry.service.js";
 import { ProviderError, serverShuttingDown, toRoutyError, unsupportedParameter } from "../../utils/errors.js";
 import type { RoutingControls } from "../schemas/chat-completion.schema.js";
 import type { ApiFormat, ParsedWireRequest, WireAdapter } from "../adapters/wire-adapter.js";
+import { parseTag, TAG_HEADER } from "../../cloud/tags.js";
 import { REQUEST_ID_HEADER } from "../middleware/request-id.js";
 import type { SpendGuard } from "../../core/limits/spend-guard.js";
-import type { TenantRuntime } from "../../cloud/tenant-runtime.js";
+import type { CloudAdmission, CloudInference, CloudRequest } from "../../cloud/cloud-inference.js";
 
 export interface InferenceRouteDeps {
   inference: InferenceService;
@@ -50,8 +51,8 @@ export interface InferenceRouteDeps {
   passthrough?: boolean;
   /** Live quality checks (routing.quality.live, #139): a sample of routed answers is judged off the request path. */
   qualityChecker?: QualityChecker;
-  /** Routy Cloud: tenants' credentials and provider instances. Requests by a cloud principal use them. */
-  tenants?: TenantRuntime;
+  /** Routy Cloud: each request's tenant decides its mode, credential, routing and sessions. */
+  cloud?: CloudInference;
 }
 
 /** Longest served answer kept in memory for a quality check. */
@@ -68,14 +69,16 @@ function clientDisconnectSignal(reply: FastifyReply): AbortController {
   return ac;
 }
 
-function routyHeaders(requestId: string, p: PreparedInference, routing: ResolvedRouting | null, session: RequestSession | null): Record<string, string> {
+function routyHeaders(requestId: string, p: PreparedInference, routing: ResolvedRouting | null, session: RequestSession | null, admission: CloudAdmission | null): Record<string, string> {
   return {
+    ...admission?.headers,
     [REQUEST_ID_HEADER]: requestId,
     "x-routy-model": p.model.id,
     "x-routy-provider": p.model.providerId,
     ...(routing ? { "x-routy-routing-mode": routing.mode } : {}),
-    ...(routing?.decisionId ? { "x-routy-decision-id": routing.decisionId } : {}),
-    ...(session ? { "x-routy-session-id": session.ref.id } : {}),
+    // Over the daily limit there is no decision row to refer to.
+    ...(routing?.decisionId && admission?.analysed !== false ? { "x-routy-decision-id": routing.decisionId } : {}),
+    ...(session ? { "x-routy-session-id": session.ref.clientId ?? session.ref.id } : {}),
     ...(session?.action ? { "x-routy-session-action": session.action } : {}),
   };
 }
@@ -115,6 +118,7 @@ export function toRoutingInput(
     controls: toClientRoutingControls(controls),
     apiFormat,
     ...(req.anthropicNative?.hasDocuments ? { requiresDocuments: true } : {}),
+    ...(req.anthropicNative?.usesPromptCache ? { usesPromptCache: true } : {}),
   };
 }
 
@@ -221,6 +225,24 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
     const asRoutyError = (err: unknown) => (shuttingDown() ? serverShuttingDown() : toRoutyError(err));
     const rawModel = (request.body as { model?: unknown } | null)?.model;
     tracker.requestedModel = typeof rawModel === "string" ? rawModel.slice(0, 256) : "";
+    const tenantPrincipal = request.principal?.kind === "cloud" ? request.principal : null;
+    if (tenantPrincipal) {
+      tracker.tenant = { projectId: tenantPrincipal.projectId, environmentId: tenantPrincipal.environmentId, apiKeyId: tenantPrincipal.keyId };
+      const { tag, invalid } = parseTag(request.headers[TAG_HEADER]);
+      tracker.tag = tag;
+      // C11.3: ignored, not an error. Its value is not logged (it is whatever the client sent).
+      if (invalid) request.log.warn({ header: TAG_HEADER }, "ignored an invalid x-routy-tag (1-64 characters of A-Z a-z 0-9 . _ : -)");
+    }
+    /** Routy Cloud: counted toward the daily limit, whatever happens next. */
+    let admission: CloudAdmission | null = null;
+    if (deps.cloud && tenantPrincipal) {
+      const cloudDeps = deps.cloud;
+      admission = await cloudDeps.admit(tenantPrincipal);
+      tracker.analysed = admission.analysed;
+      // Set now, so error responses carry them too (a stream writes its own headers below).
+      void reply.headers(admission.headers);
+      tracker.onFinish((t) => cloudDeps.finished(tenantPrincipal, t));
+    }
 
     let parsed: P;
     let inferenceReq: InferenceRequest;
@@ -231,7 +253,12 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
     let plan: IntelligentPlan | null = null;
     let attemptModels: ModelConfig[];
     const chain: FallbackStep[] = [];
+    /** Routy Cloud: how this tenant's request runs; null in selfhosted mode. */
+    let cloud: CloudRequest | null = null;
+    /** The routing service of this request: the tenant's in cloud mode (none in passthrough). */
+    let router = deps.routing;
     try {
+      if (admission) deps.cloud!.assertNotBlocked(tenantPrincipal!, admission);
       deps.spendGuard?.assertUnderCap();
       parsed = adapter.parse(request.body);
       tracker.streaming = parsed.stream;
@@ -241,26 +268,28 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       }
       inferenceReq = parsed.inference;
       tracker.requestHadTools = (inferenceReq.tools?.length ?? 0) > 0;
-      const principal = request.principal;
-      if (deps.tenants && principal?.kind === "cloud") {
-        // Routy Cloud: the model the tenant names, on the tenant's own credential, built from a
-        // context passed explicitly (no "current tenant" global). Per-tenant routing, shadow and
-        // sessions arrive with GW-3/GW-4; until then a cloud request runs as passthrough.
-        if (parsed.routing !== undefined) throw unsupportedParameter("routing", "routing controls are not available in Routy Cloud yet");
-        const tenant = await deps.tenants.contextFor(principal);
-        const target = deps.tenants.target(tenant, inferenceReq.model);
-        fixedPrepared = deps.inference.prepareForModel(target.model, inferenceReq, tracker, target);
-      } else if (deps.passthrough) {
+      if (admission) {
+        // Routy Cloud: the tenant's mode, credential, candidates and statistics, passed
+        // explicitly from here on (no "current tenant" global).
+        cloud = await deps.cloud!.prepare(tenantPrincipal!, admission, inferenceReq.model);
+        router = cloud.routing ?? undefined;
+      }
+      if (cloud?.mode === "passthrough") {
+        // Routing controls are ignored, not rejected, as with ROUTY_PASSTHROUGH.
+        tracker.metadata["passthrough"] = true;
+      } else if (!cloud && deps.passthrough) {
         tracker.metadata["passthrough"] = true;
         const cfg = deps.routing?.config;
         if (cfg?.enabled && cfg.autoModelIds.includes(inferenceReq.model)) {
           if (!cfg.safeDefaultModel) throw unsupportedParameter("model", `'${inferenceReq.model}' is unavailable while ROUTY_PASSTHROUGH is on and routing.safeDefaultModel is not set`);
           inferenceReq = { ...inferenceReq, model: cfg.safeDefaultModel };
         }
-      } else if (deps.routing) {
+      } else if (router) {
         routingInput = toRoutingInput(request.id, parsed.model, parsed.routing, inferenceReq, adapter.format);
-        routing = deps.routing.resolve(routingInput);
-        const sessionCfg = deps.routing.config.session;
+        if (tracker.tenant) routingInput.tenant = tracker.tenant;
+        if (!tracker.analysed) routingInput.unrecorded = true;
+        routing = router.resolve(routingInput, cloud?.overrides);
+        const sessionCfg = router.config.session;
         const ref = sessionCfg.enabled
           ? resolveSessionRef({
               bodySessionId: parsed.routing?.session_id,
@@ -269,27 +298,34 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
               onIgnored: (h) => request.log.debug({ header: h }, "ignored malformed client session header"),
             })
           : null;
-        if (ref) session = await deps.routing.beginSession(tracker, ref, routing, routingInput, parsed.routing?.session_metadata);
+        if (ref) session = await router.beginSession(tracker, cloud ? cloud.sessionRef(ref) : ref, routing, routingInput, parsed.routing?.session_metadata);
         if (session) session.chain = () => chain;
       } else if (parsed.routing !== undefined) {
         // Never silently ignore controls the gateway cannot honour.
         throw unsupportedParameter("routing", "routing is not enabled on this gateway");
       }
 
-      if (fixedPrepared) {
-        // Routy Cloud: prepared above, no fallbacks.
-        attemptModels = [fixedPrepared.model];
-      } else if (routing?.mode === "intelligent") {
-        plan = await deps.routing!.planIntelligent(routingInput!, routing, session);
+      if (routing?.mode === "intelligent") {
+        plan = await router!.planIntelligent(routingInput!, routing, session);
         attemptModels = plan.models;
         tracker.metadata["routing"] = { decisionId: routing.decisionId, mode: routing.mode, strategy: routing.strategy };
-        deps.routing!.attachIntelligent(tracker, routingInput!, routing, plan, () => chain, session);
+        router!.attachIntelligent(tracker, routingInput!, routing, plan, () => chain, session);
         // Validate capabilities against the first choice up front (cannot fail for filtered candidates).
-        fixedPrepared = deps.inference.prepareForModel(attemptModels[0]!, inferenceReq, tracker);
+        fixedPrepared = deps.inference.prepareForModel(attemptModels[0]!, inferenceReq, tracker, cloud?.targetFor(attemptModels[0]!));
+      } else if (routing?.mode === "routed" && cloud?.target) {
+        // Routy Cloud, mode auto: a cheaper model may serve the request if it passes the quality
+        // guard; the named one is always the fallback. Its own checks (400s) come first.
+        const named = cloud.target.model;
+        fixedPrepared = deps.inference.prepareForModel(named, inferenceReq, tracker, cloud.target);
+        plan = await router!.planRouted(routingInput!, routing, named, session);
+        attemptModels = plan.models;
+        tracker.metadata["routing"] = { decisionId: routing.decisionId, mode: routing.mode, strategy: routing.strategy };
+        router!.attachIntelligent(tracker, routingInput!, routing, plan, () => chain, session, named);
+        if (attemptModels[0]!.id !== named.id) fixedPrepared = deps.inference.prepareForModel(attemptModels[0]!, inferenceReq, tracker, cloud.targetFor(attemptModels[0]!));
       } else {
         // Phase 1 path: the requested model, as is, plus the client's own opt-in fallbacks.
-        fixedPrepared = deps.inference.prepare(inferenceReq, tracker);
-        const hard = deps.routing?.config.policy.hardLimits;
+        fixedPrepared = cloud?.target ? deps.inference.prepareForModel(cloud.target.model, inferenceReq, tracker, cloud.target) : deps.inference.prepare(inferenceReq, tracker);
+        const hard = router?.config.policy.hardLimits;
         const fallbacks = routing?.fallbackModels
           ? deps.inference.resolveFallbackModels(routing.fallbackModels, fixedPrepared.model, inferenceReq, {
               modelIds: hard?.excludedModelIds ?? [],
@@ -300,9 +336,9 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
         if (fallbacks.length > 0) tracker.metadata["fallback"] = { models: fallbacks.map((m) => m.id), chain: [] };
         if (routing?.mode === "shadow") {
           tracker.metadata["routing"] = { decisionId: routing.decisionId, mode: routing.mode, strategy: routing.strategy };
-          deps.routing!.attachShadow(tracker, routingInput!, routing, fixedPrepared.model.id, session, () => chain);
+          router!.attachShadow(tracker, routingInput!, routing, fixedPrepared.model.id, session, () => chain);
         } else {
-          deps.routing?.attachFixed(tracker, () => chain);
+          router?.attachFixed(tracker, () => chain);
         }
       }
     } catch (err) {
@@ -313,9 +349,10 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
 
     // Automatic routing falls back by default; an explicit model only to the fallbacks the
     // client listed (already checked against the policy and the registry).
-    const fallbackEnabled = (routing?.mode === "intelligent" && deps.routing!.config.fallback.enabled) || attemptModels.length > 1;
+    const fallbackEnabled = (routing?.mode === "intelligent" && router!.config.fallback.enabled) || attemptModels.length > 1;
+    const routedNamed = routing?.mode === "routed";
     const prepareAttempt = (model: ModelConfig, index: number): PreparedInference =>
-      index === 0 && fixedPrepared ? fixedPrepared : deps.inference.prepareForModel(model, inferenceReq, tracker);
+      index === 0 && fixedPrepared ? fixedPrepared : deps.inference.prepareForModel(model, inferenceReq, tracker, cloud?.targetFor(model));
     const onFallback = (step: FallbackStep) => {
       const meta = tracker.metadata["routing"] as { cutOffModels?: string[] } | undefined;
       tracker.metadata["routing"] = {
@@ -350,8 +387,8 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
     // so it can be discarded in favour of the next ranked model (never changing max_tokens):
     // one cut off at the token limit, or one that wrote its tool call as text (R-54).
     // Not for an explicit model's opt-in fallback_models: those fall back on provider failures only.
-    const fallbackCfg = deps.routing?.config.fallback;
-    const replyFallback = routing?.mode === "intelligent" && fallbackEnabled && tracker.requestHadTools;
+    const fallbackCfg = router?.config.fallback;
+    const replyFallback = routing !== null && routingExecutes(routing.mode) && fallbackEnabled && tracker.requestHadTools;
     const onCutOff = replyFallback && fallbackCfg!.onTruncation;
     const onTextToolCall = replyFallback && fallbackCfg!.onTextToolCall;
     const textToolCallRejection = (discardedInputTokens: number | null, discardedOutputTokens: number | null): ResultRejection => ({
@@ -413,15 +450,16 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
           {
             signal: work,
             enabled: fallbackEnabled,
+            anyFailure: routedNamed,
             onFallback: (s) => (chain.push(s), onFallback(s)),
             ...(onCutOff || onTextToolCall ? { rejectResult: rejectCutOff } : {}),
           },
         );
         // A discarded reply served after all later attempts failed: report its own numbers.
         if (result.snap) tracker.restoreAttempt(result.snap);
-        if (plan && routing) deps.routing!.noteFallbackForHeaders(session, routing, plan, chain, result.p.model.id);
+        if (plan && routing) router!.noteFallbackForHeaders(session, routing, plan, chain, result.p.model.id);
         tracker.succeed(200);
-        void reply.headers(routyHeaders(request.id, result.p, routing, session));
+        void reply.headers(routyHeaders(request.id, result.p, routing, session, admission));
         const body = adapter.respond(result.res, parsed, { id, created, model: result.p.model.id });
         qcSubmit(result.p.model.id, contentText(result.res.choices[0]?.message.content));
         return body;
@@ -442,7 +480,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
     // R-40: on an agent turn that can still fall back, reasoning is held until the first
     // content or tool-call delta (bounded per turn), so a stall or a reasoning-only cut-off
     // before that point falls back instead of reaching the client as a failed stream.
-    const reasoningHoldMs = deps.routing?.config.fallback.reasoningHoldMs ?? 0;
+    const reasoningHoldMs = router?.config.fallback.reasoningHoldMs ?? 0;
     const holdReasoningFor = (i: number) => (fallbackEnabled && tracker.requestHadTools && reasoningHoldMs > 0 && i < attemptModels.length - 1 ? reasoningHoldMs : null);
     type StreamAttempt = HeldStream & { p: PreparedInference; ev: AsyncGenerator<NormalizedStreamEvent>; snap?: AttemptSnapshot };
     const rejectHeldCutOff = (r: StreamAttempt): ResultRejection | null => {
@@ -502,6 +540,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
         {
           signal: work,
           enabled: fallbackEnabled,
+          anyFailure: routedNamed,
           onFallback: (s) => (chain.push(s), onFallback(s)),
           ...(onCutOff || onTextToolCall ? { rejectResult: rejectHeldCutOff } : {}),
         },
@@ -513,7 +552,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       buffered = result.buffered;
       upstreamDone = result.done;
       pending = result.pending;
-      if (plan && routing) deps.routing!.noteFallbackForHeaders(session, routing, plan, chain, prepared.model.id);
+      if (plan && routing) router!.noteFallbackForHeaders(session, routing, plan, chain, prepared.model.id);
     } catch (err) {
       restoreFailedAttempt(err);
       const e = asRoutyError(err);
@@ -528,7 +567,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       ...(deps.shutdownSignal ? { signal: deps.shutdownSignal } : {}),
     });
     const encoder = adapter.stream(parsed, { id, created, model: prepared.model.id });
-    sse.open(routyHeaders(request.id, prepared, routing, session));
+    sse.open(routyHeaders(request.id, prepared, routing, session, admission));
     // Bytes are going to the client: from here a failure can only be reported in-band.
     tracker.metadata["stream"] = { outputStarted: true };
     try {

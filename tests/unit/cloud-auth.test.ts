@@ -241,10 +241,10 @@ describe("CloudKeyAuthenticator", () => {
   it("invalidates cached entries", async () => {
     const { auth, lookup } = setup();
     await auth.authenticate(VECTOR_KEY);
-    expect(auth.invalidate((p) => p?.projectId === ROW.project_id)).toBe(1);
+    expect([...auth.invalidate((p) => p?.projectId === ROW.project_id)]).toEqual([ROW.project_id]);
     await auth.authenticate(VECTOR_KEY);
     expect(lookup.calls).toHaveLength(2);
-    expect(auth.invalidate()).toBe(1);
+    expect(auth.invalidate().size).toBe(1);
   });
 
   it("has the exact C11.5 401 and logs no secret for a rejected key", () => {

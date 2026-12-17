@@ -128,7 +128,7 @@ export const routingDecisions = pgTable(
     id: bigserial("id", { mode: "number" }).primaryKey(),
     decisionId: text("decision_id").notNull(),
     requestId: text("request_id").notNull(),
-    mode: text("mode", { enum: ["fixed", "intelligent", "shadow"] }).notNull(),
+    mode: text("mode", { enum: ["fixed", "intelligent", "shadow", "routed"] }).notNull(),
     strategy: text("strategy").notNull(),
 
     requestedModel: text("requested_model"),
@@ -327,6 +327,8 @@ export const projectUsageDaily = pgTable(
     outputTokens: bigint("output_tokens", { mode: "number" }).notNull().default(0),
     cachedInputTokens: bigint("cached_input_tokens", { mode: "number" }).notNull().default(0),
     costUsd: numeric("cost_usd", { precision: 20, scale: 10 }).notNull().default("0"),
+    /** Of cost_usd, the part of requests over the daily limit: they have no row of their own (C12 overview). */
+    unanalysedCostUsd: numeric("unanalysed_cost_usd", { precision: 20, scale: 10 }).notNull().default("0"),
     proxiedRequests: bigint("proxied_requests", { mode: "number" }).notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.projectId, t.environmentId, t.day] })],
@@ -354,7 +356,8 @@ export const apiKeyUsageDaily = pgTable(
     requests: bigint("requests", { mode: "number" }).notNull().default(0),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true, mode: "date" }).notNull(),
   },
-  (t) => [primaryKey({ columns: [t.keyId, t.day] })],
+  // By project: C12 keys-usage and the project purge. It never changes, so upserts stay HOT.
+  (t) => [primaryKey({ columns: [t.keyId, t.day] }), index("api_key_usage_daily_project_idx").on(t.projectId)],
 );
 
 /** Projects whose telemetry must be deleted (C12 DELETE …/data); the retention job does it and sets done_at. */

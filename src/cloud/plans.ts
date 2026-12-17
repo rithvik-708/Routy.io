@@ -11,5 +11,8 @@ export const DEFAULT_DAILY_REQUEST_LIMIT: Readonly<Record<Plan, number | null>> 
   enterprise: null,
 };
 
+/** Days per-request telemetry is kept (contract C8, C14). */
+export const RETENTION_DAYS: Readonly<Record<Plan, number>> = { free: 7, pro: 90, enterprise: 365 };
+
 /** A project's effective daily limit: its own override, else the plan default. */
 export const effectiveDailyRequestLimit = (plan: Plan, override: number | null): number | null => override ?? DEFAULT_DAILY_REQUEST_LIMIT[plan];

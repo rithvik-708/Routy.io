@@ -93,6 +93,8 @@ export interface AnthropicNativeContent {
   tools?: Record<string, unknown>[];
   /** The request has document blocks: only a model with the `documents` capability on an Anthropic provider can serve it. */
   hasDocuments: boolean;
+  /** The request marks prompt-cache breakpoints (cache_control). */
+  usesPromptCache: boolean;
 }
 
 export interface NormalizedRequest {

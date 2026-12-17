@@ -1,0 +1,24 @@
+{
+  "contract_version": "1.0",
+  "gateway_version": "0.3.0",
+  "modes": [
+    "shadow",
+    "auto",
+    "passthrough"
+  ],
+  "providers": [
+    "openai",
+    "anthropic",
+    "google",
+    "groq",
+    "deepinfra",
+    "together",
+    "openrouter",
+    "nvidia-nim",
+    "custom"
+  ],
+  "features": {
+    "tags": true,
+    "quality_checks": false
+  }
+}

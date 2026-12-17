@@ -313,6 +313,24 @@ export const routingConfigSchema = z
       .strict()
       .prefault({}),
 
+    /** Routy Cloud only. */
+    cloud: z
+      .object({
+        /**
+         * Mode auto, a request that names a model: how much lower than the named model's another
+         * model's estimated quality may be (0-1 scale) and still be served in its place. 0 = not at all.
+         */
+        maxQualityDrop: z.number().min(0).max(1).default(0),
+        /**
+         * The same: only replace a named model when both qualities are measured (benchmark scores or
+         * live checks), not guessed from the models' tiers. Tiers give every "large" model one score,
+         * so without this every request for one goes to the cheapest "large" model.
+         */
+        requireMeasuredQuality: z.boolean().default(true),
+      })
+      .strict()
+      .prefault({}),
+
     safeDefaultModel: z.string().min(1).optional(),
     /** Bounds async routing work (strategy/predictor). Sync work is bounded by scan limits. */
     routingTimeoutMs: z.number().int().positive().default(250),

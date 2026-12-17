@@ -2,6 +2,8 @@
 
 This guide installs Routy and its Postgres on one Linux VM with Docker Compose, for real traffic. It assumes you are comfortable with a shell and Docker. Plan about 30–45 minutes.
 
+Self-hosting is a supported way to run Routy, alongside the hosted [Routy Cloud](../README.md#routy-cloud). Both are the same gateway; without `ROUTY_MODE` it runs self-hosted, and nothing in this guide depends on Routy Cloud.
+
 For a laptop trial, [BETA_TESTING.md](BETA_TESTING.md) is shorter. To learn what Routy stores and sends, read [DATA_HANDLING.md](DATA_HANDLING.md) first.
 
 ## 1. What you need

@@ -7,6 +7,7 @@ import { routingDecisions } from "../database/schema.js";
 import { BatchWriter } from "./batch-writer.js";
 import type { Logger } from "./logger.js";
 import type { BatchSettings } from "./telemetry.service.js";
+import { DropLogLimiter, tenantLog, tenantRow, type TenantIds } from "./tenant-ids.js";
 
 /**
  * One routing decision plus the outcome of the request it was made for.
@@ -80,6 +81,8 @@ export interface RoutingTelemetryRecord {
   sessionRequestNumber?: number | null;
   /** When the session was created: request numbers are only unique within one incarnation of an id. */
   sessionStartedAt?: Date | null;
+  /** Routy Cloud: the request's tenant. Absent in selfhosted mode. */
+  tenant?: TenantIds;
 
   createdAt: Date;
 }
@@ -119,6 +122,7 @@ export class PostgresRoutingTelemetrySink implements RoutingTelemetrySink {
   ) {
     this.writer = new BatchWriter({
       name: "routing_decisions",
+      projectOf: (row) => row.projectId ?? undefined,
       logger: opts.logger ?? pino({ level: "silent" }),
       ...opts.batch,
       write: async (rows) => {
@@ -187,6 +191,7 @@ export class PostgresRoutingTelemetrySink implements RoutingTelemetrySink {
       sessionStartedAt: r.sessionStartedAt ?? null,
       apiFormat: r.apiFormat ?? "chat_completions",
       createdAt: r.createdAt,
+      ...tenantRow(r.tenant),
     });
   }
 
@@ -199,7 +204,7 @@ export class PostgresRoutingTelemetrySink implements RoutingTelemetrySink {
 export class RoutingTelemetryService {
   private readonly pending = new Set<Promise<void>>();
   private droppedCount = 0;
-  private lastDropLog = 0;
+  private readonly dropLog = new DropLogLimiter();
 
   constructor(
     private readonly sink: RoutingTelemetrySink,
@@ -217,14 +222,12 @@ export class RoutingTelemetryService {
   }
 
   /** Track an async write (e.g. waiting for a shadow decision) so flush() covers it. */
-  track(work: Promise<RoutingTelemetryRecord | null>): void {
+  track(work: Promise<RoutingTelemetryRecord | null>, tenant?: TenantIds): void {
     if (this.pending.size >= this.maxPending) {
       this.droppedCount++;
       work.catch(() => {});
-      const now = Date.now();
-      if (now - this.lastDropLog >= 10_000) {
-        this.lastDropLog = now;
-        this.logger.warn({ sink: this.sink.name, pending: this.pending.size, droppedTotal: this.droppedCount }, "routing telemetry is not keeping up: decision dropped");
+      if (this.dropLog.due(tenant?.projectId)) {
+        this.logger.warn({ ...tenantLog(tenant), sink: this.sink.name, pending: this.pending.size, droppedTotal: this.droppedCount }, "routing telemetry is not keeping up: decision dropped");
       }
       return;
     }
@@ -240,6 +243,7 @@ export class RoutingTelemetryService {
       {
         requestId: r.requestId,
         decisionId: r.decisionId,
+        ...tenantLog(r.tenant),
         mode: r.mode,
         strategy: r.strategy,
         selectedModel: r.selectedModel,

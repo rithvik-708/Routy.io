@@ -1,5 +1,6 @@
 import type { ModelConfig } from "../models/model.types.js";
 import { estimateCost } from "../../pricing/cost-calculator.js";
+import type { TenantIds } from "../../observability/tenant-ids.js";
 import type { RequestTelemetry, TelemetryService } from "../../observability/telemetry.service.js";
 import { ProviderError, type RoutyError } from "../../utils/errors.js";
 import { UNAVAILABLE_USAGE, type FinishReason, type MessageContent, type TokenUsage } from "./inference.types.js";
@@ -57,6 +58,11 @@ export class InferenceTracker {
    * Persisted as metadata.stream.maxUpstreamGapMs, so the limits can be set from its tail.
    */
   maxUpstreamGapMs: number | null = null;
+  /** Routy Cloud: the request's tenant, and its x-routy-tag (set by the API layer). */
+  tenant: TenantIds | null = null;
+  tag: string | null = null;
+  /** Routy Cloud: false over the daily limit: the request is logged and counted, but no row is written. */
+  analysed = true;
 
   constructor(
     readonly requestId: string,
@@ -201,6 +207,8 @@ export class InferenceTracker {
           ? this.metadata
           : { ...this.metadata, stream: { ...(this.metadata["stream"] as object | undefined), maxUpstreamGapMs: this.maxUpstreamGapMs } },
       sessionId: this.sessionId,
+      ...(this.tenant ? { tenant: this.tenant, tag: this.tag } : {}),
+      ...(this.analysed ? {} : { analysed: false }),
       startedAt: this.startedAt,
       timestamp: new Date(),
     };

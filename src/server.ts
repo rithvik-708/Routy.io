@@ -9,6 +9,7 @@ import { createDatabase, type DatabaseHandle } from "./database/client.js";
 import { createLogger } from "./observability/logger.js";
 import { LogTelemetrySink, PostgresTelemetrySink, type TelemetrySink } from "./observability/telemetry.service.js";
 import { RoutingAnalyticsService } from "./analytics/routing-analytics.service.js";
+import { CloudAnalyticsService } from "./analytics/cloud-analytics.service.js";
 import { SessionAnalyticsService } from "./analytics/session-analytics.service.js";
 import { DisabledResearchPredictor, HttpResearchPredictor } from "./core/routing/prediction/research-model.adapter.js";
 import { loadQualityScoresFile } from "./core/routing/quality/quality-store.js";
@@ -22,12 +23,14 @@ import {
 import { PostgresRoutingStats } from "./observability/routing-stats.postgres.js";
 import { PostgresSessionStore } from "./core/sessions/session-store.postgres.js";
 import type { SessionStore } from "./core/sessions/session-store.js";
+import { CloudRetention } from "./cloud/cloud-retention.js";
 import { TelemetryRetention } from "./observability/telemetry-retention.js";
 import { SpendGuard } from "./core/limits/spend-guard.js";
 import { CloudKeyAuthenticator, PostgresKeyLookup } from "./cloud/key-authenticator.js";
 import { PostgresCredentialSource, TenantRuntime } from "./cloud/tenant-runtime.js";
 import { loadCatalogue, type Catalogue } from "./cloud/catalogue.js";
-import { ProxiedRequestCounter } from "./cloud/proxied-counter.js";
+import { UsageCounter } from "./cloud/usage-counter.js";
+import { ControlCaches, ControlListener } from "./cloud/control-notifications.js";
 import { runCloudStartupChecks } from "./cloud/startup-checks.js";
 import { randomBytes } from "node:crypto";
 
@@ -80,7 +83,7 @@ async function main() {
   }
 
   let db: DatabaseHandle | null = null;
-  let retention: TelemetryRetention | null = null;
+  let retention: TelemetryRetention | CloudRetention | null = null;
   let analyticsDb: DatabaseHandle | null = null;
   let sink: TelemetrySink;
   let routingSink: RoutingTelemetrySink;
@@ -127,12 +130,14 @@ async function main() {
     const batch = { maxBuffered: env.TELEMETRY_MAX_PENDING };
     sink = new PostgresTelemetrySink(db, { logger, batch });
     routingSink = new PostgresRoutingTelemetrySink(db, { logger, batch });
-    routingStats = new PostgresRoutingStats(analyticsDb, logger, routing.stats);
+    // Cloud mode computes statistics per project instead (below), never across tenants.
+    if (!cloud) routingStats = new PostgresRoutingStats(analyticsDb, logger, routing.stats);
     analytics = new RoutingAnalyticsService(analyticsDb);
     sessionStore = new PostgresSessionStore(db);
     qualityCheckSink = new PostgresQualityCheckSink(db);
     sessionAnalytics = new SessionAnalyticsService(analyticsDb);
-    retention = new TelemetryRetention(db, logger, { retentionDays: env.TELEMETRY_RETENTION_DAYS });
+    // Cloud: by plan, per project (TELEMETRY_RETENTION_DAYS is selfhosted only).
+    retention = cloud ? new CloudRetention(db, logger) : new TelemetryRetention(db, logger, { retentionDays: env.TELEMETRY_RETENTION_DAYS });
   } else {
     logger.warn("TELEMETRY_SINK=log: telemetry is written to logs only, not persisted");
     sink = new LogTelemetrySink(logger);
@@ -157,10 +162,12 @@ async function main() {
   const firstDataHoldMs = firstDataHoldMsFor(models, env.REQUEST_TIMEOUT_MS);
   /** Set when shutdown starts: the telemetry flush gets whatever is left of the deadline. */
   let shutdownStartedAt = 0;
-  const POOL_CLOSE_MARGIN_MS = 2_000;
+  const POOL_CLOSE_MARGIN_MS = cloud ? 1_000 : 2_000;
 
   let spendGuard: SpendGuard | undefined;
-  if (env.ROUTY_DAILY_SPEND_CAP_USD !== undefined) {
+  if (cloud && env.ROUTY_DAILY_SPEND_CAP_USD !== undefined) {
+    logger.info({ ignored: ["ROUTY_DAILY_SPEND_CAP_USD"] }, "cloud mode: ignoring the global spend cap; each environment has its own (environments.daily_spend_cap_usd)");
+  } else if (env.ROUTY_DAILY_SPEND_CAP_USD !== undefined) {
     spendGuard = new SpendGuard(env.ROUTY_DAILY_SPEND_CAP_USD);
     if (db) {
       // Seed with today's recorded spend so a restart does not reset the cap.
@@ -179,8 +186,31 @@ async function main() {
     logger.warn("ROUTY_PASSTHROUGH is on: no routing, shadow, fallback or sessions; every request uses the model it names");
   }
 
-  const proxiedCounter = cloud ? new ProxiedRequestCounter(db!.sql, logger, env.CLOUD_USAGE_FLUSH_MS) : null;
-  proxiedCounter?.start();
+  const usage = cloud ? new UsageCounter({ sql: db!.sql, logger, flushMs: env.CLOUD_USAGE_FLUSH_MS }) : null;
+  usage?.start();
+
+  const authenticator = cloud ? new CloudKeyAuthenticator({
+    lookup: new PostgresKeyLookup(db!.sql),
+    logger,
+    appUrl: env.ROUTY_DASHBOARD_URL!,
+    cacheMax: env.CLOUD_AUTH_CACHE_MAX,
+    positiveTtlMs: env.CLOUD_AUTH_CACHE_TTL_MS,
+    negativeTtlMs: env.CLOUD_AUTH_NEGATIVE_TTL_MS,
+  }) : null;
+  const tenants = cloud ? new TenantRuntime({
+    source: new PostgresCredentialSource(db!.sql),
+    catalogue: catalogue!,
+    keys: env.credentialKeys,
+    logger,
+    appUrl: env.ROUTY_DASHBOARD_URL!,
+    timeoutMs: env.REQUEST_TIMEOUT_MS,
+    queueTimeoutMs: env.PROVIDER_QUEUE_TIMEOUT_MS,
+    allowPrivateUpstreams: env.ROUTY_ALLOW_PRIVATE_UPSTREAMS,
+    credentialsTtlMs: env.CLOUD_CONFIG_CACHE_TTL_MS,
+    providerCacheMax: env.CLOUD_PROVIDER_CACHE_MAX,
+  }) : null;
+  // Dashboard changes (revoked keys, new credentials, modes, plans) reach the caches at once.
+  const controlListener = cloud ? new ControlListener({ url: env.DATABASE_URL!, notifier: db!.sql, caches: new ControlCaches(authenticator!, tenants!, logger), logger }) : null;
 
   const { app, abortInFlight } = await buildApp({
     logger,
@@ -189,29 +219,13 @@ async function main() {
     ...(cloud
       ? {
           cloud: true,
-          proxiedCounter: proxiedCounter!,
+          usage: usage!,
+          internalApi: { token: env.ROUTY_INTERNAL_TOKEN!, analytics: new CloudAnalyticsService(analyticsDb!) },
+          projectStats: (projectId: string) => new PostgresRoutingStats(analyticsDb!, logger, { ...routing.stats, projectId, onDemand: true }),
           cloudProxyTimeoutMs: env.REQUEST_TIMEOUT_MS,
           cloudDatabaseCheck: () => db!.ping(2_000),
-          authenticator: new CloudKeyAuthenticator({
-            lookup: new PostgresKeyLookup(db!.sql),
-            logger,
-            appUrl: env.ROUTY_DASHBOARD_URL!,
-            cacheMax: env.CLOUD_AUTH_CACHE_MAX,
-            positiveTtlMs: env.CLOUD_AUTH_CACHE_TTL_MS,
-            negativeTtlMs: env.CLOUD_AUTH_NEGATIVE_TTL_MS,
-          }),
-          tenants: new TenantRuntime({
-            source: new PostgresCredentialSource(db!.sql),
-            catalogue: catalogue!,
-            keys: env.credentialKeys,
-            logger,
-            appUrl: env.ROUTY_DASHBOARD_URL!,
-            timeoutMs: env.REQUEST_TIMEOUT_MS,
-            queueTimeoutMs: env.PROVIDER_QUEUE_TIMEOUT_MS,
-            allowPrivateUpstreams: env.ROUTY_ALLOW_PRIVATE_UPSTREAMS,
-            credentialsTtlMs: env.CLOUD_CONFIG_CACHE_TTL_MS,
-            providerCacheMax: env.CLOUD_PROVIDER_CACHE_MAX,
-          }),
+          authenticator: authenticator!,
+          tenants: tenants!,
         }
       : {}),
     providers,
@@ -263,6 +277,8 @@ async function main() {
     }, env.SHUTDOWN_TIMEOUT_MS);
     hard.unref();
     let code = 0;
+    // Written now and again on close: whatever happens during the drain, these counts are safe.
+    void usage?.flush();
     // app.close() first: the server stops accepting requests (new ones get 503) before the
     // drain timer can end anything, whatever the retention job is doing.
     const closing = app.close();
@@ -279,7 +295,7 @@ async function main() {
       }
     }
     clearTimeout(drain);
-    await Promise.allSettled([db?.close(), analyticsDb?.close()]);
+    await Promise.allSettled([db?.close(), analyticsDb?.close(), controlListener?.stop()]);
     await flushLogs();
     process.exit(code);
   };
@@ -288,6 +304,7 @@ async function main() {
   process.on("SIGINT", () => void shutdown("SIGINT"));
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
 
+  controlListener?.start();
   await app.listen({ host: env.HOST, port: env.PORT });
   retention?.start();
   logger.info(

@@ -1,6 +1,7 @@
 import { requiredCapabilities } from "../models/capabilities.js";
 import type { ModelRegistry } from "../models/model-registry.js";
-import type { ProviderHealthTracker } from "../providers/health-tracker.js";
+import type { ModelConfig } from "../models/model.types.js";
+import type { HealthView } from "../providers/health-tracker.js";
 import { generateCandidates } from "./candidates/candidate-generator.js";
 import { classifyTask } from "./classification/task-classifier.js";
 import { estimateComplexity } from "./complexity/complexity-estimator.js";
@@ -9,6 +10,7 @@ import { extractFeatures } from "./features/feature-extractor.js";
 import { classifyTaskPhase } from "./lifecycle/task-phase-classifier.js";
 import { applySessionAffinity } from "./session/session-affinity.js";
 import type { RoutingPredictor } from "./prediction/prediction.types.js";
+import { applyQualityGuard } from "./quality/quality-guard.js";
 import type { QualityStore } from "./quality/quality-store.js";
 import type { RoutingConfig } from "./routing.config.js";
 import {
@@ -33,8 +35,8 @@ import type { RoutingStatsSource } from "./stats/routing-stats.js";
 export interface RoutingEngineDeps {
   config: RoutingConfig;
   models: ModelRegistry;
-  providerHealth: ProviderHealthTracker;
-  modelHealth: ProviderHealthTracker;
+  providerHealth: HealthView;
+  modelHealth: HealthView;
   stats: RoutingStatsSource;
   quality: QualityStore;
   predictor: RoutingPredictor;
@@ -149,8 +151,14 @@ export class RoutingEngine {
    * `claimProbes`: the decision will be executed, so it may claim the single half-open
    * probe of a recovering model (the caller releases claims it does not use). Off for
    * evaluations that execute nothing (explain, shadow).
+   *
+   * `named`: the model the client asked for, when another may be served instead (mode routed). It
+   * is evaluated with the others, registered or not, and the quality guard compares them to it.
    */
-  async decide(request: RoutingRequest, opts: { mode: RoutingMode; strategy: string; decisionId: string; claimProbes?: boolean }): Promise<RoutingDecision> {
+  async decide(
+    request: RoutingRequest,
+    opts: { mode: RoutingMode; strategy: string; decisionId: string; claimProbes?: boolean; named?: ModelConfig },
+  ): Promise<RoutingDecision> {
     const t0 = performance.now();
     const strategy = this.strategies.get(opts.strategy);
     if (!strategy) throw new Error(`unknown routing strategy '${opts.strategy}'`);
@@ -159,7 +167,7 @@ export class RoutingEngine {
     const gen = generateCandidates({
       ...(opts.claimProbes ? { claimProbe: (id: string) => this.deps.modelHealth.claimProbe(id, probeTtl) } : {}),
       request: analyzed,
-      models: this.deps.models.listAll(),
+      models: opts.named ? [...this.deps.models.listAll().filter((m) => m.id !== opts.named!.id), opts.named] : this.deps.models.listAll(),
       isProviderAvailable: this.deps.isProviderAvailable,
       modelHealth: (id) => this.deps.modelHealth.get(id),
       providerHealth: (id) => this.deps.providerHealth.get(id),
@@ -181,7 +189,7 @@ export class RoutingEngine {
     analyzed: AnalyzedRoutingRequest,
     gen: ReturnType<typeof generateCandidates>,
     strategy: RoutingStrategy,
-    opts: { mode: RoutingMode; decisionId: string },
+    opts: { mode: RoutingMode; decisionId: string; named?: ModelConfig },
     t0: number,
   ): Promise<RoutingDecision> {
     if (gen.candidates.length === 0) throw new NoEligibleModelError(analyzed, gen.evaluations, elapsed(t0));
@@ -195,6 +203,16 @@ export class RoutingEngine {
       throw err;
     }
     if (selection.ranking.length === 0) throw new NoEligibleModelError(analyzed, gen.evaluations, elapsed(t0));
+
+    if (opts.named) {
+      // Before session affinity, so a session can only stay on a model the guard allows.
+      selection = applyQualityGuard(selection, gen.evaluations, {
+        modelId: opts.named.id,
+        maxQualityDrop: this.deps.config.cloud.maxQualityDrop,
+        requireMeasured: this.deps.config.cloud.requireMeasuredQuality,
+      });
+      if (selection.ranking.length === 0) throw new NoEligibleModelError(analyzed, gen.evaluations, elapsed(t0));
+    }
 
     // Phase 3: session affinity re-orders the ELIGIBLE ranking only (hard constraints already applied).
     let sessionOutcome;

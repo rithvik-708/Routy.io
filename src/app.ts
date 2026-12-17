@@ -3,10 +3,15 @@ import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 import { createAuthHook, StaticKeyAuthenticator, type Authenticator } from "./api/middleware/authentication.js";
 import { registerErrorHandling } from "./api/middleware/error-handler.js";
 import { notFoundRoute } from "./utils/errors.js";
+import { CloudInference } from "./cloud/cloud-inference.js";
+import { ProjectStats } from "./cloud/project-stats.js";
+import { TenantRouting } from "./cloud/tenant-routing.js";
 import type { TenantRuntime } from "./cloud/tenant-runtime.js";
-import type { ProxiedRequestCounter } from "./cloud/proxied-counter.js";
+import type { UsageCounter } from "./cloud/usage-counter.js";
+import { registerInternalRoutes } from "./api/routes/internal.js";
+import type { CloudAnalyticsService } from "./analytics/cloud-analytics.service.js";
 import { registerCloudModelsRoutes, registerCloudProxyRoute } from "./api/routes/cloud.js";
-import { genRequestId, REQUEST_ID_HEADER } from "./api/middleware/request-id.js";
+import { genCloudRequestId, genRequestId, REQUEST_ID_HEADER } from "./api/middleware/request-id.js";
 import { registerChatCompletionsRoute } from "./api/routes/chat-completions.js";
 import { registerAnthropicMessagesRoutes } from "./api/routes/anthropic-messages.js";
 import { registerResponsesRoutes } from "./api/routes/responses.js";
@@ -56,8 +61,12 @@ export interface AppOptions {
   cloud?: boolean;
   /** Routy Cloud: tenants' credentials and provider instances (required for cloud inference). */
   tenants?: TenantRuntime;
-  /** Routy Cloud: counts proxied /v1/* requests (flushed on close). */
-  proxiedCounter?: ProxiedRequestCounter;
+  /** Routy Cloud: daily usage, limits and spend caps (required with `tenants`; flushed on close). */
+  usage?: UsageCounter;
+  /** Routy Cloud: the dashboard's API under /internal/v1 (contract C12) and its token. */
+  internalApi?: { token: string; analytics: CloudAnalyticsService };
+  /** Routy Cloud: one project's routing statistics (Postgres in production). Default: kept in memory, per project. */
+  projectStats?: (projectId: string) => RoutingStatsSource;
   /** Routy Cloud: longest wait for a proxied request's response headers (REQUEST_TIMEOUT_MS). */
   cloudProxyTimeoutMs?: number;
   /** Routy Cloud: GET /health's database check (select 1 within 2 s). */
@@ -175,6 +184,9 @@ export function warnIfBalancedHasNoCostSignal(cfg: RoutingConfig, models: ModelR
   );
 }
 
+/** Routy Cloud: provider and model health entries remembered at most. */
+const CLOUD_HEALTH_TARGETS = 50_000;
+
 /** Days of quality_checks loaded into the quality store at startup. */
 const QUALITY_SEED_DAYS = 30;
 
@@ -216,13 +228,15 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   const app = Fastify({
     // pino.Logger and FastifyBaseLogger differ only in optional typing details.
     loggerInstance: opts.logger as unknown as FastifyBaseLogger,
-    genReqId: genRequestId,
+    genReqId: opts.cloud ? genCloudRequestId : genRequestId,
     bodyLimit: opts.bodyLimit ?? 20 * 1024 * 1024,
   });
 
-  const health = new ProviderHealthTracker();
+  // Cloud keys are per credential (and model names clients choose): bounded.
+  const maxTargets = opts.cloud ? CLOUD_HEALTH_TARGETS : Infinity;
+  const health = new ProviderHealthTracker(undefined, undefined, maxTargets);
   for (const id of opts.providers.ids()) health.register(id);
-  const modelHealth = new ProviderHealthTracker();
+  const modelHealth = new ProviderHealthTracker(undefined, undefined, maxTargets);
   const models = new ModelRegistry(opts.models, (providerId) => opts.providers.has(providerId));
   const telemetry = new TelemetryService(opts.telemetrySink, opts.logger, opts.telemetryMaxPending);
   const spendGuard = opts.spendGuard;
@@ -250,13 +264,13 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
       throw new ConfigError(`Model '${m.id}' has capabilities.documents, but its provider '${m.providerId}' is '${p.kind}': documents need a provider of kind "anthropic".`);
     }
   }
-  const routingStats =
-    opts.routingStats ??
+  const inMemoryStats = () =>
     new InMemoryRoutingStats(routingConfig.stats.inMemoryWindowSize, routingConfig.stats.windowHours, {
       recentWindowHours: routingConfig.stats.recentWindowHours,
       minRebuildMs: routingConfig.stats.inMemoryRebuildMs,
       minSamples: routingConfig.stats.minSamples,
     });
+  const routingStats = opts.routingStats ?? inMemoryStats();
   const quality = new QualityStore(opts.qualityScores ?? null, routingConfig.quality, routingConfig.models);
   const routingTelemetry = new RoutingTelemetryService(opts.routingTelemetrySink ?? new LogRoutingTelemetrySink(opts.logger), opts.logger, opts.telemetryMaxPending);
   const engine = new RoutingEngine({
@@ -274,6 +288,27 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
   const qualityChecker = await createQualityChecker(opts, routingConfig, models, quality, spendGuard);
   routingStats.start();
   sessions.start();
+
+  // Routy Cloud: the same engine per tenant, over its own models, keys, health and statistics.
+  let cloudInference: CloudInference | undefined;
+  let projectStats: ProjectStats | undefined;
+  if (opts.cloud && opts.tenants) {
+    if (!opts.usage) throw new Error("cloud mode needs a usage counter");
+    projectStats = new ProjectStats(opts.projectStats ?? inMemoryStats);
+    const tenantRouting = new TenantRouting({
+      config: routingConfig,
+      catalogue: opts.tenants.catalogue,
+      health,
+      modelHealth,
+      stats: projectStats,
+      qualityScores: opts.qualityScores ?? null,
+      predictor,
+      telemetry: routingTelemetry,
+      sessions,
+      logger: opts.logger,
+    });
+    cloudInference = new CloudInference({ tenants: opts.tenants, routing: tenantRouting, usage: opts.usage, killSwitch: (opts.passthrough ?? false) || !routingConfig.enabled });
+  }
 
   for (const m of models.listAll()) {
     if (!models.isServable(m)) {
@@ -310,14 +345,16 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     for (const path of ["/health/providers", "/v1/routing", "/v1/routing/*", "/v1/analytics", "/v1/analytics/*"]) app.all(path, notFound);
   }
 
+  if (opts.cloud && opts.tenants && opts.internalApi) await registerInternalRoutes(app, { ...opts.internalApi, catalogue: opts.tenants.catalogue });
+
   await app.register(async (v1) => {
     v1.addHook("preHandler", authenticate);
     if (opts.cloud && opts.tenants) {
       registerCloudModelsRoutes(v1, { tenants: opts.tenants, startedAt });
       // Its own plugin: it replaces the body parsers (bodies stream upstream unread).
-      const tenants = opts.tenants;
+      const { tenants, usage } = opts;
       await v1.register(async (proxy) =>
-        registerCloudProxyRoute(proxy, { tenants, timeoutMs: opts.cloudProxyTimeoutMs ?? 60_000, ...(opts.proxiedCounter ? { counter: opts.proxiedCounter } : {}) }),
+        registerCloudProxyRoute(proxy, { tenants, usage: usage!, timeoutMs: opts.cloudProxyTimeoutMs ?? 60_000 }),
       );
     } else {
       registerModelsRoutes(v1, { models, startedAt, autoModelIds: routingConfig.enabled ? routingConfig.autoModelIds : [] });
@@ -330,7 +367,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
       routing,
       ...(spendGuard ? { spendGuard } : {}),
       passthrough: opts.passthrough ?? false,
-      ...(opts.tenants ? { tenants: opts.tenants } : {}),
+      ...(cloudInference ? { cloud: cloudInference } : {}),
       shutdownSignal: shutdown.signal,
       ...(opts.firstDataHoldMs !== undefined ? { firstDataHoldMs: opts.firstDataHoldMs } : {}),
       ...(opts.clientStallMs !== undefined ? { clientStallMs: opts.clientStallMs } : {}),
@@ -360,11 +397,13 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     let timer: NodeJS.Timeout | undefined;
     const flushed = (async () => {
       qualityChecker?.stop();
+      // First: counts are what limits and caps are decided on.
+      await opts.usage?.stop();
       await routingStats.stop();
+      await projectStats?.stop();
       await telemetry.flush();
       await routingTelemetry.flush();
       await sessions.stop();
-      await opts.proxiedCounter?.stop();
     })();
     const timedOut = new Promise<"timeout">((resolve) => (timer = setTimeout(() => resolve("timeout"), flushMs)));
     const r = await Promise.race([flushed.then(() => "done" as const), timedOut]).finally(() => clearTimeout(timer));

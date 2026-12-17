@@ -1,0 +1,33 @@
+{
+  "project_id": "0b6f1f0e-3a57-4c1e-9d42-6a1f2b3c4d01",
+  "day": "2026-12-27",
+  "limit": 5000,
+  "requests": 5342,
+  "analysed_requests": 5021,
+  "unanalysed_requests": 321,
+  "blocked_requests": 0,
+  "cost_usd": 3.412,
+  "input_tokens": 1830010,
+  "output_tokens": 240007,
+  "state": "exceeded",
+  "warning_at": "2026-12-27T06:10:44.000Z",
+  "exceeded_at": "2026-12-27T09:02:13.000Z",
+  "blocked_at": null,
+  "resets_at": "2026-12-28T00:00:00.000Z",
+  "by_environment": [
+    {
+      "environment_id": "1c7a2e1f-4b68-4d2f-8e53-7b2a3c4d5e01",
+      "environment": "production",
+      "requests": 5321,
+      "unanalysed_requests": 321,
+      "cost_usd": 3.4
+    },
+    {
+      "environment_id": "1c7a2e1f-4b68-4d2f-8e53-7b2a3c4d5e03",
+      "environment": "development",
+      "requests": 21,
+      "unanalysed_requests": 0,
+      "cost_usd": 0.012
+    }
+  ]
+}

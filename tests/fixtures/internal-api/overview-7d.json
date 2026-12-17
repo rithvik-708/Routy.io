@@ -1,0 +1,159 @@
+{
+  "window": {
+    "from": "2026-12-21T00:00:00.000Z",
+    "to": "2026-12-27T10:30:00.000Z",
+    "bucket": "day"
+  },
+  "totals": {
+    "requests": 8,
+    "errors": 2,
+    "input_tokens": 8810,
+    "output_tokens": 1817,
+    "cached_input_tokens": 1024,
+    "cost_usd": 0.034459,
+    "unpriced_requests": 1,
+    "p50_latency_ms": 770,
+    "p95_latency_ms": 20235
+  },
+  "series": [
+    {
+      "t": "2026-12-21T00:00:00.000Z",
+      "requests": 0,
+      "errors": 0,
+      "cost_usd": 0
+    },
+    {
+      "t": "2026-12-22T00:00:00.000Z",
+      "requests": 0,
+      "errors": 0,
+      "cost_usd": 0
+    },
+    {
+      "t": "2026-12-23T00:00:00.000Z",
+      "requests": 1,
+      "errors": 0,
+      "cost_usd": 0.01
+    },
+    {
+      "t": "2026-12-24T00:00:00.000Z",
+      "requests": 0,
+      "errors": 0,
+      "cost_usd": 0
+    },
+    {
+      "t": "2026-12-25T00:00:00.000Z",
+      "requests": 0,
+      "errors": 0,
+      "cost_usd": 0
+    },
+    {
+      "t": "2026-12-26T00:00:00.000Z",
+      "requests": 1,
+      "errors": 0,
+      "cost_usd": 0.006
+    },
+    {
+      "t": "2026-12-27T00:00:00.000Z",
+      "requests": 6,
+      "errors": 2,
+      "cost_usd": 0.018459
+    }
+  ],
+  "by_model": [
+    {
+      "model": "gpt-4o",
+      "provider": "openai",
+      "requests": 4,
+      "input_tokens": 7200,
+      "output_tokens": 1600,
+      "cached_input_tokens": 1024,
+      "cost_usd": 0.0328,
+      "priced": true,
+      "p50_latency_ms": 1800,
+      "error_rate": 0.25
+    },
+    {
+      "model": "claude-haiku-4-5",
+      "provider": "anthropic",
+      "requests": 1,
+      "input_tokens": 900,
+      "output_tokens": 120,
+      "cached_input_tokens": 0,
+      "cost_usd": 0.0015,
+      "priced": true,
+      "p50_latency_ms": 640,
+      "error_rate": 0
+    },
+    {
+      "model": "gpt-4o-mini",
+      "provider": "openai",
+      "requests": 1,
+      "input_tokens": 700,
+      "output_tokens": 90,
+      "cached_input_tokens": 0,
+      "cost_usd": 0.000159,
+      "priced": true,
+      "p50_latency_ms": 480,
+      "error_rate": 0
+    },
+    {
+      "model": "fake/any-model",
+      "provider": "fake",
+      "requests": 1,
+      "input_tokens": 10,
+      "output_tokens": 7,
+      "cached_input_tokens": 0,
+      "cost_usd": 0,
+      "priced": false,
+      "p50_latency_ms": 35,
+      "error_rate": 0
+    }
+  ],
+  "by_tag": [
+    {
+      "tag": "support-bot",
+      "requests": 2,
+      "cost_usd": 0.0228
+    },
+    {
+      "tag": "search",
+      "requests": 1,
+      "cost_usd": 0.01
+    },
+    {
+      "tag": "smoke",
+      "requests": 1,
+      "cost_usd": 0
+    },
+    {
+      "tag": null,
+      "requests": 4,
+      "cost_usd": 0.001659
+    }
+  ],
+  "shadow": {
+    "decisions": 5,
+    "would_switch": 3,
+    "estimated_saving_usd": 0.02512,
+    "estimated_saving_pct": 0.732362,
+    "basis": "estimate",
+    "top_moves": [
+      {
+        "from": "gpt-4o",
+        "to": "gpt-4o-mini",
+        "requests": 3,
+        "estimated_saving_usd": 0.02512
+      }
+    ]
+  },
+  "routing": {
+    "routed_requests": 1,
+    "served_other_model": 0,
+    "fallbacks": 1,
+    "saving_usd": 0,
+    "basis": "measured"
+  },
+  "unanalysed_requests": 321,
+  "unanalysed_cost_usd": 0.2,
+  "proxied_requests": 16
+}

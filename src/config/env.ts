@@ -227,12 +227,15 @@ export const CLOUD_ROUTING_CONFIG_PATH = "config/routing.cloud.json";
 
 /**
  * Defaults that differ in cloud mode, applied only to variables the operator left unset
- * (contract C4.1 connection budget: 5 request-path + 1 analytics connections per instance).
+ * (contract C4.1 connection budget: 5 request-path + 1 analytics connections per instance;
+ * Cloud Run sends SIGKILL 10 s after SIGTERM).
  */
 const CLOUD_DEFAULTS: Readonly<Record<string, string>> = {
   DATABASE_POOL_MAX: "5",
   DATABASE_ANALYTICS_POOL_MAX: "1",
   ROUTING_CONFIG_PATH: CLOUD_ROUTING_CONFIG_PATH,
+  SHUTDOWN_DRAIN_MS: "6000",
+  SHUTDOWN_TIMEOUT_MS: "9500",
 };
 
 /** Set in the environment but ignored in cloud mode (one info line each group at startup). */

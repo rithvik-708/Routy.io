@@ -1,0 +1,2 @@
+ALTER TABLE "project_usage_daily" ADD COLUMN "unanalysed_cost_usd" numeric(20, 10) DEFAULT '0' NOT NULL;--> statement-breakpoint
+CREATE INDEX "api_key_usage_daily_project_idx" ON "api_key_usage_daily" USING btree ("project_id");

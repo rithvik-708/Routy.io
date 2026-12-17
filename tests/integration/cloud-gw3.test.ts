@@ -8,9 +8,12 @@ import { Catalogue, catalogueEntrySchema, type CatalogueEntry } from "../../src/
 import { encryptCredential } from "../../src/cloud/credential-crypto.js";
 import { CloudKeyAuthenticator, type KeyLookup, type KeyRow } from "../../src/cloud/key-authenticator.js";
 import { generateApiKey, sha256Hex } from "../../src/cloud/keys.js";
-import { ProxiedRequestCounter } from "../../src/cloud/proxied-counter.js";
 import { TenantRuntime, type CredentialRow, type CredentialSource } from "../../src/cloud/tenant-runtime.js";
 import { PriceSheet, type PriceSheetEntry } from "../../src/config/price-sheet.js";
+import { CLOUD_ROUTING_CONFIG_PATH } from "../../src/config/env.js";
+import { loadRoutingConfigFile } from "../../src/core/routing/routing.config.js";
+import { stubSql } from "../helpers/cloud-app.js";
+import { UsageCounter } from "../../src/cloud/usage-counter.js";
 import { ProviderRegistry } from "../../src/core/providers/provider-registry.js";
 import { InMemoryTelemetrySink } from "../../src/observability/telemetry.service.js";
 
@@ -152,8 +155,6 @@ function startProviders(): Promise<Server> {
 let providers: Server;
 let routy: RoutyApp;
 let dbUp = true;
-const sqlCalls: unknown[][] = [];
-let counter: ProxiedRequestCounter;
 const lines: string[] = [];
 let pro: Tenant, free: Tenant, passthrough: Tenant, customOnly: Tenant, none: Tenant;
 
@@ -175,12 +176,6 @@ beforeAll(async () => {
     return fetch(url, init);
   };
   const logger = pino({ level: "info" }, { write: (s: string) => void lines.push(s) });
-  // A stand-in for postgres.js's tagged template: records the parameters of each write.
-  const sql = ((_strings: TemplateStringsArray, ...values: unknown[]) => {
-    sqlCalls.push(values);
-    return Promise.resolve([]);
-  }) as never;
-  counter = new ProxiedRequestCounter(sql, logger, 60_000);
   routy = await buildApp({
     logger,
     routyApiKey: "unused-static-key-unused-static-key",
@@ -199,12 +194,13 @@ beforeAll(async () => {
       providerCacheMax: 100,
       fetchImpl: rewrite,
     }),
-    proxiedCounter: counter,
     cloudProxyTimeoutMs: 5_000,
     cloudDatabaseCheck: async () => dbUp,
+    usage: new UsageCounter({ sql: stubSql(), logger, flushMs: 60_000 }),
     providers: new ProviderRegistry(),
     models: [],
     telemetrySink: new InMemoryTelemetrySink(),
+    routing: loadRoutingConfigFile(CLOUD_ROUTING_CONFIG_PATH),
   });
 });
 afterAll(async () => {
@@ -389,26 +385,5 @@ describe("cloud /v1/* proxy: proxied, not analysed (C11.2)", () => {
       expect((await routy.app.inject({ method: "GET", url, headers: auth(pro) })).statusCode, url).toBe(404);
     }
     expect(received).toEqual([]);
-  });
-
-  it("counts proxied requests per project, environment and day, and writes them in one batch", async () => {
-    await counter.flush();
-    sqlCalls.length = 0;
-    for (let i = 0; i < 3; i++) await routy.app.inject({ method: "POST", url: "/v1/embeddings", headers: { ...auth(pro), "content-type": "application/json" }, payload: { input: "x" } });
-    await routy.app.inject({ method: "POST", url: "/v1/embeddings", headers: { ...auth(free), "content-type": "application/json" }, payload: { input: "x" } });
-    await chat(pro, "gpt-4o"); // an analysed request is not a proxied one
-    expect(counter.pending).toBe(2);
-    await counter.flush();
-    expect(counter.pending).toBe(0);
-    expect(sqlCalls).toHaveLength(1);
-    const [projects, environments, days, counts] = sqlCalls[0] as [string[], string[], string[], number[]];
-    const today = new Date().toISOString().slice(0, 10);
-    const rows = projects.map((p, i) => [p, environments[i], days[i], counts[i]]);
-    expect(rows).toEqual(
-      expect.arrayContaining([
-        [pro.row.project_id, pro.row.environment_id, today, 3],
-        [free.row.project_id, free.row.environment_id, today, 1],
-      ]),
-    );
   });
 });

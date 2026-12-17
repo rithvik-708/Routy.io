@@ -1,5 +1,5 @@
 import type { IncomingMessage } from "node:http";
-import { acceptOrCreateRequestId } from "../../utils/ids.js";
+import { acceptOrCreateRequestId, newRequestId } from "../../utils/ids.js";
 
 export const REQUEST_ID_HEADER = "x-request-id";
 
@@ -10,3 +10,10 @@ export const REQUEST_ID_HEADER = "x-request-id";
 export function genRequestId(req: IncomingMessage): string {
   return acceptOrCreateRequestId(req.headers[REQUEST_ID_HEADER]);
 }
+
+/**
+ * Routy Cloud: always minted here (contract C11.4). Request ids are unique across tenants in
+ * telemetry, so a client-sent X-Request-Id is ignored: one tenant can never collide with
+ * another's rows.
+ */
+export const genCloudRequestId = (): string => newRequestId();
