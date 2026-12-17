@@ -392,7 +392,20 @@ Each environment has a mode, set in the dashboard:
 | Mode | A model you name | `auto` |
 |---|---|---|
 | Shadow (default) | Served as named. Routy also records what it would have picked | Routed (Pro, Enterprise) |
+| Routing (Pro, Enterprise) | May be served by a cheaper model of yours (below) | Routed |
 | Passthrough | Served as named, with no routing, shadow or sessions | `400 routing_disabled` |
+
+In **Routing** mode, another model replaces the one you named only if all of this holds:
+
+- it is served by one of your own saved keys and supports what the request uses (tools, streaming, JSON, images,
+  documents, and Anthropic's prompt caching when the request marks it);
+- its quality is measured, and at least as high as the named model's;
+- it costs less for this request.
+
+Otherwise the model you named is served. If the other model fails before its answer starts, the one you named
+answers instead. `x-routy-model` and the response's `model` say which one answered, and `x-routy-routing-mode` is
+`routed`. To keep one request on its model, send `"routing": {"mode": "fixed"}`. On the Free plan this mode behaves
+as Shadow.
 
 The environment also sets the routing strategy, so `routing.strategy`, constraints, `session_affinity` and
 `fallback_models` in the request are refused with `400 invalid_routing_control`. In passthrough the `routing`

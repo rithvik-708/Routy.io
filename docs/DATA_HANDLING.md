@@ -94,7 +94,7 @@ Here your requests go through **our** servers, with the provider keys you save i
 
 | Destination | What | When |
 |---|---|---|
-| The provider whose key you saved | The full request, with your key | Every request. Model `auto` and its fallbacks use only your own providers |
+| The provider whose key you saved | The full request, with your key | Every request. Routing only ever chooses among providers whose key you saved |
 | Routy's database (Supabase Postgres, Mumbai) | Metadata only (below) | Every analysed request |
 | Routy's logs (Google Cloud Logging) | Request lines: ids, model, status, tokens, latency, cost. No content, no keys | Every request |
 
