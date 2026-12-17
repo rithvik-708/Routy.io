@@ -94,7 +94,7 @@ export class CloudInference {
       mode,
       target,
       routing: mode === "passthrough" ? null : routing.serviceFor(ctx),
-      overrides: { strategy: principal.strategy, explicitModelMode: "shadow" },
+      overrides: { strategy: principal.strategy, explicitModelMode: mode === "auto" ? "route" : "shadow" },
       targetFor: (m) => tenants.targetFor(ctx, m),
       sessionRef: (ref) => ({ ...ref, id: `${principal.environmentId}:${ref.id}`, clientId: ref.id, tenant }),
     };

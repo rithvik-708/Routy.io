@@ -7,10 +7,10 @@ import { AUTO_MODEL_IDS } from "./resolve-model.js";
 export type EnvironmentMode = CloudPrincipal["mode"];
 
 /**
- * Routing of explicit models (mode `auto`, contract C9) ships with GW-9. Until then an
+ * Whether this gateway routes explicit models (mode `auto`, contract C9). Without it an
  * environment set to `auto` behaves as `shadow`, and the capabilities endpoint leaves it out.
  */
-export const EXPLICIT_ROUTING_SHIPPED = false;
+export const EXPLICIT_ROUTING_SHIPPED = true;
 
 export interface EffectiveModeInput {
   plan: Plan;
@@ -23,8 +23,7 @@ export interface EffectiveModeInput {
 
 /**
  * The mode a request runs in (C8, C9): the kill switch beats everything; `auto` is `shadow` on
- * the Free plan (the dashboard leaves the setting alone, so routing returns with the plan) and
- * while explicit routing has not shipped.
+ * the Free plan (the dashboard leaves the setting alone, so routing returns with the plan).
  */
 export function effectiveMode(i: EffectiveModeInput): EnvironmentMode {
   if (i.killSwitch) return "passthrough";

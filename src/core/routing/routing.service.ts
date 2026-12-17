@@ -16,6 +16,7 @@ import type { ModelConfig } from "../models/model.types.js";
 import { clipReasons } from "./decision/decision-builder.js";
 import type { FallbackStep } from "./reliability/routing-fallback.js";
 import { NoEligibleModelError, StrategyUnavailableError, type RoutingEngine } from "./routing.engine.js";
+import { routingExecutes } from "./routing.types.js";
 
 /** routing_decisions.routing_error for a decision that executed nothing. */
 const refusalCode = (err: NoEligibleModelError) => (err instanceof StrategyUnavailableError ? "strategy_unavailable" : "no_eligible_model");
@@ -41,6 +42,8 @@ export interface RoutingInput {
   apiFormat?: "chat_completions" | "responses" | "messages";
   /** Anthropic document blocks in the request (#136). */
   requiresDocuments?: boolean;
+  /** Anthropic cache_control markers in the request: only the native Anthropic provider honours them. */
+  usesPromptCache?: boolean;
   /** Routy Cloud: whose request this is (telemetry columns). */
   tenant?: TenantIds;
   /** Routy Cloud, over the daily limit: route as usual, but write no decision row. */
@@ -50,7 +53,8 @@ export interface RoutingInput {
 /** Routy Cloud: the environment's settings, which replace the routing config's for this request. */
 export interface RoutingOverrides {
   strategy: string;
-  explicitModelMode: "fixed" | "shadow";
+  /** route: a request naming a model may be served by a cheaper one that passes the quality guard. */
+  explicitModelMode: "fixed" | "shadow" | "route";
 }
 
 export interface ResolvedRouting {
@@ -156,7 +160,7 @@ export class RoutingService {
       rs.reason = "session subsystem not configured";
       return rs;
     }
-    const auto = resolved.mode === "intelligent";
+    const auto = routingExecutes(resolved.mode);
     const c = input.controls;
     const constraintNames = c
       ? (["maxCostUsd", "maxLatencyMs", "minQualityScore", "preferredProviders", "excludedProviders", "excludedModels"] as const).filter((k) => c[k] !== undefined)
@@ -264,10 +268,12 @@ export class RoutingService {
         mode = "shadow";
       } else if (cfg.enabled && explicitModelMode === "shadow" && c?.mode !== "fixed") {
         mode = sampleFraction(input.requestId) < cfg.shadowSampleRate ? "shadow" : "fixed";
+      } else if (cfg.enabled && explicitModelMode === "route" && c?.mode !== "fixed") {
+        mode = "routed";
       } else {
         mode = "fixed";
       }
-      const routingCanApply = c?.mode === "shadow" || (cfg.enabled && explicitModelMode === "shadow" && c?.mode !== "fixed");
+      const routingCanApply = c?.mode === "shadow" || (cfg.enabled && explicitModelMode !== "fixed" && c?.mode !== "fixed");
       if ((hasConstraints || c?.strategy) && !routingCanApply) {
         throw invalidRoutingControl(
           `Routing strategy and constraints apply only to model '${cfg.autoModelIds[0]}' (or routing.mode 'shadow'); '${input.model}' is used as requested.`,
@@ -296,7 +302,7 @@ export class RoutingService {
       }
       if (!cfg.policy.allowClientAffinity) throw invalidRoutingControl("Clients may not set session affinity on this gateway.", "routing.session_affinity");
       affinity = c.sessionAffinity;
-    } else if (auto) {
+    } else if (routingExecutes(mode)) {
       const chat = (input.tools?.length ?? 0) === 0;
       affinity = chat && cfg.session.chatDefaultAffinity ? cfg.session.chatDefaultAffinity : cfg.session.defaultAffinity;
     }
@@ -362,7 +368,8 @@ export class RoutingService {
       ...(input.toolChoice !== undefined ? { toolChoice: input.toolChoice } : {}),
       ...(input.responseFormat ? { responseFormat: input.responseFormat } : {}),
       ...(input.maxTokens !== undefined ? { maxTokens: input.maxTokens } : {}),
-      ...(input.requiresDocuments ? { requiresDocuments: true } : {}),
+      // Replacing a named model must not silently lose its prompt caching: stay on a provider that has it.
+      ...(input.requiresDocuments || (resolved.mode === "routed" && input.usesPromptCache) ? { requiresDocuments: true } : {}),
       constraints: resolved.constraints,
     };
   }
@@ -372,14 +379,28 @@ export class RoutingService {
    * default model and are recorded; "no eligible model" is a client-visible error.
    */
   async planIntelligent(input: RoutingInput, resolved: ResolvedRouting, session?: RequestSession | null): Promise<IntelligentPlan> {
-    const lease = session?.lease;
-    const mgr = this.deps.sessions;
-    if (!lease || !mgr) return this.planIntelligentInner(input, resolved, session ?? null);
-    // Serialize the session-dependent part per session: context -> decide -> commit.
-    return mgr.withLock(lease.ref.id, () => this.planIntelligentInner(input, resolved, session!));
+    return this.plan(input, resolved, session ?? null);
   }
 
-  private async planIntelligentInner(input: RoutingInput, resolved: ResolvedRouting, session: RequestSession | null): Promise<IntelligentPlan> {
+  /**
+   * Routed mode: the client named a model, and another one is served only if it passes the
+   * quality guard. `models` is then [that model, the named one]: whatever goes wrong before a
+   * response goes back to the named model. Never throws: without a usable decision the named
+   * model is served, as if there were no routing.
+   */
+  async planRouted(input: RoutingInput, resolved: ResolvedRouting, named: ModelConfig, session?: RequestSession | null): Promise<IntelligentPlan> {
+    return this.plan(input, resolved, session ?? null, named);
+  }
+
+  private plan(input: RoutingInput, resolved: ResolvedRouting, session: RequestSession | null, named?: ModelConfig): Promise<IntelligentPlan> {
+    const lease = session?.lease;
+    const mgr = this.deps.sessions;
+    if (!lease || !mgr) return this.planInner(input, resolved, session, named);
+    // Serialize the session-dependent part per session: context -> decide -> commit.
+    return mgr.withLock(lease.ref.id, () => this.planInner(input, resolved, session, named));
+  }
+
+  private async planInner(input: RoutingInput, resolved: ResolvedRouting, session: RequestSession | null, named?: ModelConfig): Promise<IntelligentPlan> {
     const decisionId = resolved.decisionId!;
     const maxModels = 1 + (this.config.fallback.enabled ? this.config.fallback.maxAttempts : 0);
     const lease = session?.lease ?? null;
@@ -387,10 +408,11 @@ export class RoutingService {
     if (session) session.context = ctx;
     try {
       const decision = await this.deps.engine.decide(this.toRoutingRequest(input, resolved, ctx), {
-        mode: "intelligent",
+        mode: resolved.mode,
         strategy: resolved.strategy,
         decisionId,
         claimProbes: true,
+        ...(named ? { named } : {}),
       });
       if (session && decision.taskPhase) session.phase = decision.taskPhase.phase;
       if (session) session.category = decision.taskCategory;
@@ -414,18 +436,27 @@ export class RoutingService {
           });
         }
       }
-      const models = decision.ranking
-        .flatMap((id) => {
-          const m = this.deps.models.find(id);
-          return m ? [m] : [];
-        })
-        .slice(0, maxModels);
+      const ranked = decision.ranking.flatMap((id) => {
+        const m = id === named?.id ? named : this.deps.models.find(id);
+        return m ? [m] : [];
+      });
+      const models = !named ? ranked.slice(0, maxModels) : ranked[0]?.id === named.id ? [named] : [...ranked.slice(0, 1), named];
       // A probe claimed for a recovering model this request will not try goes back.
       for (const id of decision.probeClaims ?? []) {
         if (!models.some((m) => m.id === id)) this.deps.engine.releaseProbe(id);
       }
       return { decision, models, routingError: null };
     } catch (err) {
+      if (named) {
+        // The session keeps its state: this turn says nothing about its preferred model.
+        if (session) {
+          session.action = "no_affinity";
+          session.reason = `no routing decision: served the named model ${named.id}`;
+        }
+        const refused = err instanceof NoEligibleModelError;
+        if (!refused) this.deps.logger.warn({ err, requestId: input.requestId, decisionId }, "routing engine failed; serving the named model");
+        return { decision: null, models: [named], routingError: refused ? refusalCode(err) : `${(err as Error).name}: ${(err as Error).message}`.slice(0, 300) };
+      }
       if (err instanceof NoEligibleModelError) {
         const routyErr = this.refusalError(err);
         this.recordNotExecuted(input, resolved, err, routyErr, session);
@@ -519,6 +550,8 @@ export class RoutingService {
     plan: IntelligentPlan,
     chain: () => FallbackStep[],
     session?: RequestSession | null,
+    /** Routed mode: the model the client named. */
+    named?: ModelConfig,
   ): void {
     tracker.onFinish((t) => {
       this.observe(t, plan.decision?.taskCategory);
@@ -540,6 +573,7 @@ export class RoutingService {
             decision: plan.decision,
             executedModel: t.resolvedModel,
             routingError: plan.routingError,
+            ...(named ? { named } : {}),
             fallbackChain: steps,
             outcome: t,
             session: session ?? null,
@@ -728,6 +762,8 @@ export class RoutingService {
     executedModel: string | null;
     /** Shadow mode: the model the client chose, which routing is compared against (default: executedModel). */
     shadowBaselineModel?: string;
+    /** Routed mode: the model the client named, which the served one is compared against. */
+    named?: ModelConfig;
     routingError: string | null;
     fallbackChain: FallbackStep[];
     outcome: RequestTelemetry | null;
@@ -770,6 +806,12 @@ export class RoutingService {
       }
     }
     const t = o.outcome;
+    if (o.named && o.executedModel) {
+      // Measured: the served call's own tokens, at its price minus at the named model's (negative = saved).
+      shadowAgreement = o.executedModel === o.named.id;
+      costDelta = shadowAgreement ? 0 : measuredShadowDelta(t?.usage, t?.pricingSnapshot, o.named.pricing);
+      if (costDelta !== null) costDeltaSource = "measured";
+    }
     return {
       decisionId: o.resolved.decisionId!,
       requestId: o.input.requestId,

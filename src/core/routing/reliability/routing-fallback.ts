@@ -82,6 +82,12 @@ export async function executeWithFallback<T>(
     enabled: boolean;
     onFallback?: (step: FallbackStep) => void;
     /**
+     * Routing replaced the model the client named, which is the last one here: any provider
+     * failure goes back to it, also one isFallbackEligible excludes (the provider refusing the
+     * request may be about the model that was never asked for).
+     */
+    anyFailure?: boolean;
+    /**
      * Checks a completed result before it is committed. A rejection discards it and tries
      * the next model, when fallback is enabled, another model is left and the client is
      * still connected; otherwise the result is served as is. If every later attempt
@@ -104,7 +110,7 @@ export async function executeWithFallback<T>(
       result = await attempt(model, i);
     } catch (err) {
       const next = models[i + 1];
-      if (!opts.enabled || !next || opts.signal.aborted || !isFallbackEligible(err, model, next)) {
+      if (!opts.enabled || !next || opts.signal.aborted || !(err instanceof ProviderError) || !(opts.anyFailure ? err.kind !== "cancelled" : isFallbackEligible(err, model, next))) {
         if (rejected && !opts.signal.aborted) return { ...rejected, chain };
         throw err;
       }

@@ -326,5 +326,11 @@ export function toAnthropicNativeContent(req: Pick<AnthropicMessagesRequest, "sy
     messages,
     ...(req.tools?.length ? { tools: req.tools.map(({ type: _type, ...t }) => t as Record<string, unknown>) } : {}),
     hasDocuments,
+    usesPromptCache: hasCacheControl(req.system) || hasCacheControl(req.tools) || messages.some((m) => hasCacheControl(m.content)),
   };
+}
+
+/** cache_control on any of these blocks (or on a block inside a tool result). */
+function hasCacheControl(blocks: unknown): boolean {
+  return Array.isArray(blocks) && blocks.some((b: { cache_control?: unknown; content?: unknown } | null) => (b?.cache_control !== undefined && b.cache_control !== null) || hasCacheControl(b?.content));
 }

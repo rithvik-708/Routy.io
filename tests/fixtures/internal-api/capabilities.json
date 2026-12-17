@@ -1,8 +1,9 @@
 {
   "contract_version": "1.0",
-  "gateway_version": "0.2.0",
+  "gateway_version": "0.3.0",
   "modes": [
     "shadow",
+    "auto",
     "passthrough"
   ],
   "providers": [

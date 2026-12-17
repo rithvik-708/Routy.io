@@ -4,7 +4,7 @@ import { PROVIDER_PRESETS } from "./provider-presets.js";
 /** The shared contract this gateway implements (docs/CLOUD_CONTRACT.md, changed only through C18). */
 export const CONTRACT_VERSION = "1.0";
 /** What the dashboard sees as the gateway's version; bumped when its capabilities change. */
-export const CLOUD_GATEWAY_VERSION = "0.2.0";
+export const CLOUD_GATEWAY_VERSION = "0.3.0";
 
 /** C12 #1: what this gateway can do, so the dashboard offers only that. */
 export const capabilities = () => ({

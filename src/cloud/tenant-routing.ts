@@ -73,7 +73,14 @@ export class TenantRouting {
     const { health, modelHealth, predictor, telemetry, sessions, logger } = this.opts;
     const bySlug = new Map(ctx.credentials.map((c) => [c.slug, c]));
     const models = this.candidates(ctx.credentials);
-    const modelKeys = new Map(models.map((m) => [m.id, modelHealthKey(bySlug.get(m.providerId)!.id, m.providerModelId)]));
+    // Every catalogue model the tenant can call, not only candidates: a named model is evaluated too.
+    const byProvider = new Map<string, TenantCredential>(ctx.credentials.map((c) => [c.provider, c]));
+    const modelKeys = new Map(
+      this.opts.catalogue.enabled().flatMap((e) => {
+        const c = byProvider.get(e.provider);
+        return c ? [[e.id, modelHealthKey(c.id, e.providerModelId)] as const] : [];
+      }),
+    );
     // A key the provider just rejected, or one that can't be decrypted, isn't picked.
     const isUsable = (slug: string) => {
       const c = bySlug.get(slug);

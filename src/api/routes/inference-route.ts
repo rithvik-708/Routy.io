@@ -9,7 +9,7 @@ import type { ModelConfig } from "../../core/models/model.types.js";
 import { executeWithFallback, type FallbackStep, type ResultRejection } from "../../core/routing/reliability/routing-fallback.js";
 import type { IntelligentPlan, RequestSession, ResolvedRouting, RoutingInput, RoutingService } from "../../core/routing/routing.service.js";
 import { resolveSessionRef } from "../../core/sessions/session-id.js";
-import type { ClientRoutingControls } from "../../core/routing/routing.types.js";
+import { routingExecutes, type ClientRoutingControls } from "../../core/routing/routing.types.js";
 import { SseWriter } from "../../core/streaming/sse.js";
 import type { TelemetryService } from "../../observability/telemetry.service.js";
 import { ProviderError, serverShuttingDown, toRoutyError, unsupportedParameter } from "../../utils/errors.js";
@@ -118,6 +118,7 @@ export function toRoutingInput(
     controls: toClientRoutingControls(controls),
     apiFormat,
     ...(req.anthropicNative?.hasDocuments ? { requiresDocuments: true } : {}),
+    ...(req.anthropicNative?.usesPromptCache ? { usesPromptCache: true } : {}),
   };
 }
 
@@ -311,6 +312,16 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
         router!.attachIntelligent(tracker, routingInput!, routing, plan, () => chain, session);
         // Validate capabilities against the first choice up front (cannot fail for filtered candidates).
         fixedPrepared = deps.inference.prepareForModel(attemptModels[0]!, inferenceReq, tracker, cloud?.targetFor(attemptModels[0]!));
+      } else if (routing?.mode === "routed" && cloud?.target) {
+        // Routy Cloud, mode auto: a cheaper model may serve the request if it passes the quality
+        // guard; the named one is always the fallback. Its own checks (400s) come first.
+        const named = cloud.target.model;
+        fixedPrepared = deps.inference.prepareForModel(named, inferenceReq, tracker, cloud.target);
+        plan = await router!.planRouted(routingInput!, routing, named, session);
+        attemptModels = plan.models;
+        tracker.metadata["routing"] = { decisionId: routing.decisionId, mode: routing.mode, strategy: routing.strategy };
+        router!.attachIntelligent(tracker, routingInput!, routing, plan, () => chain, session, named);
+        if (attemptModels[0]!.id !== named.id) fixedPrepared = deps.inference.prepareForModel(attemptModels[0]!, inferenceReq, tracker, cloud.targetFor(attemptModels[0]!));
       } else {
         // Phase 1 path: the requested model, as is, plus the client's own opt-in fallbacks.
         fixedPrepared = cloud?.target ? deps.inference.prepareForModel(cloud.target.model, inferenceReq, tracker, cloud.target) : deps.inference.prepare(inferenceReq, tracker);
@@ -339,6 +350,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
     // Automatic routing falls back by default; an explicit model only to the fallbacks the
     // client listed (already checked against the policy and the registry).
     const fallbackEnabled = (routing?.mode === "intelligent" && router!.config.fallback.enabled) || attemptModels.length > 1;
+    const routedNamed = routing?.mode === "routed";
     const prepareAttempt = (model: ModelConfig, index: number): PreparedInference =>
       index === 0 && fixedPrepared ? fixedPrepared : deps.inference.prepareForModel(model, inferenceReq, tracker, cloud?.targetFor(model));
     const onFallback = (step: FallbackStep) => {
@@ -376,7 +388,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
     // one cut off at the token limit, or one that wrote its tool call as text (R-54).
     // Not for an explicit model's opt-in fallback_models: those fall back on provider failures only.
     const fallbackCfg = router?.config.fallback;
-    const replyFallback = routing?.mode === "intelligent" && fallbackEnabled && tracker.requestHadTools;
+    const replyFallback = routing !== null && routingExecutes(routing.mode) && fallbackEnabled && tracker.requestHadTools;
     const onCutOff = replyFallback && fallbackCfg!.onTruncation;
     const onTextToolCall = replyFallback && fallbackCfg!.onTextToolCall;
     const textToolCallRejection = (discardedInputTokens: number | null, discardedOutputTokens: number | null): ResultRejection => ({
@@ -438,6 +450,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
           {
             signal: work,
             enabled: fallbackEnabled,
+            anyFailure: routedNamed,
             onFallback: (s) => (chain.push(s), onFallback(s)),
             ...(onCutOff || onTextToolCall ? { rejectResult: rejectCutOff } : {}),
           },
@@ -527,6 +540,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
         {
           signal: work,
           enabled: fallbackEnabled,
+          anyFailure: routedNamed,
           onFallback: (s) => (chain.push(s), onFallback(s)),
           ...(onCutOff || onTextToolCall ? { rejectResult: rejectHeldCutOff } : {}),
         },
