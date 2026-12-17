@@ -1,0 +1,21 @@
+{
+  "day": "2026-12-27",
+  "projects": [
+    {
+      "project_id": "0b6f1f0e-3a57-4c1e-9d42-6a1f2b3c4d01",
+      "requests": 5342,
+      "unanalysed_requests": 321,
+      "blocked_requests": 0,
+      "cost_usd": 3.412,
+      "state": "exceeded"
+    },
+    {
+      "project_id": "0b6f1f0e-3a57-4c1e-9d42-6a1f2b3c4d02",
+      "requests": 10,
+      "unanalysed_requests": 0,
+      "blocked_requests": 0,
+      "cost_usd": 99,
+      "state": "ok"
+    }
+  ]
+}

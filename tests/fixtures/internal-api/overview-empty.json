@@ -1,0 +1,82 @@
+{
+  "window": {
+    "from": "2026-12-21T00:00:00.000Z",
+    "to": "2026-12-27T10:30:00.000Z",
+    "bucket": "day"
+  },
+  "totals": {
+    "requests": 0,
+    "errors": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cached_input_tokens": 0,
+    "cost_usd": 0,
+    "unpriced_requests": 0,
+    "p50_latency_ms": null,
+    "p95_latency_ms": null
+  },
+  "series": [
+    {
+      "t": "2026-12-21T00:00:00.000Z",
+      "requests": 0,
+      "errors": 0,
+      "cost_usd": 0
+    },
+    {
+      "t": "2026-12-22T00:00:00.000Z",
+      "requests": 0,
+      "errors": 0,
+      "cost_usd": 0
+    },
+    {
+      "t": "2026-12-23T00:00:00.000Z",
+      "requests": 0,
+      "errors": 0,
+      "cost_usd": 0
+    },
+    {
+      "t": "2026-12-24T00:00:00.000Z",
+      "requests": 0,
+      "errors": 0,
+      "cost_usd": 0
+    },
+    {
+      "t": "2026-12-25T00:00:00.000Z",
+      "requests": 0,
+      "errors": 0,
+      "cost_usd": 0
+    },
+    {
+      "t": "2026-12-26T00:00:00.000Z",
+      "requests": 0,
+      "errors": 0,
+      "cost_usd": 0
+    },
+    {
+      "t": "2026-12-27T00:00:00.000Z",
+      "requests": 0,
+      "errors": 0,
+      "cost_usd": 0
+    }
+  ],
+  "by_model": [],
+  "by_tag": [],
+  "shadow": {
+    "decisions": 0,
+    "would_switch": 0,
+    "estimated_saving_usd": 0,
+    "estimated_saving_pct": 0,
+    "basis": "estimate",
+    "top_moves": []
+  },
+  "routing": {
+    "routed_requests": 0,
+    "served_other_model": 0,
+    "fallbacks": 0,
+    "saving_usd": 0,
+    "basis": "measured"
+  },
+  "unanalysed_requests": 0,
+  "unanalysed_cost_usd": 0,
+  "proxied_requests": 0
+}
