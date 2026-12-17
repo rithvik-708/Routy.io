@@ -23,6 +23,7 @@
     "sessions:cleanup": "tsx --env-file-if-exists=.env scripts/sessions-cleanup.ts",
     "smoke": "tsx --env-file-if-exists=.env scripts/smoke-test.ts",
     "cloud:seed": "tsx --env-file-if-exists=.env scripts/cloud-seed.ts",
+    "cloud:load": "tsx scripts/cloud-load.ts",
     "fake-upstream": "tsx scripts/fake-upstream.ts",
     "bench": "tsx --env-file-if-exists=.env benchmarks/run.ts",
     "bench:routing-overhead": "tsx benchmarks/routing-overhead.ts",
