@@ -3,7 +3,7 @@ import { buildApp } from "./app.js";
 import { ConfigError, loadEnv } from "./config/env.js";
 import { firstDataHoldMsFor, loadModelsFile } from "./config/models.js";
 import { applyPriceSheet, loadPriceSheet } from "./config/price-sheet.js";
-import { createProviderRegistry } from "./core/providers/provider-registry.js";
+import { createProviderRegistry, ProviderRegistry } from "./core/providers/provider-registry.js";
 import { loadProvidersFile, type ProviderEntry } from "./config/providers.js";
 import { createDatabase, type DatabaseHandle } from "./database/client.js";
 import { createLogger } from "./observability/logger.js";
@@ -24,6 +24,9 @@ import { PostgresSessionStore } from "./core/sessions/session-store.postgres.js"
 import type { SessionStore } from "./core/sessions/session-store.js";
 import { TelemetryRetention } from "./observability/telemetry-retention.js";
 import { SpendGuard } from "./core/limits/spend-guard.js";
+import { DenyAllAuthenticator } from "./cloud/deny-all-authenticator.js";
+import { runCloudStartupChecks } from "./cloud/startup-checks.js";
+import { randomBytes } from "node:crypto";
 
 async function main() {
   let env;
@@ -34,8 +37,10 @@ async function main() {
   let providerEntries: ProviderEntry[];
   try {
     env = loadEnv();
-    models = applyPriceSheet(loadModelsFile(env.MODELS_CONFIG_PATH), loadPriceSheet(env.PRICE_SHEET_PATH));
-    providerEntries = env.PROVIDERS_CONFIG_PATH ? loadProvidersFile(env.PROVIDERS_CONFIG_PATH) : [];
+    // Cloud mode: providers come from tenants' saved credentials and models from the catalogue,
+    // never from this process's env vars or files.
+    models = env.ROUTY_MODE === "cloud" ? [] : applyPriceSheet(loadModelsFile(env.MODELS_CONFIG_PATH), loadPriceSheet(env.PRICE_SHEET_PATH));
+    providerEntries = env.ROUTY_MODE !== "cloud" && env.PROVIDERS_CONFIG_PATH ? loadProvidersFile(env.PROVIDERS_CONFIG_PATH) : [];
     routing = loadRoutingConfigFile(env.ROUTING_CONFIG_PATH);
     qualityScores = loadQualityScoresFile(env.QUALITY_SCORES_PATH);
   } catch (err) {
@@ -47,12 +52,27 @@ async function main() {
   }
 
   const logger = createLogger({ level: env.LOG_LEVEL, pretty: env.LOG_PRETTY });
-  const { registry: providers, skipped } = createProviderRegistry(env, providerEntries);
-  for (const s of skipped) {
-    logger.warn({ provider: s.id, apiKeyEnv: s.apiKeyEnv }, "provider skipped: its API key environment variable is not set");
-  }
-  if (providers.ids().length === 0) {
-    logger.warn("no providers configured: set NVIDIA_NIM_API_KEY and/or OPENAI_API_KEY, or list providers in PROVIDERS_CONFIG_PATH");
+  const cloud = env.ROUTY_MODE === "cloud";
+  let providers: ProviderRegistry;
+  if (cloud) {
+    providers = new ProviderRegistry();
+    logger.info({ mode: "cloud", schema: env.DATABASE_SCHEMA, credentialKeyVersions: env.credentialKeys.versions() }, "Routy Cloud mode");
+    if (env.ignoredInCloud.auth.length > 0) {
+      logger.info({ ignored: env.ignoredInCloud.auth }, "cloud mode: ignoring the static API keys; tenants authenticate with their own Routy keys");
+    }
+    if (env.ignoredInCloud.providers.length > 0) {
+      logger.info({ ignored: env.ignoredInCloud.providers }, "cloud mode: ignoring provider env vars and files; providers come from tenants' saved credentials");
+    }
+    logger.warn("cloud mode: tenant key authentication is not available yet; every API request is rejected with 401");
+  } else {
+    const result = createProviderRegistry(env, providerEntries);
+    providers = result.registry;
+    for (const s of result.skipped) {
+      logger.warn({ provider: s.id, apiKeyEnv: s.apiKeyEnv }, "provider skipped: its API key environment variable is not set");
+    }
+    if (providers.ids().length === 0) {
+      logger.warn("no providers configured: set NVIDIA_NIM_API_KEY and/or OPENAI_API_KEY, or list providers in PROVIDERS_CONFIG_PATH");
+    }
   }
 
   let db: DatabaseHandle | null = null;
@@ -65,10 +85,12 @@ async function main() {
   let sessionStore: SessionStore | undefined;
   let sessionAnalytics: SessionAnalyticsService | null = null;
   if (env.TELEMETRY_SINK === "postgres") {
+    const searchPath = env.DATABASE_SCHEMA ? { searchPath: env.DATABASE_SCHEMA } : {};
     db = createDatabase(env.DATABASE_URL!, {
       max: env.DATABASE_POOL_MAX,
       statementTimeoutMs: env.DATABASE_STATEMENT_TIMEOUT_MS,
       applicationName: "routy",
+      ...searchPath,
     });
     if (!(await db.ping(10_000))) {
       logger.fatal("cannot connect to PostgreSQL at DATABASE_URL (is it running? did you run `pnpm db:migrate`?)");
@@ -81,7 +103,22 @@ async function main() {
       max: env.DATABASE_ANALYTICS_POOL_MAX,
       statementTimeoutMs: env.DATABASE_ANALYTICS_STATEMENT_TIMEOUT_MS,
       applicationName: "routy-analytics",
+      ...searchPath,
     });
+    if (cloud) {
+      // The pooler must pass search_path and statement_timeout through, and this role must be
+      // able to read the dashboard's control schema; otherwise refuse to start.
+      const problems = await runCloudStartupChecks([
+        { name: "request-path", sql: db.sql, searchPath: env.DATABASE_SCHEMA!, statementTimeoutMs: env.DATABASE_STATEMENT_TIMEOUT_MS },
+        { name: "analytics", sql: analyticsDb.sql, searchPath: env.DATABASE_SCHEMA!, statementTimeoutMs: env.DATABASE_ANALYTICS_STATEMENT_TIMEOUT_MS },
+      ]).catch((err: unknown) => [`database check failed: ${err instanceof Error ? err.message : String(err)}`]);
+      if (problems.length > 0) {
+        for (const problem of problems) logger.fatal(problem);
+        await Promise.allSettled([db.close(), analyticsDb.close()]);
+        await new Promise<void>((resolve) => logger.flush(() => resolve()));
+        process.exit(1);
+      }
+    }
     // Batched telemetry writes; at most TELEMETRY_MAX_PENDING rows wait in memory.
     const batch = { maxBuffered: env.TELEMETRY_MAX_PENDING };
     sink = new PostgresTelemetrySink(db, { logger, batch });
@@ -140,7 +177,9 @@ async function main() {
 
   const { app, abortInFlight } = await buildApp({
     logger,
-    routyApiKey: env.ROUTY_API_KEY,
+    // Cloud mode has no static key: an unguessable placeholder, and every request is denied.
+    routyApiKey: cloud ? randomBytes(32).toString("hex") : env.ROUTY_API_KEY!,
+    ...(cloud ? { authenticator: new DenyAllAuthenticator() } : {}),
     providers,
     models,
     telemetrySink: sink,
@@ -157,7 +196,7 @@ async function main() {
     predictor,
     routingTelemetrySink: routingSink,
     ...(routingStats ? { routingStats } : {}),
-    ...(env.ROUTY_ADMIN_API_KEY ? { adminApiKey: env.ROUTY_ADMIN_API_KEY } : {}),
+    ...(!cloud && env.ROUTY_ADMIN_API_KEY ? { adminApiKey: env.ROUTY_ADMIN_API_KEY } : {}),
     analytics,
     ...(sessionStore ? { sessionStore } : {}),
     sessionAnalytics,

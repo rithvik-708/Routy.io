@@ -7,7 +7,8 @@ if (!url) {
 }
 
 try {
-  await runMigrations(url);
+  const schema = process.env["DATABASE_SCHEMA"]?.trim();
+  await runMigrations(url, schema ? { searchPath: schema } : {});
   console.log(`Migrations applied to ${new URL(url).pathname.slice(1) || "(default database)"}.`);
 } catch (err) {
   console.error("Migration failed:", (err as Error).message);
