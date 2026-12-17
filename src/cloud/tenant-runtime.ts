@@ -1,6 +1,7 @@
 import type { Sql } from "postgres";
 import type { CloudPrincipal } from "../api/middleware/authentication.js";
 import type { CredentialKeyRing } from "../config/env.js";
+import type { InferenceTarget } from "../core/inference/inference.service.js";
 import type { ModelConfig } from "../core/models/model.types.js";
 import { AnthropicProvider } from "../core/providers/anthropic.provider.js";
 import { NvidiaNimProvider } from "../core/providers/nvidia-nim.provider.js";
@@ -13,12 +14,9 @@ import {
   ProviderError,
   cloudModelNotFound,
   internalError,
-  invalidRequest,
   keyVerificationUnavailable,
-  planFeatureUnavailable,
   providerCredentialUnreadable,
   providerNotConfigured,
-  routingDisabled,
   tenantProviderRejectedKeyMessage,
 } from "../utils/errors.js";
 import type { Catalogue, CatalogueEntry } from "./catalogue.js";
@@ -27,6 +25,9 @@ import { decryptCredential } from "./credential-crypto.js";
 import { TtlLruCache } from "./lru-cache.js";
 import { isProviderPresetId, PROVIDER_PRESETS, providerDisplayName, type ProviderPresetId } from "./provider-presets.js";
 import { createGuardedFetch, noRedirectFetch } from "./ssrf-guard.js";
+
+/** Health is tracked per credential and upstream model, never across tenants. */
+export const modelHealthKey = (credentialId: string, upstreamModel: string): string => `${credentialId}:${upstreamModel}`;
 
 /** A `control.provider_credentials` row (contract C4.2), as the gateway reads it. */
 export interface CredentialRow {
@@ -86,6 +87,8 @@ export interface TenantContext {
   provider(credential: TenantCredential): TenantProvider;
   /** False for 60 s after the upstream rejected the saved key, so routing doesn't pick it. */
   isHealthy(credentialId: string): boolean;
+  /** Healthy, and its key can be decrypted: routing may pick a model on it. Never throws. */
+  isUsable(credential: TenantCredential): boolean;
   /** ROUTY_DASHBOARD_URL, for messages. */
   readonly appUrl: string;
 }
@@ -269,12 +272,18 @@ export class TenantRuntime {
 
   async contextFor(principal: CloudPrincipal): Promise<TenantContext> {
     const scope = await this.#scope(principal);
+    const entryOf = (c: TenantCredential) => this.#entry(principal, scope.rows.get(c.id)!, c);
     return {
       principal,
       credentials: scope.list,
       appUrl: this.opts.appUrl,
-      provider: (credential) => this.#provider(principal, scope.rows.get(credential.id)!, credential),
+      provider: (credential) => {
+        const entry = entryOf(credential);
+        if ("unreadable" in entry) throw providerCredentialUnreadable(this.opts.appUrl, credential.displayName, principal.projectSlug);
+        return entry.provider;
+      },
       isHealthy: (id) => this.isHealthy(id),
+      isUsable: (credential) => this.isHealthy(credential.id) && "provider" in entryOf(credential),
     };
   }
 
@@ -283,19 +292,16 @@ export class TenantRuntime {
   }
 
   /**
-   * Where a tenant request goes (contract C11.6), with its provider instance. Throws the C11.5
-   * errors: plan_feature_unavailable and routing_disabled for "auto", provider_not_configured,
-   * model_not_found, provider_credential_unreadable.
+   * Where a request for a named model goes (contract C11.6), with its provider instance.
+   * Throws the C11.5 errors: provider_not_configured, model_not_found,
+   * provider_credential_unreadable. Model "auto" has no single target (see CloudInference).
    */
   target(ctx: TenantContext, requestedModel: string): TenantTarget {
     const { principal, appUrl } = ctx;
     const r = resolveModel(requestedModel, ctx.credentials, this.opts.catalogue);
     switch (r.kind) {
       case "routing":
-        if (principal.effectivePlan === "free") throw planFeatureUnavailable(appUrl);
-        if (principal.mode === "passthrough") throw routingDisabled(appUrl, principal.projectSlug);
-        // Per-tenant automatic routing arrives with GW-4.
-        throw invalidRequest('Automatic routing (model "auto") is not available in Routy Cloud yet. Name a model.', "model", "model_not_found");
+        throw internalError(new Error("model auto is routed, not resolved to one target"));
       case "error":
         if (r.code === "provider_not_configured") throw providerNotConfigured(appUrl, PROVIDER_PRESETS[r.provider].displayName, principal.projectSlug);
         throw cloudModelNotFound(appUrl, principal.projectSlug, requestedModel);
@@ -307,10 +313,17 @@ export class TenantRuntime {
           catalogueEntry,
           provider: ctx.provider(credential),
           healthKey: credential.id,
-          modelHealthKey: `${credential.id}:${upstreamModel}`,
+          modelHealthKey: modelHealthKey(credential.id, upstreamModel),
         };
       }
     }
+  }
+
+  /** The provider instance and health keys for a catalogue model routing chose (its providerId is the credential's slug). */
+  targetFor(ctx: TenantContext, model: ModelConfig): InferenceTarget {
+    const credential = ctx.credentials.find((c) => c.slug === model.providerId);
+    if (!credential) throw internalError(new Error(`no credential '${model.providerId}' in scope for a routed model`));
+    return { provider: ctx.provider(credential), healthKey: credential.id, modelHealthKey: modelHealthKey(credential.id, model.providerModelId) };
   }
 
   isHealthy(credentialId: string): boolean {
@@ -355,15 +368,14 @@ export class TenantRuntime {
     return scope;
   }
 
-  #provider(principal: CloudPrincipal, row: CredentialRow, credential: TenantCredential): TenantProvider {
+  #entry(principal: CloudPrincipal, row: CredentialRow, credential: TenantCredential): ProviderEntry {
     const key = `${row.id}:${row.updated_at.toISOString()}`;
     let entry = this.#providers.get(key);
     if (!entry) {
       entry = this.#build(principal, row, credential);
       this.#providers.set(key, entry, PROVIDER_TTL_MS);
     }
-    if ("unreadable" in entry) throw providerCredentialUnreadable(this.opts.appUrl, credential.displayName, principal.projectSlug);
-    return entry.provider;
+    return entry;
   }
 
   #build(principal: CloudPrincipal, row: CredentialRow, credential: TenantCredential): ProviderEntry {

@@ -9,6 +9,9 @@ import { generateApiKey, sha256Hex } from "../../src/cloud/keys.js";
 import { TenantRuntime, type CredentialRow, type CredentialSource } from "../../src/cloud/tenant-runtime.js";
 import { Catalogue } from "../../src/cloud/catalogue.js";
 import { PriceSheet } from "../../src/config/price-sheet.js";
+import { CLOUD_ROUTING_CONFIG_PATH } from "../../src/config/env.js";
+import { loadRoutingConfigFile } from "../../src/core/routing/routing.config.js";
+import { UsageCounter } from "../../src/cloud/usage-counter.js";
 import { ProviderRegistry } from "../../src/core/providers/provider-registry.js";
 import { InMemoryTelemetrySink } from "../../src/observability/telemetry.service.js";
 import { startFakeUpstream } from "../../scripts/fake-upstream.js";
@@ -115,9 +118,11 @@ beforeAll(async () => {
     cloud: true,
     authenticator: new CloudKeyAuthenticator({ lookup, logger, appUrl: APP, cacheMax: 100, positiveTtlMs: 60_000, negativeTtlMs: 10_000 }),
     tenants: runtime,
+    usage: new UsageCounter({ sql: (() => Promise.resolve([])) as never, logger, flushMs: 60_000 }),
     providers: new ProviderRegistry(),
     models: [],
     telemetrySink: new InMemoryTelemetrySink(),
+    routing: loadRoutingConfigFile(CLOUD_ROUTING_CONFIG_PATH),
   });
 });
 afterAll(async () => {
@@ -206,11 +211,13 @@ describe("cloud mode: tenant credentials (GW-2)", () => {
     expect(logged).toMatchObject({ level: 50, credential_id: broken.credentials[0]!.id });
   });
 
-  it("refuses routing controls and model auto until per-tenant routing exists", async () => {
-    expect((await chat(a, { model: "auto" })).statusCode).toBe(400);
+  it("has nothing to route model auto to with only a custom provider, and refuses client routing controls", async () => {
+    const auto = await chat(a, { model: "auto" });
+    expect(auto.statusCode).toBe(400);
+    expect(auto.json().error.code).toBe("no_eligible_model");
     const controls = await chat(a, { model: "fake/fake-small", routing: { strategy: "cheapest" } });
     expect(controls.statusCode).toBe(400);
-    expect(controls.json().error.code).toBe("unsupported_parameter");
+    expect(controls.json().error.code).toBe("invalid_routing_control");
   });
 
   it("never leaks a decrypted key: not in responses, errors or logs, even when a provider call throws it", async () => {

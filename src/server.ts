@@ -28,6 +28,7 @@ import { CloudKeyAuthenticator, PostgresKeyLookup } from "./cloud/key-authentica
 import { PostgresCredentialSource, TenantRuntime } from "./cloud/tenant-runtime.js";
 import { loadCatalogue, type Catalogue } from "./cloud/catalogue.js";
 import { ProxiedRequestCounter } from "./cloud/proxied-counter.js";
+import { UsageCounter } from "./cloud/usage-counter.js";
 import { runCloudStartupChecks } from "./cloud/startup-checks.js";
 import { randomBytes } from "node:crypto";
 
@@ -127,7 +128,8 @@ async function main() {
     const batch = { maxBuffered: env.TELEMETRY_MAX_PENDING };
     sink = new PostgresTelemetrySink(db, { logger, batch });
     routingSink = new PostgresRoutingTelemetrySink(db, { logger, batch });
-    routingStats = new PostgresRoutingStats(analyticsDb, logger, routing.stats);
+    // Cloud mode computes statistics per project instead (below), never across tenants.
+    if (!cloud) routingStats = new PostgresRoutingStats(analyticsDb, logger, routing.stats);
     analytics = new RoutingAnalyticsService(analyticsDb);
     sessionStore = new PostgresSessionStore(db);
     qualityCheckSink = new PostgresQualityCheckSink(db);
@@ -160,7 +162,9 @@ async function main() {
   const POOL_CLOSE_MARGIN_MS = 2_000;
 
   let spendGuard: SpendGuard | undefined;
-  if (env.ROUTY_DAILY_SPEND_CAP_USD !== undefined) {
+  if (cloud && env.ROUTY_DAILY_SPEND_CAP_USD !== undefined) {
+    logger.info({ ignored: ["ROUTY_DAILY_SPEND_CAP_USD"] }, "cloud mode: ignoring the global spend cap; each environment has its own (environments.daily_spend_cap_usd)");
+  } else if (env.ROUTY_DAILY_SPEND_CAP_USD !== undefined) {
     spendGuard = new SpendGuard(env.ROUTY_DAILY_SPEND_CAP_USD);
     if (db) {
       // Seed with today's recorded spend so a restart does not reset the cap.
@@ -181,6 +185,8 @@ async function main() {
 
   const proxiedCounter = cloud ? new ProxiedRequestCounter(db!.sql, logger, env.CLOUD_USAGE_FLUSH_MS) : null;
   proxiedCounter?.start();
+  const usage = cloud ? new UsageCounter({ sql: db!.sql, logger, flushMs: env.CLOUD_USAGE_FLUSH_MS }) : null;
+  usage?.start();
 
   const { app, abortInFlight } = await buildApp({
     logger,
@@ -190,6 +196,8 @@ async function main() {
       ? {
           cloud: true,
           proxiedCounter: proxiedCounter!,
+          usage: usage!,
+          projectStats: (projectId: string) => new PostgresRoutingStats(analyticsDb!, logger, { ...routing.stats, projectId, onDemand: true }),
           cloudProxyTimeoutMs: env.REQUEST_TIMEOUT_MS,
           cloudDatabaseCheck: () => db!.ping(2_000),
           authenticator: new CloudKeyAuthenticator({

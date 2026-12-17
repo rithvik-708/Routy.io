@@ -11,6 +11,9 @@ import { generateApiKey, sha256Hex } from "../../src/cloud/keys.js";
 import { ProxiedRequestCounter } from "../../src/cloud/proxied-counter.js";
 import { TenantRuntime, type CredentialRow, type CredentialSource } from "../../src/cloud/tenant-runtime.js";
 import { PriceSheet, type PriceSheetEntry } from "../../src/config/price-sheet.js";
+import { CLOUD_ROUTING_CONFIG_PATH } from "../../src/config/env.js";
+import { loadRoutingConfigFile } from "../../src/core/routing/routing.config.js";
+import { UsageCounter } from "../../src/cloud/usage-counter.js";
 import { ProviderRegistry } from "../../src/core/providers/provider-registry.js";
 import { InMemoryTelemetrySink } from "../../src/observability/telemetry.service.js";
 
@@ -202,9 +205,11 @@ beforeAll(async () => {
     proxiedCounter: counter,
     cloudProxyTimeoutMs: 5_000,
     cloudDatabaseCheck: async () => dbUp,
+    usage: new UsageCounter({ sql: (() => Promise.resolve([])) as never, logger, flushMs: 60_000 }),
     providers: new ProviderRegistry(),
     models: [],
     telemetrySink: new InMemoryTelemetrySink(),
+    routing: loadRoutingConfigFile(CLOUD_ROUTING_CONFIG_PATH),
   });
 });
 afterAll(async () => {
