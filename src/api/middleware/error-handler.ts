@@ -2,6 +2,7 @@ import type { FastifyError, FastifyInstance } from "fastify";
 import { DailySpendCapError } from "../../core/limits/spend-guard.js";
 import {
   ProviderError,
+  RetryAfterError,
   RoutyError,
   internalError,
   invalidRequest,
@@ -51,7 +52,7 @@ export function registerErrorHandling(app: FastifyInstance): void {
     // Pass the provider's back-off hint on, so OpenAI SDK clients wait as asked.
     if (routyErr instanceof ProviderError && routyErr.status === 429 && routyErr.retryAfterSeconds !== null) {
       void reply.header("retry-after", String(Math.max(0, Math.ceil(routyErr.retryAfterSeconds))));
-    } else if (routyErr instanceof DailySpendCapError) {
+    } else if (routyErr instanceof DailySpendCapError || routyErr instanceof RetryAfterError) {
       void reply.header("retry-after", String(routyErr.retryAfterSeconds));
     }
     void reply.status(routyErr.status).send(envelopeFor(request.url, routyErr, request.id));

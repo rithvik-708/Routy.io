@@ -6,9 +6,12 @@ import postgres from "postgres";
 import { createDatabase } from "../../src/database/client.js";
 import { runMigrations } from "../../src/database/migrate.js";
 import { checkControlSchemaReadable, CONTROL_SCHEMA_UNREADABLE, runCloudStartupChecks } from "../../src/cloud/startup-checks.js";
+import { PostgresKeyLookup } from "../../src/cloud/key-authenticator.js";
+import { displayPrefix, generateApiKey, sha256Hex, type EnvironmentName } from "../../src/cloud/keys.js";
 
 /**
- * GW-0 done-when: "cloud mode boots against a DB with C4.1 + C4.2 applied". A fresh database
+ * GW-0 done-when: "cloud mode boots against a DB with C4.1 + C4.2 applied". GW-1: tenant keys
+ * are checked against the control schema (contract C4.3) as routy_gateway. A fresh database
  * gets the contract bootstrap (tests/fixtures/bootstrap-test.sql) as the superuser and the
  * control schema (tests/fixtures/control-schema.sql) as routy_dashboard, as the dashboard's
  * migration 0000 would. Everything the gateway does then runs as routy_gateway, so a missing
@@ -85,7 +88,49 @@ function startServer(env: Record<string, string>, waitFor: string): Promise<Star
   });
 }
 
-describe.skipIf(!url)("cloud mode boots against the contract schema (GW-0)", () => {
+/** The tenant keys the key-auth tests use, seeded by the dashboard role. */
+interface Seeded {
+  orgId: string;
+  projectId: string;
+  devEnvironmentId: string;
+  keys: { live: string; revoked: string; deletedProject: string; wrongPrefix: string };
+  liveKeyId: string;
+}
+
+async function seedTenant(dashboard: postgres.Sql): Promise<Seeded> {
+  const [org] = await dashboard<{ id: string }[]>`insert into control.orgs (name, trial_ends_at) values ('key-auth org', now() + interval '14 days') returning id`;
+  const project = async (slug: string, deleted: boolean) => {
+    const [p] = await dashboard<{ id: string }[]>`
+      insert into control.projects (org_id, name, slug, deleted_at) values (${org!.id}, ${slug}, ${slug}, ${deleted ? new Date() : null}) returning id`;
+    const envs = await dashboard<{ id: string; name: EnvironmentName }[]>`
+      insert into control.environments (project_id, name)
+      select ${p!.id}, n from unnest(array['production','staging','development']) as n returning id, name`;
+    return { id: p!.id, env: (n: EnvironmentName) => envs.find((e) => e.name === n)!.id };
+  };
+  const addKey = async (projectId: string, environmentId: string, key: string, revoked = false) => {
+    const [k] = await dashboard<{ id: string }[]>`
+      insert into control.api_keys (project_id, environment_id, name, display_prefix, key_hash, created_via, revoked_at)
+      values (${projectId}, ${environmentId}, 'test key', ${displayPrefix(key)}, ${sha256Hex(key)}, 'dashboard', ${revoked ? new Date() : null})
+      returning id`;
+    return k!.id;
+  };
+  const demo = await project("demo", false);
+  const gone = await project("gone", true);
+  const keys = {
+    live: generateApiKey("development"),
+    revoked: generateApiKey("development"),
+    deletedProject: generateApiKey("development"),
+    // A prod-prefixed key stored against the development environment (C5: invalid).
+    wrongPrefix: generateApiKey("production"),
+  };
+  const liveKeyId = await addKey(demo.id, demo.env("development"), keys.live);
+  await addKey(demo.id, demo.env("development"), keys.revoked, true);
+  await addKey(gone.id, gone.env("development"), keys.deletedProject);
+  await addKey(demo.id, demo.env("development"), keys.wrongPrefix);
+  return { orgId: org!.id, projectId: demo.id, devEnvironmentId: demo.env("development"), keys, liveKeyId };
+}
+
+describe.skipIf(!url)("cloud mode boots against the contract schema (GW-0, GW-1)", () => {
   let admin: postgres.Sql;
 
   beforeAll(async () => {
@@ -118,7 +163,18 @@ describe.skipIf(!url)("cloud mode boots against the contract schema (GW-0)", () 
     const tables = await admin<{ schemaname: string; tablename: string; tableowner: string }[]>`
       select schemaname, tablename, tableowner from pg_tables where schemaname in ('public', 'telemetry')`;
     const names = tables.map((t) => t.tablename);
-    expect(names).toEqual(expect.arrayContaining(["inference_requests", "routing_decisions", "routing_sessions", "quality_checks"]));
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "inference_requests",
+        "routing_decisions",
+        "routing_sessions",
+        "quality_checks",
+        "project_usage_daily",
+        "project_limit_events",
+        "api_key_usage_daily",
+        "project_purges",
+      ]),
+    );
     expect(tables.every((t) => t.schemaname === "telemetry" && t.tableowner === "routy_gateway")).toBe(true);
 
     const journal = JSON.parse(readFileSync("drizzle/meta/_journal.json", "utf8")) as { entries: unknown[] };
@@ -179,21 +235,89 @@ describe.skipIf(!url)("cloud mode boots against the contract schema (GW-0)", () 
     }
   });
 
-  it("the real server starts in cloud mode and rejects every API request until tenant auth exists", async () => {
+  it("runs the C4.3 key lookup as routy_gateway: live keys only", async () => {
+    const dashboard = postgres(withDb(url!, CLOUD_DB, DASHBOARD), { max: 1, onnotice: () => {} });
+    const gateway = postgres(withDb(url!, CLOUD_DB, GATEWAY), { max: 1, onnotice: () => {} });
+    try {
+      const seeded = await seedTenant(dashboard);
+      const lookup = new PostgresKeyLookup(gateway);
+      expect(await lookup.findByHash(sha256Hex(seeded.keys.live))).toMatchObject({
+        key_id: seeded.liveKeyId,
+        project_id: seeded.projectId,
+        environment_id: seeded.devEnvironmentId,
+        environment: "development",
+        mode: "shadow",
+        strategy: "balanced",
+        daily_spend_cap_usd: null,
+        org_id: seeded.orgId,
+        project_slug: "demo",
+        daily_request_limit: null,
+        effective_plan: "pro", // on trial
+      });
+      expect(await lookup.findByHash(sha256Hex(seeded.keys.revoked))).toBeNull();
+      expect(await lookup.findByHash(sha256Hex(seeded.keys.deletedProject))).toBeNull();
+      expect(await lookup.findByHash("0".repeat(64))).toBeNull();
+    } finally {
+      await Promise.all([dashboard.end({ timeout: 5 }), gateway.end({ timeout: 5 })]);
+    }
+  });
+
+  it("the real server authenticates tenant keys in cloud mode and 404s the global routes", async () => {
+    const dashboard = postgres(withDb(url!, CLOUD_DB, DASHBOARD), { max: 1, onnotice: () => {} });
+    let seeded: Seeded;
+    try {
+      seeded = await seedTenant(dashboard);
+    } finally {
+      await dashboard.end({ timeout: 5 });
+    }
     const port = await freePort();
+    const base = `http://127.0.0.1:${port}`;
     const server = await startServer(cloudEnv(withDb(url!, CLOUD_DB, GATEWAY), port), "Routy listening");
+    const get = (path: string, key?: string) => fetch(`${base}${path}`, key ? { headers: { authorization: `Bearer ${key}` } } : {});
     try {
       expect(server.output()).toContain("Routy listening");
       expect(server.output()).toContain("Routy Cloud mode");
-      const health = await fetch(`http://127.0.0.1:${port}/health`);
-      expect(health.status).toBeLessThan(600);
-      const models = await fetch(`http://127.0.0.1:${port}/v1/models`, { headers: { authorization: `Bearer rty_dev_${"a".repeat(32)}` } });
-      expect(models.status).toBe(401);
+      expect((await get("/health")).status).toBe(200);
+
+      expect((await get("/v1/models", seeded.keys.live)).status).toBe(200);
+      const anthropicStyle = await fetch(`${base}/v1/models`, { headers: { "x-api-key": seeded.keys.live } });
+      expect(anthropicStyle.status).toBe(200);
+
+      const rejected = [undefined, "not-a-key", generateApiKey("development"), seeded.keys.revoked, seeded.keys.deletedProject, seeded.keys.wrongPrefix];
+      for (const [i, key] of rejected.entries()) {
+        const res = await get("/v1/models", key);
+        expect(res.status, `rejected key #${i}`).toBe(401);
+        expect(((await res.json()) as { error: { code: string; message: string } }).error).toMatchObject({
+          code: "invalid_api_key",
+          message: "Invalid Routy API key. Create one at http://127.0.0.1:3000/projects",
+        });
+      }
+
+      for (const path of ["/health/providers", "/v1/analytics/routing/summary", "/v1/routing/strategies", "/v1/routing/models", "/v1/routing/quality"]) {
+        expect((await get(path, seeded.keys.live)).status, path).toBe(404);
+      }
+      const explain = await fetch(`${base}/v1/routing/explain`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${seeded.keys.live}`, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(explain.status).toBe(404);
+      const del = await fetch(`${base}/v1/routing/sessions/abc`, { method: "DELETE", headers: { authorization: `Bearer ${seeded.keys.live}` } });
+      expect(del.status).toBe(404);
     } finally {
       await server.stop();
     }
-    // The master key never reaches the log.
-    expect(server.output()).not.toContain("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=");
+    const out = server.output();
+    expect(out).toContain(`"project_id":"${seeded.projectId}"`);
+    expect(out).toContain(`"key_id":"${seeded.liveKeyId}"`);
+    expect(out).toContain("cloud auth: key prefix does not match its environment");
+    // Neither the keys, their hashes, nor the master key reach the log.
+    for (const key of Object.values(seeded.keys)) {
+      expect(out).not.toContain(key);
+      expect(out).not.toContain(sha256Hex(key));
+      expect(out).not.toContain(sha256Hex(key).slice(0, 12));
+    }
+    expect(out).not.toContain("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=");
   }, 60_000);
 
   it("the real server refuses to start in cloud mode when the control schema is missing", async () => {

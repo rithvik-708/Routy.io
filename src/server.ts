@@ -24,7 +24,7 @@ import { PostgresSessionStore } from "./core/sessions/session-store.postgres.js"
 import type { SessionStore } from "./core/sessions/session-store.js";
 import { TelemetryRetention } from "./observability/telemetry-retention.js";
 import { SpendGuard } from "./core/limits/spend-guard.js";
-import { DenyAllAuthenticator } from "./cloud/deny-all-authenticator.js";
+import { CloudKeyAuthenticator, PostgresKeyLookup } from "./cloud/key-authenticator.js";
 import { runCloudStartupChecks } from "./cloud/startup-checks.js";
 import { randomBytes } from "node:crypto";
 
@@ -63,7 +63,6 @@ async function main() {
     if (env.ignoredInCloud.providers.length > 0) {
       logger.info({ ignored: env.ignoredInCloud.providers }, "cloud mode: ignoring provider env vars and files; providers come from tenants' saved credentials");
     }
-    logger.warn("cloud mode: tenant key authentication is not available yet; every API request is rejected with 401");
   } else {
     const result = createProviderRegistry(env, providerEntries);
     providers = result.registry;
@@ -177,9 +176,21 @@ async function main() {
 
   const { app, abortInFlight } = await buildApp({
     logger,
-    // Cloud mode has no static key: an unguessable placeholder, and every request is denied.
+    // Cloud mode has no static key (tenants use their own): an unguessable, unused placeholder.
     routyApiKey: cloud ? randomBytes(32).toString("hex") : env.ROUTY_API_KEY!,
-    ...(cloud ? { authenticator: new DenyAllAuthenticator() } : {}),
+    ...(cloud
+      ? {
+          cloud: true,
+          authenticator: new CloudKeyAuthenticator({
+            lookup: new PostgresKeyLookup(db!.sql),
+            logger,
+            appUrl: env.ROUTY_DASHBOARD_URL!,
+            cacheMax: env.CLOUD_AUTH_CACHE_MAX,
+            positiveTtlMs: env.CLOUD_AUTH_CACHE_TTL_MS,
+            negativeTtlMs: env.CLOUD_AUTH_NEGATIVE_TTL_MS,
+          }),
+        }
+      : {}),
     providers,
     models,
     telemetrySink: sink,

@@ -2,6 +2,7 @@ import { ConfigError } from "./config/env.js";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 import { createAuthHook, StaticKeyAuthenticator, type Authenticator } from "./api/middleware/authentication.js";
 import { registerErrorHandling } from "./api/middleware/error-handler.js";
+import { notFoundRoute } from "./utils/errors.js";
 import { genRequestId, REQUEST_ID_HEADER } from "./api/middleware/request-id.js";
 import { registerChatCompletionsRoute } from "./api/routes/chat-completions.js";
 import { registerAnthropicMessagesRoutes } from "./api/routes/anthropic-messages.js";
@@ -43,8 +44,13 @@ export const ROUTY_VERSION = "0.1.0";
 export interface AppOptions {
   logger: Logger;
   routyApiKey: string;
-  /** Overrides the static-key authenticator (e.g. a future DB-backed one). */
+  /** Overrides the static-key authenticator (cloud mode: the tenant-key one). */
   authenticator?: Authenticator;
+  /**
+   * ROUTY_MODE=cloud: tenants share this gateway, so the global routes (provider probes,
+   * analytics, routing explain/info/quality, session lifecycle) are not registered and answer 404.
+   */
+  cloud?: boolean;
   providers: ProviderRegistry;
   models: ModelConfigInput[];
   telemetrySink: TelemetrySink;
@@ -280,7 +286,17 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     startedAt,
     version: ROUTY_VERSION,
     authenticate,
+    providerHealthRoute: !opts.cloud,
   });
+
+  if (opts.cloud) {
+    // Explicit 404s (contract C11.2) rather than "not registered": a later catch-all for other
+    // /v1/* paths (proxied to the tenant's provider) must never take these.
+    const notFound = async (request: { method: string; url: string }) => {
+      throw notFoundRoute(request.method, request.url);
+    };
+    for (const path of ["/health/providers", "/v1/routing", "/v1/routing/*", "/v1/analytics", "/v1/analytics/*"]) app.all(path, notFound);
+  }
 
   await app.register(async (v1) => {
     v1.addHook("preHandler", authenticate);
@@ -300,12 +316,13 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     registerChatCompletionsRoute(v1, inferenceDeps);
     registerAnthropicMessagesRoutes(v1, inferenceDeps);
     registerResponsesRoutes(v1, inferenceDeps);
+    if (opts.cloud) return;
     registerRoutingInfoRoutes(v1, { routing, models, quality, stats: routingStats, modelHealth });
     registerSessionLifecycleRoutes(v1, { sessions: routingConfig.session.enabled ? sessions : null });
   });
 
-  // Internal endpoints: admin key when configured.
-  await app.register(async (admin) => {
+  // Internal endpoints: admin key when configured. Not in cloud mode (global data).
+  if (!opts.cloud) await app.register(async (admin) => {
     admin.addHook("preHandler", adminAuthenticate);
     registerRoutingExplainRoute(admin, { routing, models, quality, stats: routingStats, modelHealth });
     registerRoutingAnalyticsRoutes(admin, { analytics: opts.analytics ?? null });

@@ -12,6 +12,8 @@ export interface HealthRouteDeps {
   startedAt: number;
   version: string;
   authenticate: preHandlerAsyncHookHandler;
+  /** Register GET /health/providers (global provider probes). Off in cloud mode, where it is a 404. */
+  providerHealthRoute?: boolean;
 }
 
 export function registerHealthRoutes(app: FastifyInstance, deps: HealthRouteDeps): void {
@@ -45,6 +47,8 @@ export function registerHealthRoutes(app: FastifyInstance, deps: HealthRouteDeps
       models: { servable },
     };
   });
+
+  if (deps.providerHealthRoute === false) return;
 
   /** Authenticated active check: probes each provider's /models endpoint. */
   app.get("/health/providers", { preHandler: deps.authenticate }, async () => {

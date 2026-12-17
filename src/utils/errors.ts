@@ -49,6 +49,37 @@ export const invalidApiKey = () =>
     message: "Invalid or missing API key. Send 'Authorization: Bearer <ROUTY_API_KEY>' (or 'x-api-key: <ROUTY_API_KEY>').",
   });
 
+/** A RoutyError that tells the client when to retry (sent as `Retry-After`). */
+export class RetryAfterError extends RoutyError {
+  readonly retryAfterSeconds: number;
+  constructor(opts: RoutyErrorOptions & { retryAfterSeconds: number }) {
+    super(opts);
+    this.name = "RetryAfterError";
+    this.retryAfterSeconds = opts.retryAfterSeconds;
+  }
+}
+
+// ---- Routy Cloud (contract C11.5: the messages are exact) ----
+
+/** 401 for a missing, malformed, unknown or revoked Routy key, or a deleted project. */
+export const invalidCloudApiKey = (appUrl: string) =>
+  new RoutyError({
+    status: 401,
+    type: "authentication_error",
+    code: "invalid_api_key",
+    message: `Invalid Routy API key. Create one at ${appUrl}/projects`,
+  });
+
+/** 503: the key isn't cached and the control database can't be reached. */
+export const keyVerificationUnavailable = () =>
+  new RetryAfterError({
+    status: 503,
+    type: "service_unavailable_error",
+    code: "service_unavailable",
+    message: "Routy can't verify keys right now; retry shortly.",
+    retryAfterSeconds: 5,
+  });
+
 export const invalidRequest = (message: string, param?: string | null, code = "invalid_request") =>
   new RoutyError({ status: 400, type: "invalid_request_error", code, message, param: param ?? null });
 

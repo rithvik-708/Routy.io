@@ -3,16 +3,30 @@ import {
   bigint,
   bigserial,
   boolean,
+  check,
+  date,
   doublePrecision,
   index,
   integer,
   jsonb,
   numeric,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
+  uuid,
 } from "drizzle-orm/pg-core";
+
+/**
+ * Routy Cloud tenant ids (ROUTY_MODE=cloud): the control-schema project, environment and API key
+ * a row belongs to. Null in selfhosted mode. Each table gets its own builders.
+ */
+const tenantColumns = () => ({
+  projectId: uuid("project_id"),
+  environmentId: uuid("environment_id"),
+  apiKeyId: uuid("api_key_id"),
+});
 
 /**
  * One row per inference request that passed authentication. Stores metadata only:
@@ -80,13 +94,23 @@ export const inferenceRequests = pgTable(
 
     startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+
+    ...tenantColumns(),
+    /** Cloud: the client's x-routy-tag (1-64 chars of [A-Za-z0-9._:-]), for spend by feature. */
+    tag: text("tag"),
+    /** Always true for rows that exist (requests over the daily limit write no row); kept for clarity. */
+    analysed: boolean("analysed").notNull().default(true),
   },
   // Only the indexes queries use: every aggregate filters on created_at (stats, analytics),
-  // sessions look rows up by session_id. Each extra index is write cost on the hottest table.
+  // sessions look rows up by session_id. Each extra index is write cost on the hottest table,
+  // so the cloud indexes are partial: selfhosted rows (project_id null) never enter them.
   (t) => [
     uniqueIndex("inference_requests_request_id_uq").on(t.requestId),
     index("inference_requests_session_idx").on(t.sessionId, t.id),
     index("inference_requests_created_at_idx").on(t.createdAt),
+    index("inference_requests_project_created_idx").on(t.projectId, t.createdAt.desc()).where(sql`project_id is not null`),
+    index("inference_requests_project_env_created_idx").on(t.projectId, t.environmentId, t.createdAt.desc()).where(sql`project_id is not null`),
+    index("inference_requests_project_tag_created_idx").on(t.projectId, t.tag, t.createdAt).where(sql`tag is not null`),
   ],
 );
 
@@ -181,6 +205,8 @@ export const routingDecisions = pgTable(
     apiFormat: text("api_format", { enum: ["chat_completions", "responses", "messages"] }).notNull().default("chat_completions"),
 
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+
+    ...tenantColumns(),
   },
   (t) => [
     uniqueIndex("routing_decisions_decision_id_uq").on(t.decisionId),
@@ -189,6 +215,7 @@ export const routingDecisions = pgTable(
     index("routing_decisions_request_id_idx").on(t.requestId),
     index("routing_decisions_created_at_idx").on(t.createdAt),
     index("routing_decisions_mode_created_idx").on(t.mode, t.createdAt),
+    index("routing_decisions_project_created_idx").on(t.projectId, t.createdAt.desc()).where(sql`project_id is not null`),
   ],
 );
 
@@ -241,6 +268,10 @@ export const routingSessions = pgTable(
     recent: jsonb("recent").notNull().default(sql`'[]'::jsonb`),
     taskMetadata: jsonb("task_metadata"),
     version: integer("version").notNull().default(0),
+
+    // Cloud: session_id is stored as `{environment_id}:{client session id}` (unique per
+    // environment); the ids are also kept here. Not indexed: a session save must stay a HOT update.
+    ...tenantColumns(),
   },
   // No index covers last_activity_at, which every save changes: when none of the indexed
   // columns change, a save is a HOT update (fillfactor 80 leaves room on the page; set in
@@ -274,6 +305,61 @@ export const qualityChecks = pgTable(
     score: integer("score").notNull(),
     passed: boolean("passed").notNull(),
     rubricVersion: text("rubric_version").notNull(),
+    ...tenantColumns(),
   },
   (t) => [index("quality_checks_created_at_idx").on(t.createdAt), index("quality_checks_model_category_idx").on(t.modelId, t.category)],
 );
+
+// ---- Routy Cloud daily aggregates (ROUTY_MODE=cloud; empty in selfhosted mode) ----
+
+/** Per project, environment and UTC day: every counted request, analysed or not (contract C10). */
+export const projectUsageDaily = pgTable(
+  "project_usage_daily",
+  {
+    projectId: uuid("project_id").notNull(),
+    environmentId: uuid("environment_id").notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    requests: bigint("requests", { mode: "number" }).notNull().default(0),
+    analysedRequests: bigint("analysed_requests", { mode: "number" }).notNull().default(0),
+    unanalysedRequests: bigint("unanalysed_requests", { mode: "number" }).notNull().default(0),
+    blockedRequests: bigint("blocked_requests", { mode: "number" }).notNull().default(0),
+    inputTokens: bigint("input_tokens", { mode: "number" }).notNull().default(0),
+    outputTokens: bigint("output_tokens", { mode: "number" }).notNull().default(0),
+    cachedInputTokens: bigint("cached_input_tokens", { mode: "number" }).notNull().default(0),
+    costUsd: numeric("cost_usd", { precision: 20, scale: 10 }).notNull().default("0"),
+    proxiedRequests: bigint("proxied_requests", { mode: "number" }).notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.environmentId, t.day] })],
+);
+
+/** The first time a project entered each limit state on a UTC day (C12 usage warning_at/exceeded_at/blocked_at). */
+export const projectLimitEvents = pgTable(
+  "project_limit_events",
+  {
+    projectId: uuid("project_id").notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    kind: text("kind").notNull(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.day, t.kind] }), check("project_limit_events_kind_check", sql`${t.kind} in ('warning','exceeded','blocked')`)],
+);
+
+/** Per Routy API key and UTC day (C12 keys-usage). */
+export const apiKeyUsageDaily = pgTable(
+  "api_key_usage_daily",
+  {
+    keyId: uuid("key_id").notNull(),
+    projectId: uuid("project_id").notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    requests: bigint("requests", { mode: "number" }).notNull().default(0),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true, mode: "date" }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.keyId, t.day] })],
+);
+
+/** Projects whose telemetry must be deleted (C12 DELETE …/data); the retention job does it and sets done_at. */
+export const projectPurges = pgTable("project_purges", {
+  projectId: uuid("project_id").primaryKey(),
+  requestedAt: timestamp("requested_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  doneAt: timestamp("done_at", { withTimezone: true, mode: "date" }),
+});
