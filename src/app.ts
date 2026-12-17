@@ -8,6 +8,8 @@ import { ProjectStats } from "./cloud/project-stats.js";
 import { TenantRouting } from "./cloud/tenant-routing.js";
 import type { TenantRuntime } from "./cloud/tenant-runtime.js";
 import type { UsageCounter } from "./cloud/usage-counter.js";
+import { registerInternalRoutes } from "./api/routes/internal.js";
+import type { CloudAnalyticsService } from "./analytics/cloud-analytics.service.js";
 import { registerCloudModelsRoutes, registerCloudProxyRoute } from "./api/routes/cloud.js";
 import { genCloudRequestId, genRequestId, REQUEST_ID_HEADER } from "./api/middleware/request-id.js";
 import { registerChatCompletionsRoute } from "./api/routes/chat-completions.js";
@@ -61,6 +63,8 @@ export interface AppOptions {
   tenants?: TenantRuntime;
   /** Routy Cloud: daily usage, limits and spend caps (required with `tenants`; flushed on close). */
   usage?: UsageCounter;
+  /** Routy Cloud: the dashboard's API under /internal/v1 (contract C12) and its token. */
+  internalApi?: { token: string; analytics: CloudAnalyticsService };
   /** Routy Cloud: one project's routing statistics (Postgres in production). Default: kept in memory, per project. */
   projectStats?: (projectId: string) => RoutingStatsSource;
   /** Routy Cloud: longest wait for a proxied request's response headers (REQUEST_TIMEOUT_MS). */
@@ -340,6 +344,8 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     };
     for (const path of ["/health/providers", "/v1/routing", "/v1/routing/*", "/v1/analytics", "/v1/analytics/*"]) app.all(path, notFound);
   }
+
+  if (opts.cloud && opts.tenants && opts.internalApi) await registerInternalRoutes(app, { ...opts.internalApi, catalogue: opts.tenants.catalogue });
 
   await app.register(async (v1) => {
     v1.addHook("preHandler", authenticate);

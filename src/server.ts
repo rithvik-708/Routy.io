@@ -9,6 +9,7 @@ import { createDatabase, type DatabaseHandle } from "./database/client.js";
 import { createLogger } from "./observability/logger.js";
 import { LogTelemetrySink, PostgresTelemetrySink, type TelemetrySink } from "./observability/telemetry.service.js";
 import { RoutingAnalyticsService } from "./analytics/routing-analytics.service.js";
+import { CloudAnalyticsService } from "./analytics/cloud-analytics.service.js";
 import { SessionAnalyticsService } from "./analytics/session-analytics.service.js";
 import { DisabledResearchPredictor, HttpResearchPredictor } from "./core/routing/prediction/research-model.adapter.js";
 import { loadQualityScoresFile } from "./core/routing/quality/quality-store.js";
@@ -193,6 +194,7 @@ async function main() {
       ? {
           cloud: true,
           usage: usage!,
+          internalApi: { token: env.ROUTY_INTERNAL_TOKEN!, analytics: new CloudAnalyticsService(analyticsDb!) },
           projectStats: (projectId: string) => new PostgresRoutingStats(analyticsDb!, logger, { ...routing.stats, projectId, onDemand: true }),
           cloudProxyTimeoutMs: env.REQUEST_TIMEOUT_MS,
           cloudDatabaseCheck: () => db!.ping(2_000),
