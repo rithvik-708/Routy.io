@@ -19,6 +19,8 @@ export interface DatabaseOptions {
   statementTimeoutMs?: number;
   /** Shown in pg_stat_activity, so a slow query can be traced to the pool that ran it. */
   applicationName?: string;
+  /** search_path for every connection of this pool (DATABASE_SCHEMA). Unset = the server's default. */
+  searchPath?: string;
 }
 
 export function createDatabase(url: string, opts: DatabaseOptions = {}): DatabaseHandle {
@@ -30,6 +32,7 @@ export function createDatabase(url: string, opts: DatabaseOptions = {}): Databas
     connection: {
       application_name: opts.applicationName ?? "routy",
       ...(opts.statementTimeoutMs ? { statement_timeout: opts.statementTimeoutMs } : {}),
+      ...(opts.searchPath ? { search_path: opts.searchPath } : {}),
     },
   });
   const db = drizzle(client, { schema });

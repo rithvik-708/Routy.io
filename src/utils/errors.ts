@@ -7,6 +7,7 @@
 export type RoutyErrorType =
   | "invalid_request_error"
   | "authentication_error"
+  | "permission_error"
   | "rate_limit_error"
   | "upstream_error"
   | "service_unavailable_error"
@@ -47,6 +48,90 @@ export const invalidApiKey = () =>
     type: "authentication_error",
     code: "invalid_api_key",
     message: "Invalid or missing API key. Send 'Authorization: Bearer <ROUTY_API_KEY>' (or 'x-api-key: <ROUTY_API_KEY>').",
+  });
+
+/** A RoutyError that tells the client when to retry (sent as `Retry-After`). */
+export class RetryAfterError extends RoutyError {
+  readonly retryAfterSeconds: number;
+  constructor(opts: RoutyErrorOptions & { retryAfterSeconds: number }) {
+    super(opts);
+    this.name = "RetryAfterError";
+    this.retryAfterSeconds = opts.retryAfterSeconds;
+  }
+}
+
+// ---- Routy Cloud (contract C11.5: the messages are exact) ----
+
+/** 401 for a missing, malformed, unknown or revoked Routy key, or a deleted project. */
+export const invalidCloudApiKey = (appUrl: string) =>
+  new RoutyError({
+    status: 401,
+    type: "authentication_error",
+    code: "invalid_api_key",
+    message: `Invalid Routy API key. Create one at ${appUrl}/projects`,
+  });
+
+/** 503: the key isn't cached and the control database can't be reached. */
+export const keyVerificationUnavailable = () =>
+  new RetryAfterError({
+    status: 503,
+    type: "service_unavailable_error",
+    code: "service_unavailable",
+    message: "Routy can't verify keys right now; retry shortly.",
+    retryAfterSeconds: 5,
+  });
+
+/** 502: the saved provider key can't be decrypted (C6). */
+export const providerCredentialUnreadable = (appUrl: string, provider: string, projectSlug: string) =>
+  new RoutyError({
+    status: 502,
+    type: "upstream_error",
+    code: "provider_credential_unreadable",
+    message: `Routy couldn't read the saved ${provider} key. Re-add it at ${appUrl}/p/${projectSlug}/providers`,
+  });
+
+/** The cloud message for an upstream 401/403 on a tenant's saved key (code provider_authentication_failed). */
+export const tenantProviderRejectedKeyMessage = (appUrl: string, provider: string, last4: string, projectSlug: string) =>
+  `${provider} rejected the key saved in Routy (ending ${last4}). Update it at ${appUrl}/p/${projectSlug}/providers`;
+
+/** 403: model "auto" on the Free plan (C8). */
+export const planFeatureUnavailable = (appUrl: string) =>
+  new RoutyError({
+    status: 403,
+    type: "permission_error",
+    code: "plan_feature_unavailable",
+    param: "model",
+    message: `Model "auto" needs Routy Pro. Name a model, or upgrade at ${appUrl}/billing`,
+  });
+
+/** 400: model "auto" in an environment set to passthrough (C9). */
+export const routingDisabled = (appUrl: string, projectSlug: string) =>
+  new RoutyError({
+    status: 400,
+    type: "invalid_request_error",
+    code: "routing_disabled",
+    param: "model",
+    message: `Routing is off in this environment (passthrough). Name a model, or change the mode at ${appUrl}/p/${projectSlug}/routing`,
+  });
+
+/** 400: the model resolves to a provider the project has no active key for (C11.6). */
+export const providerNotConfigured = (appUrl: string, provider: string, projectSlug: string) =>
+  new RoutyError({
+    status: 400,
+    type: "invalid_request_error",
+    code: "provider_not_configured",
+    param: "model",
+    message: `This project has no ${provider} key. Add one at ${appUrl}/p/${projectSlug}/providers`,
+  });
+
+/** 400: no provider can be told apart for the requested model (C11.6). */
+export const cloudModelNotFound = (appUrl: string, projectSlug: string, model: string) =>
+  new RoutyError({
+    status: 400,
+    type: "invalid_request_error",
+    code: "model_not_found",
+    param: "model",
+    message: `Routy can't tell which provider serves "${model}". Use "<provider>/${model}" (for example "deepinfra/${model}"), or add the provider at ${appUrl}/p/${projectSlug}/providers`,
   });
 
 export const invalidRequest = (message: string, param?: string | null, code = "invalid_request") =>

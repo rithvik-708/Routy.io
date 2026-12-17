@@ -2,6 +2,10 @@ import { ConfigError } from "./config/env.js";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 import { createAuthHook, StaticKeyAuthenticator, type Authenticator } from "./api/middleware/authentication.js";
 import { registerErrorHandling } from "./api/middleware/error-handler.js";
+import { notFoundRoute } from "./utils/errors.js";
+import type { TenantRuntime } from "./cloud/tenant-runtime.js";
+import type { ProxiedRequestCounter } from "./cloud/proxied-counter.js";
+import { registerCloudModelsRoutes, registerCloudProxyRoute } from "./api/routes/cloud.js";
 import { genRequestId, REQUEST_ID_HEADER } from "./api/middleware/request-id.js";
 import { registerChatCompletionsRoute } from "./api/routes/chat-completions.js";
 import { registerAnthropicMessagesRoutes } from "./api/routes/anthropic-messages.js";
@@ -43,8 +47,21 @@ export const ROUTY_VERSION = "0.1.0";
 export interface AppOptions {
   logger: Logger;
   routyApiKey: string;
-  /** Overrides the static-key authenticator (e.g. a future DB-backed one). */
+  /** Overrides the static-key authenticator (cloud mode: the tenant-key one). */
   authenticator?: Authenticator;
+  /**
+   * ROUTY_MODE=cloud: tenants share this gateway, so the global routes (provider probes,
+   * analytics, routing explain/info/quality, session lifecycle) are not registered and answer 404.
+   */
+  cloud?: boolean;
+  /** Routy Cloud: tenants' credentials and provider instances (required for cloud inference). */
+  tenants?: TenantRuntime;
+  /** Routy Cloud: counts proxied /v1/* requests (flushed on close). */
+  proxiedCounter?: ProxiedRequestCounter;
+  /** Routy Cloud: longest wait for a proxied request's response headers (REQUEST_TIMEOUT_MS). */
+  cloudProxyTimeoutMs?: number;
+  /** Routy Cloud: GET /health's database check (select 1 within 2 s). */
+  cloudDatabaseCheck?: () => Promise<boolean>;
   providers: ProviderRegistry;
   models: ModelConfigInput[];
   telemetrySink: TelemetrySink;
@@ -280,11 +297,31 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     startedAt,
     version: ROUTY_VERSION,
     authenticate,
+    providerHealthRoute: !opts.cloud,
+    ...(opts.cloud && opts.cloudDatabaseCheck ? { cloudDatabaseCheck: opts.cloudDatabaseCheck } : {}),
   });
+
+  if (opts.cloud) {
+    // Explicit 404s (contract C11.2) rather than "not registered": a later catch-all for other
+    // /v1/* paths (proxied to the tenant's provider) must never take these.
+    const notFound = async (request: { method: string; url: string }) => {
+      throw notFoundRoute(request.method, request.url);
+    };
+    for (const path of ["/health/providers", "/v1/routing", "/v1/routing/*", "/v1/analytics", "/v1/analytics/*"]) app.all(path, notFound);
+  }
 
   await app.register(async (v1) => {
     v1.addHook("preHandler", authenticate);
-    registerModelsRoutes(v1, { models, startedAt, autoModelIds: routingConfig.enabled ? routingConfig.autoModelIds : [] });
+    if (opts.cloud && opts.tenants) {
+      registerCloudModelsRoutes(v1, { tenants: opts.tenants, startedAt });
+      // Its own plugin: it replaces the body parsers (bodies stream upstream unread).
+      const tenants = opts.tenants;
+      await v1.register(async (proxy) =>
+        registerCloudProxyRoute(proxy, { tenants, timeoutMs: opts.cloudProxyTimeoutMs ?? 60_000, ...(opts.proxiedCounter ? { counter: opts.proxiedCounter } : {}) }),
+      );
+    } else {
+      registerModelsRoutes(v1, { models, startedAt, autoModelIds: routingConfig.enabled ? routingConfig.autoModelIds : [] });
+    }
     const inferenceDeps = {
       inference,
       telemetry,
@@ -293,6 +330,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
       routing,
       ...(spendGuard ? { spendGuard } : {}),
       passthrough: opts.passthrough ?? false,
+      ...(opts.tenants ? { tenants: opts.tenants } : {}),
       shutdownSignal: shutdown.signal,
       ...(opts.firstDataHoldMs !== undefined ? { firstDataHoldMs: opts.firstDataHoldMs } : {}),
       ...(opts.clientStallMs !== undefined ? { clientStallMs: opts.clientStallMs } : {}),
@@ -300,12 +338,13 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     registerChatCompletionsRoute(v1, inferenceDeps);
     registerAnthropicMessagesRoutes(v1, inferenceDeps);
     registerResponsesRoutes(v1, inferenceDeps);
+    if (opts.cloud) return;
     registerRoutingInfoRoutes(v1, { routing, models, quality, stats: routingStats, modelHealth });
     registerSessionLifecycleRoutes(v1, { sessions: routingConfig.session.enabled ? sessions : null });
   });
 
-  // Internal endpoints: admin key when configured.
-  await app.register(async (admin) => {
+  // Internal endpoints: admin key when configured. Not in cloud mode (global data).
+  if (!opts.cloud) await app.register(async (admin) => {
     admin.addHook("preHandler", adminAuthenticate);
     registerRoutingExplainRoute(admin, { routing, models, quality, stats: routingStats, modelHealth });
     registerRoutingAnalyticsRoutes(admin, { analytics: opts.analytics ?? null });
@@ -325,6 +364,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
       await telemetry.flush();
       await routingTelemetry.flush();
       await sessions.stop();
+      await opts.proxiedCounter?.stop();
     })();
     const timedOut = new Promise<"timeout">((resolve) => (timer = setTimeout(() => resolve("timeout"), flushMs)));
     const r = await Promise.race([flushed.then(() => "done" as const), timedOut]).finally(() => clearTimeout(timer));

@@ -9,7 +9,9 @@ if ((process.env.TELEMETRY_SINK ?? "postgres") === "postgres") {
     process.exit(1);
   }
   try {
-    await runMigrations(url);
+    // DATABASE_SCHEMA (cloud mode: telemetry) puts the gateway's tables in that schema.
+    const schema = process.env.DATABASE_SCHEMA?.trim();
+    await runMigrations(url, schema ? { searchPath: schema } : {});
     console.log("Database migrations applied.");
   } catch (err) {
     console.error(`Database migration failed: ${err instanceof Error ? err.message : String(err)}`);
