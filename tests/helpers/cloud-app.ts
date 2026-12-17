@@ -4,10 +4,10 @@ import { pino } from "pino";
 import { buildApp, type AppOptions, type RoutyApp } from "../../src/app.js";
 import { Catalogue, catalogueEntrySchema, type CatalogueEntry } from "../../src/cloud/catalogue.js";
 import { encryptCredential } from "../../src/cloud/credential-crypto.js";
-import { CloudKeyAuthenticator, type KeyRow } from "../../src/cloud/key-authenticator.js";
+import { CloudKeyAuthenticator, type KeyLookup, type KeyRow } from "../../src/cloud/key-authenticator.js";
 import { generateApiKey, sha256Hex, type EnvironmentName } from "../../src/cloud/keys.js";
 import { PROVIDER_PRESETS, type ProviderPresetId } from "../../src/cloud/provider-presets.js";
-import { TenantRuntime, type CredentialRow } from "../../src/cloud/tenant-runtime.js";
+import { TenantRuntime, type CredentialRow, type CredentialSource } from "../../src/cloud/tenant-runtime.js";
 import { UsageCounter } from "../../src/cloud/usage-counter.js";
 import { CLOUD_ROUTING_CONFIG_PATH } from "../../src/config/env.js";
 import { PriceSheet, type PriceSheetEntry } from "../../src/config/price-sheet.js";
@@ -162,7 +162,7 @@ export interface CloudTestApp extends RoutyApp {
   authenticator: CloudKeyAuthenticator;
   /** Script the next answers; default: answer(). Receives every call. */
   respond: (fn: ((call: UpstreamCall) => Response | Promise<Response>) | null) => void;
-  chat: (t: TestTenant, body: Record<string, unknown>, headers?: Record<string, string>) => Promise<LightMyRequestResponse>;
+  chat: (t: Pick<TestTenant, "key">, body: Record<string, unknown>, headers?: Record<string, string>) => Promise<LightMyRequestResponse>;
   /** Wait for every decision and row of the requests so far. */
   settle: () => Promise<void>;
 }
@@ -175,6 +175,11 @@ export interface CloudTestOptions {
   telemetrySink?: TelemetrySink;
   routingSink?: RoutingTelemetrySink;
   app?: Partial<AppOptions>;
+  /** Real lookups (Postgres) instead of the stubs over `tenants`. */
+  lookup?: KeyLookup;
+  source?: CredentialSource;
+  keyTtlMs?: number;
+  credentialsTtlMs?: number;
 }
 
 /** A stand-in for postgres.js: every query answers `rows`; `begin` runs its callback on the same stand-in. */
@@ -201,7 +206,7 @@ export async function startCloudApp(opts: CloudTestOptions): Promise<CloudTestAp
     return script ? script(call) : answer(call);
   };
   const runtime = new TenantRuntime({
-    source: { activeCredentials: async (p, e) => opts.tenants.find((t) => t.row.project_id === p && t.row.environment_id === e)?.credentials ?? [] },
+    source: opts.source ?? { activeCredentials: async (p, e) => opts.tenants.find((t) => t.row.project_id === p && t.row.environment_id === e)?.credentials ?? [] },
     keys: { get: (v) => (v === 1 ? MASTER_KEY : undefined) },
     catalogue: opts.catalogue ?? testCatalogue(),
     logger,
@@ -209,7 +214,7 @@ export async function startCloudApp(opts: CloudTestOptions): Promise<CloudTestAp
     timeoutMs: 5_000,
     queueTimeoutMs: 50,
     allowPrivateUpstreams: true,
-    credentialsTtlMs: 30_000,
+    credentialsTtlMs: opts.credentialsTtlMs ?? 30_000,
     providerCacheMax: 100,
     fetchImpl,
   });
@@ -217,11 +222,11 @@ export async function startCloudApp(opts: CloudTestOptions): Promise<CloudTestAp
   const records = new InMemoryTelemetrySink();
   const decisions = new InMemoryRoutingTelemetrySink();
   const authenticator = new CloudKeyAuthenticator({
-    lookup: { findByHash: async (h) => opts.tenants.find((t) => sha256Hex(t.key) === h)?.row ?? null },
+    lookup: opts.lookup ?? { findByHash: async (h) => opts.tenants.find((t) => sha256Hex(t.key) === h)?.row ?? null },
     logger,
     appUrl: APP_URL,
     cacheMax: 100,
-    positiveTtlMs: 60_000,
+    positiveTtlMs: opts.keyTtlMs ?? 60_000,
     negativeTtlMs: 10_000,
   });
   const routy = await buildApp({
@@ -248,7 +253,7 @@ export async function startCloudApp(opts: CloudTestOptions): Promise<CloudTestAp
     runtime,
     authenticator,
     respond: (fn: typeof script) => void (script = fn),
-    chat: (t: TestTenant, body: Record<string, unknown>, headers: Record<string, string> = {}): Promise<LightMyRequestResponse> =>
+    chat: (t: Pick<TestTenant, "key">, body: Record<string, unknown>, headers: Record<string, string> = {}): Promise<LightMyRequestResponse> =>
       routy.app.inject({
         method: "POST",
         url: "/v1/chat/completions",
