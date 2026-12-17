@@ -1,5 +1,8 @@
 # Routy HTTP API (Phases 1–3)
 
+This page describes a self-hosted gateway. [Routy Cloud](#routy-cloud) uses the same three inference
+APIs; its section at the end lists what differs.
+
 Base URL: `http://<host>:<port>` (default `http://127.0.0.1:4000`).
 
 Authentication: every `/v1/*` route requires `Authorization: Bearer <ROUTY_API_KEY>` or
@@ -347,3 +350,109 @@ All errors use one envelope:
 Upstream response bodies, stack traces and credentials are never returned to clients.
 Provider validation messages are passed through only for `provider_rejected_request`,
 after credential-like strings are redacted and the text is truncated.
+
+## Routy Cloud
+
+The hosted gateway serves the same `/v1/chat/completions`, `/v1/responses`, `/v1/messages` and
+`/v1/messages/count_tokens`. What differs:
+
+### Base URL and key
+
+| SDK | Base URL | Key |
+|---|---|---|
+| OpenAI | `OPENAI_BASE_URL=https://<API origin>/v1` | `OPENAI_API_KEY=rty_…` |
+| Anthropic | `ANTHROPIC_BASE_URL=https://<API origin>` (**no `/v1`**: the SDK adds it) | `ANTHROPIC_API_KEY=rty_…` |
+
+The key is read from `Authorization: Bearer …`, else from `x-api-key`. Each key belongs to one
+environment of one project: `rty_prod_…`, `rty_stg_…` or `rty_dev_…`.
+
+### Which model runs, and on which of your providers
+
+The first rule that matches decides:
+
+1. `auto` or `routy/auto`: Routy chooses among your providers' models (Pro and Enterprise).
+2. `<provider>/<model>`, where you have saved a key for that provider: that provider, with the rest as the
+   model name. For example `deepinfra/meta-llama/Llama-3.3-70B-Instruct-Turbo`, or `<slug>/<model>` for a
+   custom provider.
+3. A model Routy lists, by id or alias: its provider.
+4. A well-known prefix: `gpt-`, `o1`…`o9`, `chatgpt-`, `text-embedding-`, `omni-` go to OpenAI, `claude-` to
+   Anthropic, `gemini-` and `gemma-` to Google.
+5. You have exactly one provider key: that provider.
+6. Otherwise `400 model_not_found`.
+
+A model is never refused because Routy doesn't list it. If Routy has no price for it, its cost is shown as
+unknown. A provider key saved for one environment is used there instead of the project's.
+
+`GET /v1/models` lists the models Routy knows that your saved keys can serve, and `auto` on Pro and Enterprise.
+
+### Modes
+
+Each environment has a mode, set in the dashboard:
+
+| Mode | A model you name | `auto` |
+|---|---|---|
+| Shadow (default) | Served as named. Routy also records what it would have picked | Routed (Pro, Enterprise) |
+| Passthrough | Served as named, with no routing, shadow or sessions | `400 routing_disabled` |
+
+The environment also sets the routing strategy, so `routing.strategy`, constraints, `session_affinity` and
+`fallback_models` in the request are refused with `400 invalid_routing_control`. In passthrough the `routing`
+block is ignored.
+
+### Other endpoints
+
+Any other `/v1/*` path (embeddings, moderations, audio, images, files, batches, fine-tuning, …) goes to your
+OpenAI key unchanged, or to your Anthropic key when the request has an `anthropic-version` header. These calls
+don't count toward the daily limit and aren't analysed.
+
+`GET /health` needs no key and answers only `{"status":"ok"}`, or 503 when the database can't be reached.
+`/health/providers`, `/v1/analytics/*` and `/v1/routing/*` don't exist (404); the dashboard shows those numbers.
+
+### Headers
+
+| Request header | |
+|---|---|
+| `x-routy-tag` | Optional. 1–64 characters of `A-Z a-z 0-9 . _ : -`, for spend by feature. An invalid tag is ignored, not an error |
+| `x-routy-session-id` and the client session headers | As self-hosted, and separate for each environment |
+| `x-request-id` | Ignored: Routy always creates the id, and returns it |
+
+| Response header, in addition to the self-hosted ones | |
+|---|---|
+| `x-routy-environment` | `production`, `staging` or `development` |
+| `x-routy-limit` | `ok`, `warning`, `exceeded` or `blocked` (below) |
+| `x-routy-analysed` | `false` when the request was served but not analysed |
+
+They are on every inference response, errors included, once the key is accepted.
+
+### Daily limit
+
+Every request to the three inference APIs counts, whatever its outcome, per project and UTC day. On Free the
+limit is 5,000 a day. Pro and Enterprise have none unless one was set for the project.
+
+| `x-routy-limit` | When | What happens |
+|---|---|---|
+| `ok` | Up to 80% of the limit | |
+| `warning` | Above 80%, up to the limit | Nothing changes |
+| `exceeded` | Above the limit, up to ten times it | The request is **still served**, as named, but not analysed |
+| `blocked` | Above ten times the limit | `429 plan_limit_exceeded` until 00:00 UTC |
+
+The count is shared between servers every few seconds, so a threshold can be passed by a few seconds of traffic.
+
+### Errors
+
+In the same envelope as above (Anthropic's on `/v1/messages`). Messages say what to do, with a link to the right
+dashboard page.
+
+| HTTP | code | type | Meaning |
+|---|---|---|---|
+| 401 | `invalid_api_key` | `authentication_error` | Missing, malformed, unknown or revoked key, or a deleted project |
+| 403 | `plan_feature_unavailable` | `permission_error` | `auto` on the Free plan |
+| 400 | `routing_disabled` | `invalid_request_error` | `auto` in a passthrough environment |
+| 400 | `provider_not_configured` | `invalid_request_error` | The model's provider has no saved key |
+| 400 | `model_not_found` | `invalid_request_error` | Routy can't tell which provider serves the model. Use `<provider>/<model>` |
+| 429 | `plan_limit_exceeded` | `rate_limit_error` | Over ten times the daily limit. `Retry-After` counts to 00:00 UTC |
+| 429 | `daily_spend_cap_reached` | `rate_limit_error` | The environment's daily spend cap is reached. `Retry-After` as above |
+| 502 | `provider_authentication_failed` | `upstream_error` | The provider rejected your saved key. Update it in the dashboard |
+| 502 | `provider_credential_unreadable` | `upstream_error` | Routy couldn't read your saved key. Enter it again |
+| 503 | `service_unavailable` | `service_unavailable_error` | Routy can't verify keys right now. `Retry-After: 5` |
+
+Checks run in this order: key, daily limit, model and plan, spend cap, provider.
