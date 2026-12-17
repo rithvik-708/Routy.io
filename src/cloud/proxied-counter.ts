@@ -63,9 +63,10 @@ export class ProxiedRequestCounter {
       counts.push(n);
     }
     try {
+      // text[] first: the gateway's pool is shared with drizzle, which replaces postgres.js's date serializer, and a date[] parameter then fails.
       await this.sql`
         insert into project_usage_daily (project_id, environment_id, day, proxied_requests)
-        select * from unnest(${projects}::uuid[], ${environments}::uuid[], ${days}::date[], ${counts}::bigint[])
+        select * from unnest(${projects}::uuid[], ${environments}::uuid[], ${days}::text[]::date[], ${counts}::bigint[])
         on conflict (project_id, environment_id, day)
         do update set proxied_requests = project_usage_daily.proxied_requests + excluded.proxied_requests`;
     } catch (err) {

@@ -391,7 +391,9 @@ describe.skipIf(!url)("cloud mode boots against the contract schema (GW-0, GW-1,
   }, 60_000);
 
   it("GW-3: proxied request counts add up in project_usage_daily, written as routy_gateway", async () => {
-    const gateway = postgres(withDb(url!, CLOUD_DB, GATEWAY), { max: 1, onnotice: () => {}, connection: { search_path: "telemetry" } });
+    // The gateway's own client, as in src/server.ts: drizzle changes how it serializes parameters.
+    const handle = createDatabase(withDb(url!, CLOUD_DB, GATEWAY), { max: 1, searchPath: "telemetry" });
+    const gateway = handle.sql;
     const lines: string[] = [];
     const counter = new ProxiedRequestCounter(gateway, pino({ level: "warn" }, { write: (s: string) => void lines.push(s) }), 60_000, () => new Date("2026-12-17T10:00:00Z"));
     const [p1, e1, e2] = ["8f1c2a64-0d6e-4f7b-9a51-3b2c1d0e9f01", "8f1c2a64-0d6e-4f7b-9a51-3b2c1d0e9f02", "8f1c2a64-0d6e-4f7b-9a51-3b2c1d0e9f03"];
@@ -411,7 +413,7 @@ describe.skipIf(!url)("cloud mode boots against the contract schema (GW-0, GW-1,
         [e2, "2026-12-17", "1", "0"],
       ]);
     } finally {
-      await gateway.end({ timeout: 5 });
+      await handle.close();
     }
   });
 
