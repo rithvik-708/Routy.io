@@ -23,6 +23,7 @@ import {
 import { PostgresRoutingStats } from "./observability/routing-stats.postgres.js";
 import { PostgresSessionStore } from "./core/sessions/session-store.postgres.js";
 import type { SessionStore } from "./core/sessions/session-store.js";
+import { CloudRetention } from "./cloud/cloud-retention.js";
 import { TelemetryRetention } from "./observability/telemetry-retention.js";
 import { SpendGuard } from "./core/limits/spend-guard.js";
 import { CloudKeyAuthenticator, PostgresKeyLookup } from "./cloud/key-authenticator.js";
@@ -82,7 +83,7 @@ async function main() {
   }
 
   let db: DatabaseHandle | null = null;
-  let retention: TelemetryRetention | null = null;
+  let retention: TelemetryRetention | CloudRetention | null = null;
   let analyticsDb: DatabaseHandle | null = null;
   let sink: TelemetrySink;
   let routingSink: RoutingTelemetrySink;
@@ -135,7 +136,8 @@ async function main() {
     sessionStore = new PostgresSessionStore(db);
     qualityCheckSink = new PostgresQualityCheckSink(db);
     sessionAnalytics = new SessionAnalyticsService(analyticsDb);
-    retention = new TelemetryRetention(db, logger, { retentionDays: env.TELEMETRY_RETENTION_DAYS });
+    // Cloud: by plan, per project (TELEMETRY_RETENTION_DAYS is selfhosted only).
+    retention = cloud ? new CloudRetention(db, logger) : new TelemetryRetention(db, logger, { retentionDays: env.TELEMETRY_RETENTION_DAYS });
   } else {
     logger.warn("TELEMETRY_SINK=log: telemetry is written to logs only, not persisted");
     sink = new LogTelemetrySink(logger);
@@ -160,7 +162,7 @@ async function main() {
   const firstDataHoldMs = firstDataHoldMsFor(models, env.REQUEST_TIMEOUT_MS);
   /** Set when shutdown starts: the telemetry flush gets whatever is left of the deadline. */
   let shutdownStartedAt = 0;
-  const POOL_CLOSE_MARGIN_MS = 2_000;
+  const POOL_CLOSE_MARGIN_MS = cloud ? 1_000 : 2_000;
 
   let spendGuard: SpendGuard | undefined;
   if (cloud && env.ROUTY_DAILY_SPEND_CAP_USD !== undefined) {
@@ -275,6 +277,8 @@ async function main() {
     }, env.SHUTDOWN_TIMEOUT_MS);
     hard.unref();
     let code = 0;
+    // Written now and again on close: whatever happens during the drain, these counts are safe.
+    void usage?.flush();
     // app.close() first: the server stops accepting requests (new ones get 503) before the
     // drain timer can end anything, whatever the retention job is doing.
     const closing = app.close();
