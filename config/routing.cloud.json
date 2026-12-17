@@ -1,5 +1,5 @@
 {
-  "$comment": "Routy Cloud routing config (ROUTY_MODE=cloud, the default ROUTING_CONFIG_PATH there). Clients cannot override strategy, constraints, shadow, session affinity or fallback models: each environment's mode and strategy come from the control schema. Per-model routing knobs come from the model catalogue, not a models map, and there is no safe default model: \"auto\" in a passthrough environment is rejected instead. Shadow evaluates every request (sample rate 1.0).",
+  "$comment": "Routy Cloud routing config (ROUTY_MODE=cloud, the default ROUTING_CONFIG_PATH there). Clients cannot override strategy, constraints, shadow, session affinity or fallback models: each environment's mode and strategy come from the control schema. Per-model routing knobs come from the model catalogue, not a models map, and there is no safe default model: \"auto\" in a passthrough environment is rejected instead. Shadow evaluates every request (sample rate 1.0). session.retentionDays is only an upper bound: ended sessions are deleted by plan (7, 90 or 365 days).",
   "enabled": true,
   "autoModelIds": [
     "auto",
@@ -42,6 +42,9 @@
     "windowHours": 168,
     "refreshMs": 60000,
     "minSamples": 5
+  },
+  "session": {
+    "retentionDays": 365
   },
   "health": {
     "cooldownMs": 30000
