@@ -29,6 +29,7 @@ import { CloudKeyAuthenticator, PostgresKeyLookup } from "./cloud/key-authentica
 import { PostgresCredentialSource, TenantRuntime } from "./cloud/tenant-runtime.js";
 import { loadCatalogue, type Catalogue } from "./cloud/catalogue.js";
 import { UsageCounter } from "./cloud/usage-counter.js";
+import { ControlCaches, ControlListener } from "./cloud/control-notifications.js";
 import { runCloudStartupChecks } from "./cloud/startup-checks.js";
 import { randomBytes } from "node:crypto";
 
@@ -186,6 +187,29 @@ async function main() {
   const usage = cloud ? new UsageCounter({ sql: db!.sql, logger, flushMs: env.CLOUD_USAGE_FLUSH_MS }) : null;
   usage?.start();
 
+  const authenticator = cloud ? new CloudKeyAuthenticator({
+    lookup: new PostgresKeyLookup(db!.sql),
+    logger,
+    appUrl: env.ROUTY_DASHBOARD_URL!,
+    cacheMax: env.CLOUD_AUTH_CACHE_MAX,
+    positiveTtlMs: env.CLOUD_AUTH_CACHE_TTL_MS,
+    negativeTtlMs: env.CLOUD_AUTH_NEGATIVE_TTL_MS,
+  }) : null;
+  const tenants = cloud ? new TenantRuntime({
+    source: new PostgresCredentialSource(db!.sql),
+    catalogue: catalogue!,
+    keys: env.credentialKeys,
+    logger,
+    appUrl: env.ROUTY_DASHBOARD_URL!,
+    timeoutMs: env.REQUEST_TIMEOUT_MS,
+    queueTimeoutMs: env.PROVIDER_QUEUE_TIMEOUT_MS,
+    allowPrivateUpstreams: env.ROUTY_ALLOW_PRIVATE_UPSTREAMS,
+    credentialsTtlMs: env.CLOUD_CONFIG_CACHE_TTL_MS,
+    providerCacheMax: env.CLOUD_PROVIDER_CACHE_MAX,
+  }) : null;
+  // Dashboard changes (revoked keys, new credentials, modes, plans) reach the caches at once.
+  const controlListener = cloud ? new ControlListener({ url: env.DATABASE_URL!, notifier: db!.sql, caches: new ControlCaches(authenticator!, tenants!, logger), logger }) : null;
+
   const { app, abortInFlight } = await buildApp({
     logger,
     // Cloud mode has no static key (tenants use their own): an unguessable, unused placeholder.
@@ -198,26 +222,8 @@ async function main() {
           projectStats: (projectId: string) => new PostgresRoutingStats(analyticsDb!, logger, { ...routing.stats, projectId, onDemand: true }),
           cloudProxyTimeoutMs: env.REQUEST_TIMEOUT_MS,
           cloudDatabaseCheck: () => db!.ping(2_000),
-          authenticator: new CloudKeyAuthenticator({
-            lookup: new PostgresKeyLookup(db!.sql),
-            logger,
-            appUrl: env.ROUTY_DASHBOARD_URL!,
-            cacheMax: env.CLOUD_AUTH_CACHE_MAX,
-            positiveTtlMs: env.CLOUD_AUTH_CACHE_TTL_MS,
-            negativeTtlMs: env.CLOUD_AUTH_NEGATIVE_TTL_MS,
-          }),
-          tenants: new TenantRuntime({
-            source: new PostgresCredentialSource(db!.sql),
-            catalogue: catalogue!,
-            keys: env.credentialKeys,
-            logger,
-            appUrl: env.ROUTY_DASHBOARD_URL!,
-            timeoutMs: env.REQUEST_TIMEOUT_MS,
-            queueTimeoutMs: env.PROVIDER_QUEUE_TIMEOUT_MS,
-            allowPrivateUpstreams: env.ROUTY_ALLOW_PRIVATE_UPSTREAMS,
-            credentialsTtlMs: env.CLOUD_CONFIG_CACHE_TTL_MS,
-            providerCacheMax: env.CLOUD_PROVIDER_CACHE_MAX,
-          }),
+          authenticator: authenticator!,
+          tenants: tenants!,
         }
       : {}),
     providers,
@@ -285,7 +291,7 @@ async function main() {
       }
     }
     clearTimeout(drain);
-    await Promise.allSettled([db?.close(), analyticsDb?.close()]);
+    await Promise.allSettled([db?.close(), analyticsDb?.close(), controlListener?.stop()]);
     await flushLogs();
     process.exit(code);
   };
@@ -294,6 +300,7 @@ async function main() {
   process.on("SIGINT", () => void shutdown("SIGINT"));
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
 
+  controlListener?.start();
   await app.listen({ host: env.HOST, port: env.PORT });
   retention?.start();
   logger.info(
