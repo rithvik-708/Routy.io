@@ -1,0 +1,1409 @@
+{
+  "$comment": "Routy Cloud model catalogue (contract C11.6, C12 #2). Facts checked against each provider's official model pages on verifiedAt; prices live in config/price-sheet.json (priceRef). A model missing here still works: clients can name it as '<provider>/<model>' or by a provider prefix. routable=true only with a price and confirmed tool calling over the endpoint Routy calls; deprecated, preview and conditional-tool-calling models are not routed automatically.",
+  "models": [
+    {
+      "id": "gpt-4o",
+      "aliases": [
+        "gpt-4o-2024-08-06",
+        "gpt-4o-2024-11-20"
+      ],
+      "provider": "openai",
+      "providerModelId": "gpt-4o",
+      "displayName": "GPT-4o",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 128000,
+      "priceRef": "openai:gpt-4o",
+      "routing": {
+        "tier": "medium",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-4o",
+        "https://developers.openai.com/api/docs/models/all",
+        "https://developers.openai.com/api/docs/deprecations"
+      ],
+      "note": "Provider shutdown date 2027-01-14."
+    },
+    {
+      "id": "gpt-4o-mini",
+      "aliases": [
+        "gpt-4o-mini-2024-07-18"
+      ],
+      "provider": "openai",
+      "providerModelId": "gpt-4o-mini",
+      "displayName": "GPT-4o mini",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 128000,
+      "priceRef": "openai:gpt-4o-mini",
+      "routing": {
+        "tier": "small",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-4o-mini",
+        "https://developers.openai.com/api/docs/models/all",
+        "https://developers.openai.com/api/docs/deprecations"
+      ],
+      "note": "Provider shutdown date 2027-01-14."
+    },
+    {
+      "id": "gpt-4.1",
+      "aliases": [
+        "gpt-4.1-2025-04-14"
+      ],
+      "provider": "openai",
+      "providerModelId": "gpt-4.1",
+      "displayName": "GPT-4.1",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1047576,
+      "priceRef": "openai:gpt-4.1",
+      "routing": {
+        "tier": "medium",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-4.1",
+        "https://developers.openai.com/api/docs/models/all",
+        "https://developers.openai.com/api/docs/deprecations"
+      ],
+      "note": "Provider shutdown date 2027-01-14."
+    },
+    {
+      "id": "gpt-4.1-mini",
+      "aliases": [
+        "gpt-4.1-mini-2025-04-14"
+      ],
+      "provider": "openai",
+      "providerModelId": "gpt-4.1-mini",
+      "displayName": "GPT-4.1 mini",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1047576,
+      "priceRef": "openai:gpt-4.1-mini",
+      "routing": {
+        "tier": "small",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-4.1-mini",
+        "https://developers.openai.com/api/docs/models/all",
+        "https://developers.openai.com/api/docs/deprecations"
+      ],
+      "note": "Provider shutdown date 2027-01-14."
+    },
+    {
+      "id": "gpt-5.1",
+      "aliases": [
+        "gpt-5.1-2025-11-13"
+      ],
+      "provider": "openai",
+      "providerModelId": "gpt-5.1",
+      "displayName": "GPT-5.1",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 400000,
+      "priceRef": "openai:gpt-5.1",
+      "routing": {
+        "tier": "large",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-5.1",
+        "https://developers.openai.com/api/docs/models/all",
+        "https://developers.openai.com/api/docs/deprecations"
+      ],
+      "note": "Provider shutdown date 2027-04-01."
+    },
+    {
+      "id": "gpt-5.2",
+      "aliases": [
+        "gpt-5.2-2025-12-11"
+      ],
+      "provider": "openai",
+      "providerModelId": "gpt-5.2",
+      "displayName": "GPT-5.2",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 400000,
+      "priceRef": "openai:gpt-5.2",
+      "routing": {
+        "tier": "large",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-5.2",
+        "https://developers.openai.com/api/docs/models/all"
+      ]
+    },
+    {
+      "id": "gpt-5.4",
+      "aliases": [
+        "gpt-5.4-2026-03-05"
+      ],
+      "provider": "openai",
+      "providerModelId": "gpt-5.4",
+      "displayName": "GPT-5.4",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1050000,
+      "priceRef": "openai:gpt-5.4",
+      "routing": {
+        "tier": "large",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-5.4",
+        "https://developers.openai.com/api/docs/models/all"
+      ]
+    },
+    {
+      "id": "gpt-5.4-mini",
+      "aliases": [
+        "gpt-5.4-mini-2026-03-17"
+      ],
+      "provider": "openai",
+      "providerModelId": "gpt-5.4-mini",
+      "displayName": "GPT-5.4 mini",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 400000,
+      "priceRef": "openai:gpt-5.4-mini",
+      "routing": {
+        "tier": "medium",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-5.4-mini",
+        "https://developers.openai.com/api/docs/models/all"
+      ]
+    },
+    {
+      "id": "gpt-5.4-nano",
+      "aliases": [
+        "gpt-5.4-nano-2026-03-17"
+      ],
+      "provider": "openai",
+      "providerModelId": "gpt-5.4-nano",
+      "displayName": "GPT-5.4 nano",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 400000,
+      "priceRef": "openai:gpt-5.4-nano",
+      "routing": {
+        "tier": "small",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-5.4-nano",
+        "https://developers.openai.com/api/docs/models/all",
+        "https://developers.openai.com/api/docs/deprecations"
+      ],
+      "note": "Provider shutdown date 2027-04-01."
+    },
+    {
+      "id": "gpt-5.5",
+      "aliases": [
+        "gpt-5.5-2026-04-23"
+      ],
+      "provider": "openai",
+      "providerModelId": "gpt-5.5",
+      "displayName": "GPT-5.5",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1050000,
+      "priceRef": "openai:gpt-5.5",
+      "routing": {
+        "tier": "large",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-5.5",
+        "https://developers.openai.com/api/docs/models/all"
+      ]
+    },
+    {
+      "id": "gpt-5.6-sol",
+      "aliases": [
+        "gpt-5.6"
+      ],
+      "provider": "openai",
+      "providerModelId": "gpt-5.6-sol",
+      "displayName": "GPT-5.6 Sol",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1050000,
+      "priceRef": "openai:gpt-5.6-sol",
+      "routing": {
+        "tier": "large",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-5.6-sol",
+        "https://developers.openai.com/api/docs/models/all"
+      ]
+    },
+    {
+      "id": "gpt-5.6-terra",
+      "aliases": [],
+      "provider": "openai",
+      "providerModelId": "gpt-5.6-terra",
+      "displayName": "GPT-5.6 Terra",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1050000,
+      "priceRef": "openai:gpt-5.6-terra",
+      "routing": {
+        "tier": "medium",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-5.6-terra",
+        "https://developers.openai.com/api/docs/models/all"
+      ]
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "aliases": [],
+      "provider": "openai",
+      "providerModelId": "gpt-5.6-luna",
+      "displayName": "GPT-5.6 Luna",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1050000,
+      "priceRef": "openai:gpt-5.6-luna",
+      "routing": {
+        "tier": "small",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-5.6-luna",
+        "https://developers.openai.com/api/docs/models/all"
+      ]
+    },
+    {
+      "id": "gpt-6-luna",
+      "aliases": [],
+      "provider": "openai",
+      "providerModelId": "gpt-6-luna",
+      "displayName": "GPT-6 Luna",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1050000,
+      "priceRef": "openai:gpt-6-luna",
+      "routing": {
+        "tier": "small",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-6-luna",
+        "https://developers.openai.com/api/docs/models/all"
+      ],
+      "note": "On chat completions, function calling works only with reasoning_effort set to none."
+    },
+    {
+      "id": "gpt-6-sol",
+      "aliases": [],
+      "provider": "openai",
+      "providerModelId": "gpt-6-sol",
+      "displayName": "GPT-6 Sol",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1050000,
+      "priceRef": "openai:gpt-6-sol",
+      "routing": {
+        "tier": "large",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-6-sol",
+        "https://developers.openai.com/api/docs/models/all"
+      ]
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "aliases": [],
+      "provider": "openai",
+      "providerModelId": "gpt-6.1-terra",
+      "displayName": "GPT-6.1 Terra",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": false,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1050000,
+      "priceRef": "openai:gpt-6.1-terra",
+      "routing": {
+        "tier": "medium",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-6.1-terra",
+        "https://developers.openai.com/api/docs/models/all"
+      ],
+      "note": "Tool calling requires the Responses API (OpenAI model page); Routy calls chat completions."
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "aliases": [],
+      "provider": "openai",
+      "providerModelId": "gpt-6.1-sol",
+      "displayName": "GPT-6.1 Sol",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1050000,
+      "priceRef": "openai:gpt-6.1-sol",
+      "routing": {
+        "tier": "large",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
+        "https://developers.openai.com/api/docs/models/all"
+      ]
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "aliases": [],
+      "provider": "openai",
+      "providerModelId": "gpt-6.2-sol",
+      "displayName": "GPT-6.2 Sol",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1050000,
+      "priceRef": "openai:gpt-6.2-sol",
+      "routing": {
+        "tier": "large",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+        "https://developers.openai.com/api/docs/models/all"
+      ]
+    },
+    {
+      "id": "gpt-6-astra",
+      "aliases": [],
+      "provider": "openai",
+      "providerModelId": "gpt-6-astra",
+      "displayName": "GPT-6 Astra",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1050000,
+      "priceRef": "openai:gpt-6-astra",
+      "routing": {
+        "tier": "large",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-6-astra",
+        "https://developers.openai.com/api/docs/models/all"
+      ]
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "aliases": [],
+      "provider": "openai",
+      "providerModelId": "gpt-6.2-astra",
+      "displayName": "GPT-6.2 Astra",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1050000,
+      "priceRef": "openai:gpt-6.2-astra",
+      "routing": {
+        "tier": "large",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+        "https://developers.openai.com/api/docs/models/all"
+      ],
+      "note": "Rejects reasoning_effort: none."
+    },
+    {
+      "id": "gpt-6.3-astra",
+      "aliases": [],
+      "provider": "openai",
+      "providerModelId": "gpt-6.3-astra",
+      "displayName": "GPT-6.3 Astra",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1050000,
+      "priceRef": "openai:gpt-6.3-astra",
+      "routing": {
+        "tier": "large",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+        "https://developers.openai.com/api/docs/models/all"
+      ]
+    },
+    {
+      "id": "claude-opus-5-5",
+      "aliases": [],
+      "provider": "anthropic",
+      "providerModelId": "claude-opus-5-5",
+      "displayName": "Claude Opus 5.5",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1000000,
+      "priceRef": "anthropic:claude-opus-5-5",
+      "routing": {
+        "tier": "large",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://platform.claude.com/docs/en/models/opus-5-5/overview",
+        "https://platform.claude.com/docs/en/about-claude/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+        "https://platform.claude.com/docs/en/build-with-claude/structured-outputs",
+        "https://platform.claude.com/docs/en/build-with-claude/vision",
+        "https://platform.claude.com/docs/en/build-with-claude/streaming",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+      ]
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "aliases": [],
+      "provider": "anthropic",
+      "providerModelId": "claude-sonnet-5-5",
+      "displayName": "Claude Sonnet 5.5",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1000000,
+      "priceRef": "anthropic:claude-sonnet-5-5",
+      "routing": {
+        "tier": "medium",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://platform.claude.com/docs/en/models/sonnet-5-5/overview",
+        "https://platform.claude.com/docs/en/about-claude/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+        "https://platform.claude.com/docs/en/build-with-claude/structured-outputs",
+        "https://platform.claude.com/docs/en/build-with-claude/vision",
+        "https://platform.claude.com/docs/en/build-with-claude/streaming",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+      ]
+    },
+    {
+      "id": "claude-haiku-5-5",
+      "aliases": [],
+      "provider": "anthropic",
+      "providerModelId": "claude-haiku-5-5",
+      "displayName": "Claude Haiku 5.5",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1000000,
+      "priceRef": "anthropic:claude-haiku-5-5",
+      "routing": {
+        "tier": "small",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://platform.claude.com/docs/en/models/haiku-5-5/overview",
+        "https://platform.claude.com/docs/en/about-claude/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+        "https://platform.claude.com/docs/en/build-with-claude/structured-outputs",
+        "https://platform.claude.com/docs/en/build-with-claude/vision",
+        "https://platform.claude.com/docs/en/build-with-claude/streaming",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+      ]
+    },
+    {
+      "id": "claude-fable-5-2",
+      "aliases": [],
+      "provider": "anthropic",
+      "providerModelId": "claude-fable-5-2",
+      "displayName": "Claude Fable 5.2",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1000000,
+      "priceRef": "anthropic:claude-fable-5-2",
+      "routing": {
+        "tier": "large",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://platform.claude.com/docs/en/models/fable-5-2/overview",
+        "https://platform.claude.com/docs/en/about-claude/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+        "https://platform.claude.com/docs/en/build-with-claude/structured-outputs",
+        "https://platform.claude.com/docs/en/build-with-claude/vision",
+        "https://platform.claude.com/docs/en/build-with-claude/streaming",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+      ]
+    },
+    {
+      "id": "claude-sonnet-4-6",
+      "aliases": [],
+      "provider": "anthropic",
+      "providerModelId": "claude-sonnet-4-6",
+      "displayName": "Claude Sonnet 4.6",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1000000,
+      "priceRef": "anthropic:claude-sonnet-4-6",
+      "routing": {
+        "tier": "medium",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://platform.claude.com/docs/en/models/sonnet-4-6/overview",
+        "https://platform.claude.com/docs/en/about-claude/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+        "https://platform.claude.com/docs/en/build-with-claude/structured-outputs",
+        "https://platform.claude.com/docs/en/build-with-claude/vision",
+        "https://platform.claude.com/docs/en/build-with-claude/streaming",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+      ],
+      "note": "Legacy model (still active)."
+    },
+    {
+      "id": "claude-haiku-4-5",
+      "aliases": [
+        "claude-haiku-4-5-20251001"
+      ],
+      "provider": "anthropic",
+      "providerModelId": "claude-haiku-4-5",
+      "displayName": "Claude Haiku 4.5",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 200000,
+      "priceRef": "anthropic:claude-haiku-4-5",
+      "routing": {
+        "tier": "small",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://platform.claude.com/docs/en/models/haiku-4-5/overview",
+        "https://platform.claude.com/docs/en/about-claude/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+        "https://platform.claude.com/docs/en/build-with-claude/structured-outputs",
+        "https://platform.claude.com/docs/en/build-with-claude/vision",
+        "https://platform.claude.com/docs/en/build-with-claude/streaming",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+      ],
+      "note": "Legacy model (still active)."
+    },
+    {
+      "id": "claude-opus-5",
+      "aliases": [],
+      "provider": "anthropic",
+      "providerModelId": "claude-opus-5",
+      "displayName": "Claude Opus 5",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1000000,
+      "priceRef": null,
+      "routing": {
+        "tier": "large",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://platform.claude.com/docs/en/models/opus-5/overview",
+        "https://platform.claude.com/docs/en/about-claude/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+        "https://platform.claude.com/docs/en/build-with-claude/structured-outputs",
+        "https://platform.claude.com/docs/en/build-with-claude/vision",
+        "https://platform.claude.com/docs/en/build-with-claude/streaming",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+      ],
+      "note": "No price in config/price-sheet.json: unpriced."
+    },
+    {
+      "id": "claude-sonnet-5",
+      "aliases": [],
+      "provider": "anthropic",
+      "providerModelId": "claude-sonnet-5",
+      "displayName": "Claude Sonnet 5",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1000000,
+      "priceRef": null,
+      "routing": {
+        "tier": "medium",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://platform.claude.com/docs/en/models/sonnet-5/overview",
+        "https://platform.claude.com/docs/en/about-claude/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+        "https://platform.claude.com/docs/en/build-with-claude/structured-outputs",
+        "https://platform.claude.com/docs/en/build-with-claude/vision",
+        "https://platform.claude.com/docs/en/build-with-claude/streaming",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+      ],
+      "note": "No price in config/price-sheet.json: unpriced."
+    },
+    {
+      "id": "claude-opus-4-8",
+      "aliases": [],
+      "provider": "anthropic",
+      "providerModelId": "claude-opus-4-8",
+      "displayName": "Claude Opus 4.8",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1000000,
+      "priceRef": null,
+      "routing": {
+        "tier": "large",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://platform.claude.com/docs/en/models/opus-4-8/overview",
+        "https://platform.claude.com/docs/en/about-claude/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+        "https://platform.claude.com/docs/en/build-with-claude/structured-outputs",
+        "https://platform.claude.com/docs/en/build-with-claude/vision",
+        "https://platform.claude.com/docs/en/build-with-claude/streaming",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+      ],
+      "note": "No price in config/price-sheet.json: unpriced."
+    },
+    {
+      "id": "claude-opus-4-7",
+      "aliases": [],
+      "provider": "anthropic",
+      "providerModelId": "claude-opus-4-7",
+      "displayName": "Claude Opus 4.7",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1000000,
+      "priceRef": null,
+      "routing": {
+        "tier": "large",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://platform.claude.com/docs/en/models/opus-4-7/overview",
+        "https://platform.claude.com/docs/en/about-claude/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+        "https://platform.claude.com/docs/en/build-with-claude/structured-outputs",
+        "https://platform.claude.com/docs/en/build-with-claude/vision",
+        "https://platform.claude.com/docs/en/build-with-claude/streaming",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+      ],
+      "note": "No price in config/price-sheet.json: unpriced."
+    },
+    {
+      "id": "claude-opus-4-6",
+      "aliases": [],
+      "provider": "anthropic",
+      "providerModelId": "claude-opus-4-6",
+      "displayName": "Claude Opus 4.6",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1000000,
+      "priceRef": null,
+      "routing": {
+        "tier": "large",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://platform.claude.com/docs/en/models/opus-4-6/overview",
+        "https://platform.claude.com/docs/en/about-claude/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+        "https://platform.claude.com/docs/en/build-with-claude/structured-outputs",
+        "https://platform.claude.com/docs/en/build-with-claude/vision",
+        "https://platform.claude.com/docs/en/build-with-claude/streaming",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+      ],
+      "note": "No price in config/price-sheet.json: unpriced."
+    },
+    {
+      "id": "claude-fable-5-1",
+      "aliases": [],
+      "provider": "anthropic",
+      "providerModelId": "claude-fable-5-1",
+      "displayName": "Claude Fable 5.1",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1000000,
+      "priceRef": null,
+      "routing": {
+        "tier": "large",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://platform.claude.com/docs/en/models/fable-5-1/overview",
+        "https://platform.claude.com/docs/en/about-claude/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+        "https://platform.claude.com/docs/en/build-with-claude/structured-outputs",
+        "https://platform.claude.com/docs/en/build-with-claude/vision",
+        "https://platform.claude.com/docs/en/build-with-claude/streaming",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+      ],
+      "note": "No price in config/price-sheet.json: unpriced."
+    },
+    {
+      "id": "claude-fable-5",
+      "aliases": [],
+      "provider": "anthropic",
+      "providerModelId": "claude-fable-5",
+      "displayName": "Claude Fable 5",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1000000,
+      "priceRef": null,
+      "routing": {
+        "tier": "large",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://platform.claude.com/docs/en/models/fable-5/overview",
+        "https://platform.claude.com/docs/en/about-claude/models/overview",
+        "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+        "https://platform.claude.com/docs/en/build-with-claude/structured-outputs",
+        "https://platform.claude.com/docs/en/build-with-claude/vision",
+        "https://platform.claude.com/docs/en/build-with-claude/streaming",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+      ],
+      "note": "No price in config/price-sheet.json: unpriced."
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "aliases": [],
+      "provider": "google",
+      "providerModelId": "gemini-3.8-flash",
+      "displayName": "Gemini 3.8 Flash",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1048576,
+      "priceRef": "google:gemini-3.8-flash",
+      "routing": {
+        "tier": "medium",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://aistudio.google.com/docs/models/gemini-3.8-flash",
+        "https://aistudio.google.com/docs/models",
+        "https://aistudio.google.com/docs/deprecations",
+        "https://aistudio.google.com/docs/openai"
+      ]
+    },
+    {
+      "id": "gemini-3.6-flash",
+      "aliases": [],
+      "provider": "google",
+      "providerModelId": "gemini-3.6-flash",
+      "displayName": "Gemini 3.6 Flash",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1048576,
+      "priceRef": "google:gemini-3.6-flash",
+      "routing": {
+        "tier": "medium",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://aistudio.google.com/docs/models/gemini-3.6-flash",
+        "https://aistudio.google.com/docs/models",
+        "https://aistudio.google.com/docs/deprecations",
+        "https://aistudio.google.com/docs/openai"
+      ],
+      "note": "Google's OpenAI-compatible endpoint docs don't name this model; not routed automatically until checked."
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "aliases": [],
+      "provider": "google",
+      "providerModelId": "gemini-3.5-flash-lite",
+      "displayName": "Gemini 3.5 Flash-Lite",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1048576,
+      "priceRef": "google:gemini-3.5-flash-lite",
+      "routing": {
+        "tier": "small",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://aistudio.google.com/docs/models/gemini-3.5-flash-lite",
+        "https://aistudio.google.com/docs/models",
+        "https://aistudio.google.com/docs/deprecations",
+        "https://aistudio.google.com/docs/openai"
+      ],
+      "note": "Google's OpenAI-compatible endpoint docs don't name this model; not routed automatically until checked."
+    },
+    {
+      "id": "gemini-3.1-pro-preview",
+      "aliases": [],
+      "provider": "google",
+      "providerModelId": "gemini-3.1-pro-preview",
+      "displayName": "Gemini 3.1 Pro (preview)",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1048576,
+      "priceRef": "google:gemini-3.1-pro-preview",
+      "routing": {
+        "tier": "large",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://aistudio.google.com/docs/models/gemini-3.1-pro-preview",
+        "https://aistudio.google.com/docs/models",
+        "https://aistudio.google.com/docs/deprecations",
+        "https://aistudio.google.com/docs/openai"
+      ],
+      "note": "Preview model. Google's OpenAI-compatible endpoint docs don't name this model; not routed automatically until checked."
+    },
+    {
+      "id": "gemini-3.1-flash-lite",
+      "aliases": [],
+      "provider": "google",
+      "providerModelId": "gemini-3.1-flash-lite",
+      "displayName": "Gemini 3.1 Flash-Lite",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1048576,
+      "priceRef": "google:gemini-3.1-flash-lite",
+      "routing": {
+        "tier": "small",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://aistudio.google.com/docs/models/gemini-3.1-flash-lite",
+        "https://aistudio.google.com/docs/models",
+        "https://aistudio.google.com/docs/deprecations",
+        "https://aistudio.google.com/docs/openai"
+      ],
+      "note": "Provider shutdown date 2027-05-07. Google's OpenAI-compatible endpoint docs don't name this model; not routed automatically until checked."
+    },
+    {
+      "id": "gemini-3-flash-preview",
+      "aliases": [],
+      "provider": "google",
+      "providerModelId": "gemini-3-flash-preview",
+      "displayName": "Gemini 3 Flash (preview)",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1048576,
+      "priceRef": "google:gemini-3-flash-preview",
+      "routing": {
+        "tier": "medium",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://aistudio.google.com/docs/models/gemini-3-flash-preview",
+        "https://aistudio.google.com/docs/models",
+        "https://aistudio.google.com/docs/deprecations",
+        "https://aistudio.google.com/docs/openai"
+      ],
+      "note": "Preview model. Google's OpenAI-compatible endpoint docs don't name this model; not routed automatically until checked."
+    },
+    {
+      "id": "gemini-4-carbon",
+      "aliases": [],
+      "provider": "google",
+      "providerModelId": "gemini-4-carbon",
+      "displayName": "Gemini 4 Carbon",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1048576,
+      "priceRef": "google:gemini-4-carbon",
+      "routing": {
+        "tier": "large",
+        "routable": false
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://aistudio.google.com/docs/models/gemini-4-carbon",
+        "https://aistudio.google.com/docs/models",
+        "https://aistudio.google.com/docs/deprecations",
+        "https://aistudio.google.com/docs/openai"
+      ],
+      "note": "The 1,048,576-token window is shared by input and output. Google's OpenAI-compatible endpoint docs don't name this model; not routed automatically until checked."
+    },
+    {
+      "id": "gemini-4-neon",
+      "aliases": [],
+      "provider": "google",
+      "providerModelId": "gemini-4-neon",
+      "displayName": "Gemini 4 Neon",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1048576,
+      "priceRef": "google:gemini-4-neon",
+      "routing": {
+        "tier": "medium",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://aistudio.google.com/docs/models/gemini-4-neon",
+        "https://aistudio.google.com/docs/models",
+        "https://aistudio.google.com/docs/deprecations",
+        "https://aistudio.google.com/docs/openai"
+      ],
+      "note": "The 1,048,576-token window is shared by input and output."
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "aliases": [],
+      "provider": "google",
+      "providerModelId": "gemini-4-hydrogen",
+      "displayName": "Gemini 4 Hydrogen",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": true
+      },
+      "contextWindow": 1048576,
+      "priceRef": "google:gemini-4-hydrogen",
+      "routing": {
+        "tier": "small",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://aistudio.google.com/docs/models/gemini-4-hydrogen",
+        "https://aistudio.google.com/docs/models",
+        "https://aistudio.google.com/docs/deprecations",
+        "https://aistudio.google.com/docs/openai"
+      ],
+      "note": "The 1,048,576-token window is shared by input and output."
+    },
+    {
+      "id": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+      "aliases": [],
+      "provider": "deepinfra",
+      "providerModelId": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+      "displayName": "Llama 3.3 70B Instruct Turbo",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": false
+      },
+      "contextWindow": 131072,
+      "priceRef": "deepinfra:meta-llama/Llama-3.3-70B-Instruct-Turbo",
+      "routing": {
+        "tier": "medium",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://deepinfra.com/meta-llama/Llama-3.3-70B-Instruct-Turbo",
+        "https://docs.deepinfra.com/chat/overview",
+        "https://docs.deepinfra.com/chat/tool-calling"
+      ],
+      "note": "Tool calling and JSON from the model page's Function/JSON tags."
+    },
+    {
+      "id": "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo",
+      "aliases": [],
+      "provider": "deepinfra",
+      "providerModelId": "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo",
+      "displayName": "Meta Llama 3.1 8B Instruct Turbo",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": false
+      },
+      "contextWindow": 131072,
+      "priceRef": "deepinfra:meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo",
+      "routing": {
+        "tier": "small",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://deepinfra.com/meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo",
+        "https://docs.deepinfra.com/chat/overview",
+        "https://docs.deepinfra.com/chat/tool-calling"
+      ],
+      "note": "Tool calling and JSON from the model page's Function/JSON tags."
+    },
+    {
+      "id": "Qwen/Qwen2.5-72B-Instruct",
+      "aliases": [],
+      "provider": "deepinfra",
+      "providerModelId": "Qwen/Qwen2.5-72B-Instruct",
+      "displayName": "Qwen2.5 72B Instruct",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": false
+      },
+      "contextWindow": 32768,
+      "priceRef": "deepinfra:Qwen/Qwen2.5-72B-Instruct",
+      "routing": {
+        "tier": "medium",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://deepinfra.com/Qwen/Qwen2.5-72B-Instruct",
+        "https://docs.deepinfra.com/chat/overview",
+        "https://docs.deepinfra.com/chat/tool-calling"
+      ],
+      "note": "Context window from the spec badge (32,768); the model card says 131,072. Tool calling and JSON from the model page's Function/JSON tags."
+    },
+    {
+      "id": "Qwen/Qwen3-32B",
+      "aliases": [],
+      "provider": "deepinfra",
+      "providerModelId": "Qwen/Qwen3-32B",
+      "displayName": "Qwen3 32B",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": false
+      },
+      "contextWindow": 40960,
+      "priceRef": "deepinfra:Qwen/Qwen3-32B",
+      "routing": {
+        "tier": "medium",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://deepinfra.com/Qwen/Qwen3-32B",
+        "https://docs.deepinfra.com/chat/overview",
+        "https://docs.deepinfra.com/chat/tool-calling"
+      ],
+      "note": "Context window from the spec badge (40,960); the card gives 32,768 native or 131,072 with YaRN. Tool calling and JSON from the model page's Function/JSON tags."
+    },
+    {
+      "id": "Qwen/Qwen3-235B-A22B-Instruct-2507",
+      "aliases": [],
+      "provider": "deepinfra",
+      "providerModelId": "Qwen/Qwen3-235B-A22B-Instruct-2507",
+      "displayName": "Qwen3 235B A22B Instruct 2507",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": false
+      },
+      "contextWindow": 262144,
+      "priceRef": "deepinfra:Qwen/Qwen3-235B-A22B-Instruct-2507",
+      "routing": {
+        "tier": "large",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://deepinfra.com/Qwen/Qwen3-235B-A22B-Instruct-2507",
+        "https://docs.deepinfra.com/chat/overview",
+        "https://docs.deepinfra.com/chat/tool-calling"
+      ],
+      "note": "Tool calling and JSON from the model page's Function/JSON tags."
+    },
+    {
+      "id": "deepseek-ai/DeepSeek-V3",
+      "aliases": [],
+      "provider": "deepinfra",
+      "providerModelId": "deepseek-ai/DeepSeek-V3",
+      "displayName": "DeepSeek V3",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": false
+      },
+      "contextWindow": 163840,
+      "priceRef": "deepinfra:deepseek-ai/DeepSeek-V3",
+      "routing": {
+        "tier": "large",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://deepinfra.com/deepseek-ai/DeepSeek-V3",
+        "https://docs.deepinfra.com/chat/overview",
+        "https://docs.deepinfra.com/chat/tool-calling"
+      ],
+      "note": "Context window from the spec badge (163,840); the README says 128K. Tool calling and JSON from the model page's Function/JSON tags."
+    },
+    {
+      "id": "deepseek-ai/DeepSeek-V3.2",
+      "aliases": [],
+      "provider": "deepinfra",
+      "providerModelId": "deepseek-ai/DeepSeek-V3.2",
+      "displayName": "DeepSeek V3.2",
+      "capabilities": {
+        "streaming": true,
+        "toolCalling": true,
+        "jsonMode": true,
+        "vision": false
+      },
+      "contextWindow": 163840,
+      "priceRef": "deepinfra:deepseek-ai/DeepSeek-V3.2",
+      "routing": {
+        "tier": "large",
+        "routable": true
+      },
+      "enabled": true,
+      "verifiedAt": "2026-12-17",
+      "sources": [
+        "https://deepinfra.com/deepseek-ai/DeepSeek-V3.2",
+        "https://docs.deepinfra.com/chat/overview",
+        "https://docs.deepinfra.com/chat/tool-calling"
+      ],
+      "note": "Tool calling and JSON from the model page's Function/JSON tags."
+    }
+  ]
+}

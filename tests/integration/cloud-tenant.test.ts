@@ -7,6 +7,8 @@ import { encryptCredential } from "../../src/cloud/credential-crypto.js";
 import { CloudKeyAuthenticator, type KeyLookup, type KeyRow } from "../../src/cloud/key-authenticator.js";
 import { generateApiKey, sha256Hex } from "../../src/cloud/keys.js";
 import { TenantRuntime, type CredentialRow, type CredentialSource } from "../../src/cloud/tenant-runtime.js";
+import { Catalogue } from "../../src/cloud/catalogue.js";
+import { PriceSheet } from "../../src/config/price-sheet.js";
 import { ProviderRegistry } from "../../src/core/providers/provider-registry.js";
 import { InMemoryTelemetrySink } from "../../src/observability/telemetry.service.js";
 import { startFakeUpstream } from "../../scripts/fake-upstream.js";
@@ -17,6 +19,8 @@ import { startFakeUpstream } from "../../scripts/fake-upstream.js";
 const APP = "https://app.example.test";
 const MASTER = Buffer.from("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", "base64");
 const keys = { get: (v: number) => (v === 1 ? MASTER : undefined) };
+// No catalogue models here: these tenants only have a custom provider (catalogue tests: cloud-gw3.test.ts).
+const catalogue = new Catalogue([], new PriceSheet([]));
 
 interface Tenant {
   key: string;
@@ -95,6 +99,7 @@ beforeAll(async () => {
   runtime = new TenantRuntime({
     source,
     keys,
+    catalogue,
     logger,
     appUrl: APP,
     timeoutMs: 5_000,
@@ -213,6 +218,7 @@ describe("cloud mode: tenant credentials (GW-2)", () => {
     const leaky = new TenantRuntime({
       source: { activeCredentials: async () => a.credentials },
       keys,
+      catalogue,
       logger: pino({ level: "info" }, { write: (s: string) => void lines.push(s) }),
       appUrl: APP,
       timeoutMs: 5_000,

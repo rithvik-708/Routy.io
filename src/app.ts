@@ -4,6 +4,8 @@ import { createAuthHook, StaticKeyAuthenticator, type Authenticator } from "./ap
 import { registerErrorHandling } from "./api/middleware/error-handler.js";
 import { notFoundRoute } from "./utils/errors.js";
 import type { TenantRuntime } from "./cloud/tenant-runtime.js";
+import type { ProxiedRequestCounter } from "./cloud/proxied-counter.js";
+import { registerCloudModelsRoutes, registerCloudProxyRoute } from "./api/routes/cloud.js";
 import { genRequestId, REQUEST_ID_HEADER } from "./api/middleware/request-id.js";
 import { registerChatCompletionsRoute } from "./api/routes/chat-completions.js";
 import { registerAnthropicMessagesRoutes } from "./api/routes/anthropic-messages.js";
@@ -54,6 +56,12 @@ export interface AppOptions {
   cloud?: boolean;
   /** Routy Cloud: tenants' credentials and provider instances (required for cloud inference). */
   tenants?: TenantRuntime;
+  /** Routy Cloud: counts proxied /v1/* requests (flushed on close). */
+  proxiedCounter?: ProxiedRequestCounter;
+  /** Routy Cloud: longest wait for a proxied request's response headers (REQUEST_TIMEOUT_MS). */
+  cloudProxyTimeoutMs?: number;
+  /** Routy Cloud: GET /health's database check (select 1 within 2 s). */
+  cloudDatabaseCheck?: () => Promise<boolean>;
   providers: ProviderRegistry;
   models: ModelConfigInput[];
   telemetrySink: TelemetrySink;
@@ -290,6 +298,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     version: ROUTY_VERSION,
     authenticate,
     providerHealthRoute: !opts.cloud,
+    ...(opts.cloud && opts.cloudDatabaseCheck ? { cloudDatabaseCheck: opts.cloudDatabaseCheck } : {}),
   });
 
   if (opts.cloud) {
@@ -303,7 +312,16 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
 
   await app.register(async (v1) => {
     v1.addHook("preHandler", authenticate);
-    registerModelsRoutes(v1, { models, startedAt, autoModelIds: routingConfig.enabled ? routingConfig.autoModelIds : [] });
+    if (opts.cloud && opts.tenants) {
+      registerCloudModelsRoutes(v1, { tenants: opts.tenants, startedAt });
+      // Its own plugin: it replaces the body parsers (bodies stream upstream unread).
+      const tenants = opts.tenants;
+      await v1.register(async (proxy) =>
+        registerCloudProxyRoute(proxy, { tenants, timeoutMs: opts.cloudProxyTimeoutMs ?? 60_000, ...(opts.proxiedCounter ? { counter: opts.proxiedCounter } : {}) }),
+      );
+    } else {
+      registerModelsRoutes(v1, { models, startedAt, autoModelIds: routingConfig.enabled ? routingConfig.autoModelIds : [] });
+    }
     const inferenceDeps = {
       inference,
       telemetry,
@@ -346,6 +364,7 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
       await telemetry.flush();
       await routingTelemetry.flush();
       await sessions.stop();
+      await opts.proxiedCounter?.stop();
     })();
     const timedOut = new Promise<"timeout">((resolve) => (timer = setTimeout(() => resolve("timeout"), flushMs)));
     const r = await Promise.race([flushed.then(() => "done" as const), timedOut]).finally(() => clearTimeout(timer));

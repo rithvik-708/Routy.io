@@ -26,6 +26,8 @@ import { TelemetryRetention } from "./observability/telemetry-retention.js";
 import { SpendGuard } from "./core/limits/spend-guard.js";
 import { CloudKeyAuthenticator, PostgresKeyLookup } from "./cloud/key-authenticator.js";
 import { PostgresCredentialSource, TenantRuntime } from "./cloud/tenant-runtime.js";
+import { loadCatalogue, type Catalogue } from "./cloud/catalogue.js";
+import { ProxiedRequestCounter } from "./cloud/proxied-counter.js";
 import { runCloudStartupChecks } from "./cloud/startup-checks.js";
 import { randomBytes } from "node:crypto";
 
@@ -36,12 +38,14 @@ async function main() {
   let qualityScores;
   let qualityCheckSink: PostgresQualityCheckSink | undefined;
   let providerEntries: ProviderEntry[];
+  let catalogue: Catalogue | null = null;
   try {
     env = loadEnv();
     // Cloud mode: providers come from tenants' saved credentials and models from the catalogue,
     // never from this process's env vars or files.
     models = env.ROUTY_MODE === "cloud" ? [] : applyPriceSheet(loadModelsFile(env.MODELS_CONFIG_PATH), loadPriceSheet(env.PRICE_SHEET_PATH));
     providerEntries = env.ROUTY_MODE !== "cloud" && env.PROVIDERS_CONFIG_PATH ? loadProvidersFile(env.PROVIDERS_CONFIG_PATH) : [];
+    if (env.ROUTY_MODE === "cloud") catalogue = loadCatalogue(loadPriceSheet(env.PRICE_SHEET_PATH));
     routing = loadRoutingConfigFile(env.ROUTING_CONFIG_PATH);
     qualityScores = loadQualityScoresFile(env.QUALITY_SCORES_PATH);
   } catch (err) {
@@ -57,7 +61,7 @@ async function main() {
   let providers: ProviderRegistry;
   if (cloud) {
     providers = new ProviderRegistry();
-    logger.info({ mode: "cloud", schema: env.DATABASE_SCHEMA, credentialKeyVersions: env.credentialKeys.versions() }, "Routy Cloud mode");
+    logger.info({ mode: "cloud", schema: env.DATABASE_SCHEMA, credentialKeyVersions: env.credentialKeys.versions(), catalogueModels: catalogue!.enabled().length }, "Routy Cloud mode");
     if (env.ignoredInCloud.auth.length > 0) {
       logger.info({ ignored: env.ignoredInCloud.auth }, "cloud mode: ignoring the static API keys; tenants authenticate with their own Routy keys");
     }
@@ -175,6 +179,9 @@ async function main() {
     logger.warn("ROUTY_PASSTHROUGH is on: no routing, shadow, fallback or sessions; every request uses the model it names");
   }
 
+  const proxiedCounter = cloud ? new ProxiedRequestCounter(db!.sql, logger, env.CLOUD_USAGE_FLUSH_MS) : null;
+  proxiedCounter?.start();
+
   const { app, abortInFlight } = await buildApp({
     logger,
     // Cloud mode has no static key (tenants use their own): an unguessable, unused placeholder.
@@ -182,6 +189,9 @@ async function main() {
     ...(cloud
       ? {
           cloud: true,
+          proxiedCounter: proxiedCounter!,
+          cloudProxyTimeoutMs: env.REQUEST_TIMEOUT_MS,
+          cloudDatabaseCheck: () => db!.ping(2_000),
           authenticator: new CloudKeyAuthenticator({
             lookup: new PostgresKeyLookup(db!.sql),
             logger,
@@ -192,6 +202,7 @@ async function main() {
           }),
           tenants: new TenantRuntime({
             source: new PostgresCredentialSource(db!.sql),
+            catalogue: catalogue!,
             keys: env.credentialKeys,
             logger,
             appUrl: env.ROUTY_DASHBOARD_URL!,

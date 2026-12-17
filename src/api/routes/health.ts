@@ -14,9 +14,24 @@ export interface HealthRouteDeps {
   authenticate: preHandlerAsyncHookHandler;
   /** Register GET /health/providers (global provider probes). Off in cloud mode, where it is a 404. */
   providerHealthRoute?: boolean;
+  /**
+   * Routy Cloud (C11.2): GET /health returns only {"status":"ok"}, or 503 when this database
+   * check (select 1, bounded at 2 s) fails, so an uptime check catches a paused or down database.
+   */
+  cloudDatabaseCheck?: () => Promise<boolean>;
 }
 
 export function registerHealthRoutes(app: FastifyInstance, deps: HealthRouteDeps): void {
+  if (deps.cloudDatabaseCheck) {
+    const check = deps.cloudDatabaseCheck;
+    app.get("/health", async (_request, reply) => {
+      void reply.header("cache-control", "no-store");
+      if (await check().catch(() => false)) return { status: "ok" };
+      return reply.code(503).send({ status: "unavailable" });
+    });
+    return;
+  }
+
   /**
    * Public, cheap liveness/readiness: never calls upstream providers and never
    * returns credentials. Provider state is derived passively from live traffic.

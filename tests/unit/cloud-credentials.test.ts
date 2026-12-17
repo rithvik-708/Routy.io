@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { CloudPrincipal } from "../../src/api/middleware/authentication.js";
 import { CredentialDecryptError, decryptCredential, encryptCredential, type StoredCredential } from "../../src/cloud/credential-crypto.js";
 import { PROVIDER_PRESETS, providerDisplayName } from "../../src/cloud/provider-presets.js";
-import { inScope, resolveTenantModel, type CredentialRow, type TenantContext } from "../../src/cloud/tenant-runtime.js";
-import { RoutyError } from "../../src/utils/errors.js";
+import { inScope, type CredentialRow } from "../../src/cloud/tenant-runtime.js";
 
 // Contract C6 test vector: the dashboard's tests use the same values.
 const MASTER = Buffer.from("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", "base64");
@@ -133,51 +131,5 @@ describe("credentials in scope (C4.3)", () => {
 
   it("skips rows with an unknown provider", () => {
     expect(inScope([row({ provider: "acme", slug: "acme" })])).toEqual([]);
-  });
-});
-
-describe("tenant model resolution (C11.6 rules 2 and 5)", () => {
-  const principal = { projectSlug: "demo" } as CloudPrincipal;
-  const ctx = (rows: CredentialRow[]): TenantContext => ({
-    principal,
-    credentials: inScope(rows),
-    appUrl: "https://app.example.test",
-    provider: () => {
-      throw new Error("unused");
-    },
-    isHealthy: () => true,
-  });
-  const openai = row({ id: "c-openai" });
-  const fake = row({ id: "c-fake", provider: "custom", slug: "fake", base_url: "https://x.example/v1" });
-
-  it("routes {slug}/{model} to that credential with the rest as the upstream model", () => {
-    expect(resolveTenantModel("fake/meta/llama-3", ctx([openai, fake]))).toMatchObject({ credential: { id: "c-fake" }, upstreamModel: "meta/llama-3" });
-  });
-
-  it("forwards any model unchanged when the scope has exactly one credential", () => {
-    expect(resolveTenantModel("gpt-4o", ctx([openai]))).toMatchObject({ credential: { id: "c-openai" }, upstreamModel: "gpt-4o" });
-    expect(resolveTenantModel("nobody/knows", ctx([openai]))).toMatchObject({ upstreamModel: "nobody/knows" });
-  });
-
-  it("answers model_not_found with the exact C11.5 message otherwise", () => {
-    const err = (() => {
-      try {
-        resolveTenantModel("mystery-1", ctx([openai, fake]));
-      } catch (e) {
-        return e as RoutyError;
-      }
-    })();
-    expect(err).toMatchObject({
-      status: 400,
-      type: "invalid_request_error",
-      code: "model_not_found",
-      message: 'Routy can\'t tell which provider serves "mystery-1". Use "<provider>/mystery-1" (for example "deepinfra/mystery-1"), or add the provider at https://app.example.test/p/demo/providers',
-    });
-    expect(() => resolveTenantModel("anything", ctx([]))).toThrow(RoutyError);
-  });
-
-  it("does not forward auto upstream", () => {
-    expect(() => resolveTenantModel("auto", ctx([openai]))).toThrow(/not available in Routy Cloud yet/);
-    expect(() => resolveTenantModel("routy/auto", ctx([openai]))).toThrow(/not available in Routy Cloud yet/);
   });
 });

@@ -7,6 +7,7 @@
 export type RoutyErrorType =
   | "invalid_request_error"
   | "authentication_error"
+  | "permission_error"
   | "rate_limit_error"
   | "upstream_error"
   | "service_unavailable_error"
@@ -92,6 +93,36 @@ export const providerCredentialUnreadable = (appUrl: string, provider: string, p
 /** The cloud message for an upstream 401/403 on a tenant's saved key (code provider_authentication_failed). */
 export const tenantProviderRejectedKeyMessage = (appUrl: string, provider: string, last4: string, projectSlug: string) =>
   `${provider} rejected the key saved in Routy (ending ${last4}). Update it at ${appUrl}/p/${projectSlug}/providers`;
+
+/** 403: model "auto" on the Free plan (C8). */
+export const planFeatureUnavailable = (appUrl: string) =>
+  new RoutyError({
+    status: 403,
+    type: "permission_error",
+    code: "plan_feature_unavailable",
+    param: "model",
+    message: `Model "auto" needs Routy Pro. Name a model, or upgrade at ${appUrl}/billing`,
+  });
+
+/** 400: model "auto" in an environment set to passthrough (C9). */
+export const routingDisabled = (appUrl: string, projectSlug: string) =>
+  new RoutyError({
+    status: 400,
+    type: "invalid_request_error",
+    code: "routing_disabled",
+    param: "model",
+    message: `Routing is off in this environment (passthrough). Name a model, or change the mode at ${appUrl}/p/${projectSlug}/routing`,
+  });
+
+/** 400: the model resolves to a provider the project has no active key for (C11.6). */
+export const providerNotConfigured = (appUrl: string, provider: string, projectSlug: string) =>
+  new RoutyError({
+    status: 400,
+    type: "invalid_request_error",
+    code: "provider_not_configured",
+    param: "model",
+    message: `This project has no ${provider} key. Add one at ${appUrl}/p/${projectSlug}/providers`,
+  });
 
 /** 400: no provider can be told apart for the requested model (C11.6). */
 export const cloudModelNotFound = (appUrl: string, projectSlug: string, model: string) =>

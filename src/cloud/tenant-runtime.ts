@@ -15,9 +15,14 @@ import {
   internalError,
   invalidRequest,
   keyVerificationUnavailable,
+  planFeatureUnavailable,
   providerCredentialUnreadable,
+  providerNotConfigured,
+  routingDisabled,
   tenantProviderRejectedKeyMessage,
 } from "../utils/errors.js";
+import type { Catalogue, CatalogueEntry } from "./catalogue.js";
+import { resolveModel } from "./resolve-model.js";
 import { decryptCredential } from "./credential-crypto.js";
 import { TtlLruCache } from "./lru-cache.js";
 import { isProviderPresetId, PROVIDER_PRESETS, providerDisplayName, type ProviderPresetId } from "./provider-presets.js";
@@ -78,7 +83,7 @@ export interface TenantContext {
   /** Active credentials in scope, one per slug (an environment-specific row beats a project-wide one). */
   readonly credentials: readonly TenantCredential[];
   /** The provider instance holding this credential's key. Throws 502 provider_credential_unreadable. */
-  provider(credential: TenantCredential): LLMProvider;
+  provider(credential: TenantCredential): TenantProvider;
   /** False for 60 s after the upstream rejected the saved key, so routing doesn't pick it. */
   isHealthy(credentialId: string): boolean;
   /** ROUTY_DASHBOARD_URL, for messages. */
@@ -89,7 +94,9 @@ export interface TenantContext {
 export interface TenantTarget {
   model: ModelConfig;
   credential: TenantCredential;
-  provider: LLMProvider;
+  /** The catalogue entry, when the request named one (or its provider model). */
+  catalogueEntry: CatalogueEntry | null;
+  provider: TenantProvider;
   /** Health is tracked per credential (and per credential and model), never across tenants. */
   healthKey: string;
   modelHealthKey: string;
@@ -118,33 +125,17 @@ export function inScope(rows: readonly CredentialRow[], logger?: Logger): Tenant
 }
 
 /**
- * The model a tenant request goes to. GW-2 implements C11.6 rules 2 and 5:
- *  - `{slug}/{model}` where the scope has a credential with that slug → that credential, model as given;
- *  - the scope has exactly one credential → the model, unchanged, to it.
- * The catalogue, aliases and prefix rules (rules 3 and 4) and "auto" come with GW-3 and GW-4.
+ * A model forwarded without a catalogue entry: priced only if the price sheet knows
+ * (provider, model), and the upstream decides what it supports.
  */
-export function resolveTenantModel(requested: string, ctx: TenantContext): { credential: TenantCredential; upstreamModel: string } {
-  if (requested === "auto" || requested === "routy/auto") {
-    throw invalidRequest('Automatic routing (model "auto") is not available in Routy Cloud yet. Name a model.', "model", "model_not_found");
-  }
-  const slash = /^([a-z0-9-]+)\/(.+)$/.exec(requested);
-  if (slash) {
-    const credential = ctx.credentials.find((c) => c.slug === slash[1]);
-    if (credential) return { credential, upstreamModel: slash[2]! };
-  }
-  if (ctx.credentials.length === 1) return { credential: ctx.credentials[0]!, upstreamModel: requested };
-  throw cloudModelNotFound(ctx.appUrl, ctx.principal.projectSlug, requested);
-}
-
-/** A model forwarded unchanged: no catalogue entry, so no price, and the upstream decides what it supports. */
-function forwardedModel(requested: string, credential: TenantCredential, upstreamModel: string): ModelConfig {
+function forwardedModel(requested: string, credential: TenantCredential, upstreamModel: string, catalogue: Catalogue): ModelConfig {
   return {
     id: requested,
     aliases: [],
     providerId: credential.slug,
     providerModelId: upstreamModel,
     capabilities: { streaming: true, toolCalling: true, jsonMode: true, vision: true, documents: credential.provider === "anthropic" },
-    pricing: null,
+    pricing: credential.provider === "custom" ? null : catalogue.priceFor(credential.provider, upstreamModel),
     enabled: true,
   };
 }
@@ -154,7 +145,7 @@ function forwardedModel(requested: string, credential: TenantCredential, upstrea
  * without `cause` (which can hold request options) and with the key scrubbed from the
  * message. An upstream 401/403 gets the cloud message and marks the credential unhealthy.
  */
-class TenantProvider implements LLMProvider {
+export class TenantProvider implements LLMProvider {
   readonly id: string;
   readonly kind: string;
 
@@ -164,9 +155,25 @@ class TenantProvider implements LLMProvider {
     private readonly authMessage: string,
     private readonly onAuthFailure: () => void,
     private readonly logger: Logger,
+    /** Raw request to the credential's base URL, with its key (proxied endpoints). */
+    private readonly forwardImpl: (pathAndQuery: string, init: RequestInit) => Promise<Response>,
   ) {
     this.id = inner.id;
     this.kind = inner.kind;
+  }
+
+  /**
+   * Proxied endpoints (C11.2): send `{base URL}{pathAndQuery}` with the saved key in the
+   * provider's auth header, and return the upstream response unchanged. Redirects are refused.
+   */
+  async forward(pathAndQuery: string, init: RequestInit): Promise<Response> {
+    try {
+      return await this.forwardImpl(pathAndQuery, init);
+    } catch (err) {
+      if (err instanceof ProviderError) throw this.clean(err);
+      const aborted = init.signal?.aborted === true;
+      throw new ProviderError({ kind: aborted ? "timeout" : "network", providerId: this.id });
+    }
   }
 
   async generate(request: NormalizedRequest, options: ProviderCallOptions): Promise<NormalizedResponse> {
@@ -208,6 +215,8 @@ class TenantProvider implements LLMProvider {
 
 export interface TenantRuntimeOptions {
   source: CredentialSource;
+  /** config/catalogue.json, joined with the price sheet. */
+  catalogue: Catalogue;
   keys: Pick<CredentialKeyRing, "get">;
   logger: Logger;
   /** ROUTY_DASHBOARD_URL */
@@ -231,7 +240,7 @@ const AUTH_FAILURE_COOLDOWN_MS = 60_000;
 /** Provider instances live until evicted (LRU, or a change notification); this is just "forever". */
 const PROVIDER_TTL_MS = 365 * 24 * 3_600_000;
 
-type ProviderEntry = { provider: LLMProvider; projectId: string; credentialId: string } | { unreadable: true; projectId: string; credentialId: string };
+type ProviderEntry = { provider: TenantProvider; projectId: string; credentialId: string } | { unreadable: true; projectId: string; credentialId: string };
 
 /**
  * Tenant credentials and provider instances (GW-2).
@@ -269,16 +278,39 @@ export class TenantRuntime {
     };
   }
 
-  /** Where a tenant request goes (C11.6, GW-2 subset), with its provider instance. */
+  get catalogue(): Catalogue {
+    return this.opts.catalogue;
+  }
+
+  /**
+   * Where a tenant request goes (contract C11.6), with its provider instance. Throws the C11.5
+   * errors: plan_feature_unavailable and routing_disabled for "auto", provider_not_configured,
+   * model_not_found, provider_credential_unreadable.
+   */
   target(ctx: TenantContext, requestedModel: string): TenantTarget {
-    const { credential, upstreamModel } = resolveTenantModel(requestedModel, ctx);
-    return {
-      model: forwardedModel(requestedModel, credential, upstreamModel),
-      credential,
-      provider: ctx.provider(credential),
-      healthKey: credential.id,
-      modelHealthKey: `${credential.id}:${upstreamModel}`,
-    };
+    const { principal, appUrl } = ctx;
+    const r = resolveModel(requestedModel, ctx.credentials, this.opts.catalogue);
+    switch (r.kind) {
+      case "routing":
+        if (principal.effectivePlan === "free") throw planFeatureUnavailable(appUrl);
+        if (principal.mode === "passthrough") throw routingDisabled(appUrl, principal.projectSlug);
+        // Per-tenant automatic routing arrives with GW-4.
+        throw invalidRequest('Automatic routing (model "auto") is not available in Routy Cloud yet. Name a model.', "model", "model_not_found");
+      case "error":
+        if (r.code === "provider_not_configured") throw providerNotConfigured(appUrl, PROVIDER_PRESETS[r.provider].displayName, principal.projectSlug);
+        throw cloudModelNotFound(appUrl, principal.projectSlug, requestedModel);
+      case "model": {
+        const { credential, upstreamModel, catalogueEntry } = r;
+        return {
+          model: catalogueEntry ? this.opts.catalogue.toModelConfig(catalogueEntry, credential.slug) : forwardedModel(requestedModel, credential, upstreamModel, this.opts.catalogue),
+          credential,
+          catalogueEntry,
+          provider: ctx.provider(credential),
+          healthKey: credential.id,
+          modelHealthKey: `${credential.id}:${upstreamModel}`,
+        };
+      }
+    }
   }
 
   isHealthy(credentialId: string): boolean {
@@ -323,7 +355,7 @@ export class TenantRuntime {
     return scope;
   }
 
-  #provider(principal: CloudPrincipal, row: CredentialRow, credential: TenantCredential): LLMProvider {
+  #provider(principal: CloudPrincipal, row: CredentialRow, credential: TenantCredential): TenantProvider {
     const key = `${row.id}:${row.updated_at.toISOString()}`;
     let entry = this.#providers.get(key);
     if (!entry) {
@@ -373,6 +405,12 @@ export class TenantRuntime {
     }
     const authMessage = tenantProviderRejectedKeyMessage(this.opts.appUrl, credential.displayName, credential.last4, principal.projectSlug);
     const onAuthFailure = () => this.#unhealthyUntil.set(row.id, this.#now() + AUTH_FAILURE_COOLDOWN_MS);
-    return { provider: new TenantProvider(inner, apiKey, authMessage, onAuthFailure, this.opts.logger), ...ids };
+    const authHeader: [string, string] = preset.kind === "anthropic" ? ["x-api-key", apiKey] : ["authorization", `Bearer ${apiKey}`];
+    const forward = (pathAndQuery: string, init: RequestInit) => {
+      const headers = new Headers(init.headers);
+      headers.set(authHeader[0], authHeader[1]);
+      return fetchImpl(`${baseUrl.replace(/\/+$/, "")}${pathAndQuery}`, { ...init, headers });
+    };
+    return { provider: new TenantProvider(inner, apiKey, authMessage, onAuthFailure, this.opts.logger, forward), ...ids };
   }
 }

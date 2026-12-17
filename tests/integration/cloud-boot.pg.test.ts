@@ -9,6 +9,8 @@ import { checkControlSchemaReadable, CONTROL_SCHEMA_UNREADABLE, runCloudStartupC
 import { PostgresKeyLookup } from "../../src/cloud/key-authenticator.js";
 import { displayPrefix, generateApiKey, sha256Hex, type EnvironmentName } from "../../src/cloud/keys.js";
 import { PostgresCredentialSource } from "../../src/cloud/tenant-runtime.js";
+import { ProxiedRequestCounter } from "../../src/cloud/proxied-counter.js";
+import { pino } from "pino";
 import { seedDemoTenant } from "../../scripts/cloud-seed.js";
 import { startFakeUpstream } from "../../scripts/fake-upstream.js";
 
@@ -376,6 +378,9 @@ describe.skipIf(!url)("cloud mode boots against the contract schema (GW-0, GW-1,
         body: JSON.stringify({ model: "fake/fake-small", messages: [{ role: "user", content: "hi" }] }),
       });
       expect(prod.status).toBe(200);
+      // GW-3: the server loaded config/catalogue.json; cloud /health checks the database and says only ok.
+      const health = await fetch(`http://127.0.0.1:${port}/health`);
+      expect([health.status, await health.json()]).toEqual([200, { status: "ok" }]);
     } finally {
       await server.stop();
       await upstream.close();
@@ -384,6 +389,31 @@ describe.skipIf(!url)("cloud mode boots against the contract schema (GW-0, GW-1,
     expect(out).not.toContain("sk-seeded-provider-key-9876");
     for (const key of Object.values(seeded.keys)) expect(out).not.toContain(key);
   }, 60_000);
+
+  it("GW-3: proxied request counts add up in project_usage_daily, written as routy_gateway", async () => {
+    const gateway = postgres(withDb(url!, CLOUD_DB, GATEWAY), { max: 1, onnotice: () => {}, connection: { search_path: "telemetry" } });
+    const lines: string[] = [];
+    const counter = new ProxiedRequestCounter(gateway, pino({ level: "warn" }, { write: (s: string) => void lines.push(s) }), 60_000, () => new Date("2026-12-17T10:00:00Z"));
+    const [p1, e1, e2] = ["8f1c2a64-0d6e-4f7b-9a51-3b2c1d0e9f01", "8f1c2a64-0d6e-4f7b-9a51-3b2c1d0e9f02", "8f1c2a64-0d6e-4f7b-9a51-3b2c1d0e9f03"];
+    try {
+      counter.add(p1, e1);
+      counter.add(p1, e1);
+      counter.add(p1, e2);
+      await counter.flush();
+      counter.add(p1, e1);
+      await counter.flush();
+      expect(lines).toEqual([]);
+      const rows = await gateway<{ environment_id: string; day: string; proxied_requests: string; requests: string }[]>`
+        select environment_id, day::text as day, proxied_requests::text, requests::text
+        from project_usage_daily where project_id = ${p1} order by environment_id`;
+      expect(rows.map((r) => [r.environment_id, r.day, r.proxied_requests, r.requests])).toEqual([
+        [e1, "2026-12-17", "3", "0"],
+        [e2, "2026-12-17", "1", "0"],
+      ]);
+    } finally {
+      await gateway.end({ timeout: 5 });
+    }
+  });
 
   it("the real server refuses to start in cloud mode when the control schema is missing", async () => {
     const port = await freePort();
