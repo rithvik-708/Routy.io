@@ -1,6 +1,6 @@
 import { requiredCapabilities } from "../models/capabilities.js";
 import type { ModelRegistry } from "../models/model-registry.js";
-import type { ProviderHealthTracker } from "../providers/health-tracker.js";
+import type { HealthView } from "../providers/health-tracker.js";
 import { generateCandidates } from "./candidates/candidate-generator.js";
 import { classifyTask } from "./classification/task-classifier.js";
 import { estimateComplexity } from "./complexity/complexity-estimator.js";
@@ -33,8 +33,8 @@ import type { RoutingStatsSource } from "./stats/routing-stats.js";
 export interface RoutingEngineDeps {
   config: RoutingConfig;
   models: ModelRegistry;
-  providerHealth: ProviderHealthTracker;
-  modelHealth: ProviderHealthTracker;
+  providerHealth: HealthView;
+  modelHealth: HealthView;
   stats: RoutingStatsSource;
   quality: QualityStore;
   predictor: RoutingPredictor;

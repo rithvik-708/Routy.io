@@ -45,6 +45,12 @@ export interface RoutingInput {
   tenant?: TenantIds;
 }
 
+/** Routy Cloud: the environment's settings, which replace the routing config's for this request. */
+export interface RoutingOverrides {
+  strategy: string;
+  explicitModelMode: "fixed" | "shadow";
+}
+
 export interface ResolvedRouting {
   mode: RoutingMode;
   strategy: string;
@@ -226,8 +232,9 @@ export class RoutingService {
   }
 
   /** Decide the mode, strategy and effective constraints. Throws 400 for invalid or disallowed controls. */
-  resolve(input: RoutingInput): ResolvedRouting {
+  resolve(input: RoutingInput, overrides?: RoutingOverrides): ResolvedRouting {
     const cfg = this.config;
+    const explicitModelMode = overrides?.explicitModelMode ?? cfg.explicitModelMode;
     const c = input.controls;
     const auto = this.isAutoModel(input.model);
     const hasConstraints =
@@ -253,12 +260,12 @@ export class RoutingService {
         if (!cfg.enabled) throw invalidRoutingControl("Routing is disabled on this gateway.", "routing.mode");
         if (!cfg.policy.allowClientShadow) throw invalidRoutingControl("Clients may not request shadow routing on this gateway.", "routing.mode");
         mode = "shadow";
-      } else if (cfg.enabled && cfg.explicitModelMode === "shadow" && c?.mode !== "fixed") {
+      } else if (cfg.enabled && explicitModelMode === "shadow" && c?.mode !== "fixed") {
         mode = sampleFraction(input.requestId) < cfg.shadowSampleRate ? "shadow" : "fixed";
       } else {
         mode = "fixed";
       }
-      const routingCanApply = c?.mode === "shadow" || (cfg.enabled && cfg.explicitModelMode === "shadow" && c?.mode !== "fixed");
+      const routingCanApply = c?.mode === "shadow" || (cfg.enabled && explicitModelMode === "shadow" && c?.mode !== "fixed");
       if ((hasConstraints || c?.strategy) && !routingCanApply) {
         throw invalidRoutingControl(
           `Routing strategy and constraints apply only to model '${cfg.autoModelIds[0]}' (or routing.mode 'shadow'); '${input.model}' is used as requested.`,
@@ -266,7 +273,7 @@ export class RoutingService {
       }
     }
 
-    let strategy: string = cfg.defaultStrategy;
+    let strategy: string = overrides?.strategy ?? cfg.defaultStrategy;
     if (c?.strategy) {
       if (!cfg.policy.allowClientStrategy) throw invalidRoutingControl("Clients may not choose the routing strategy on this gateway.", "routing.strategy");
       if (!cfg.policy.allowedStrategies.includes(c.strategy)) {
@@ -742,7 +749,9 @@ export class RoutingService {
       const act = d.candidateModels.find((c) => c.modelId === baseline);
       // Measured first: the executed call's real usage priced at both models' prices (#138).
       const executed = o.executedModel ? this.deps.models.find(o.executedModel) : undefined;
-      const measured = measuredShadowDelta(o.outcome?.usage, this.deps.models.find(d.selectedModel)?.pricing, executed?.pricing);
+      // A model outside the registry (Routy Cloud forwards any model the provider serves): the price its own cost was estimated with.
+      const executedPricing = executed ? executed.pricing : o.outcome?.pricingSnapshot;
+      const measured = measuredShadowDelta(o.outcome?.usage, this.deps.models.find(d.selectedModel)?.pricing, executedPricing);
       if (measured !== null) {
         costDelta = measured;
         costDeltaSource = "measured";

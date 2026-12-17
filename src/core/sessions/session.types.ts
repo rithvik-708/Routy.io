@@ -3,6 +3,7 @@
  * model names, enum codes and bounded client labels. Never prompts, code,
  * completions or tool arguments.
  */
+import type { TenantIds } from "../../observability/tenant-ids.js";
 import type { SessionAffinityMode, TaskPhase } from "../routing/routing.config.js";
 import type { ComplexityLevel, TaskCategory } from "../routing/routing.types.js";
 
@@ -14,8 +15,13 @@ export type SessionStatus = "active" | "expired" | "terminated";
 export type SessionSource = "routy_body" | "routy_header" | `client_header:${string}`;
 
 export interface SessionRef {
+  /** The session's key: cache, store and telemetry. Cloud: `{environment_id}:{client id}`. */
   id: string;
   source: SessionSource;
+  /** Routy Cloud: the id the client sent, shown back in x-routy-session-id. Absent = `id`. */
+  clientId?: string;
+  /** Routy Cloud: whose session this is (stored in the row's tenant columns). */
+  tenant?: TenantIds;
 }
 
 /**
@@ -141,6 +147,8 @@ export interface InitialRouting {
 
 export interface SessionState {
   sessionId: string;
+  /** Routy Cloud: set when the session is created, never changed. */
+  tenant?: TenantIds;
   source: SessionSource;
   status: SessionStatus;
   /** Incremented when an expired/terminated session id is used again. */

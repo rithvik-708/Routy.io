@@ -47,6 +47,16 @@ type State = Omit<ProviderHealthSnapshot, "recentFailureRate" | "probeInFlight">
   probeTtlMs: number;
 };
 
+/** What routing needs from a health tracker. Routy Cloud passes a view keyed by credential. */
+export type HealthView = Pick<ProviderHealthTracker, "get" | "claimProbe" | "releaseProbe">;
+
+/** A view of `tracker` in which routing's ids are translated to the tracker's own keys. */
+export const keyedHealthView = (tracker: ProviderHealthTracker, keyOf: (id: string) => string): HealthView => ({
+  get: (id) => tracker.get(keyOf(id)),
+  claimProbe: (id, ttlMs) => tracker.claimProbe(keyOf(id), ttlMs),
+  releaseProbe: (id) => tracker.releaseProbe(keyOf(id)),
+});
+
 /**
  * Passive provider health derived from live traffic. No background polling.
  *   down:     >= downThreshold consecutive failures, or at least half of the last
@@ -65,10 +75,16 @@ export class ProviderHealthTracker {
   constructor(
     private readonly downThreshold = 3,
     private readonly now: () => number = Date.now,
+    /**
+     * Targets remembered at most; beyond it the oldest are forgotten (healthy again). Routy
+     * Cloud sets it: its keys contain model names clients choose.
+     */
+    private readonly maxTargets = Infinity,
   ) {}
 
   register(providerId: string): void {
     if (!this.state.has(providerId)) {
+      if (this.state.size >= this.maxTargets) this.state.delete(this.state.keys().next().value!);
       this.state.set(providerId, {
         providerId,
         status: "unknown",

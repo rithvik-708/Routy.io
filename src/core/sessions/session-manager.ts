@@ -226,6 +226,7 @@ export class SessionManager {
     const d = new Date(now);
     return {
       sessionId: ref.id,
+      ...(ref.tenant ? { tenant: ref.tenant } : {}),
       source: ref.source,
       status: "active",
       generation: 1,
