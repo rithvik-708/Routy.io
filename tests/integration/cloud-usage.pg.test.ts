@@ -23,7 +23,7 @@ describe.skipIf(!url)("cloud usage and telemetry (PostgreSQL)", () => {
 
   const counter = (now: () => number, lines: string[] = []) =>
     new UsageCounter({ sql: cloudDb.gateway.sql, logger: pino({ level: "warn" }, { write: (s: string) => void lines.push(s) }), flushMs: 60_000, now });
-  const usage = { inputTokens: 1000, outputTokens: 100, cachedInputTokens: 400, costUsd: 0.25 };
+  const usage = { inputTokens: 1000, outputTokens: 100, cachedInputTokens: 400, costUsd: 0.25, analysed: true };
 
   it("adds up across instances, restarts and the UTC day change", async () => {
     let now = Date.parse("2026-12-17T23:59:50Z");

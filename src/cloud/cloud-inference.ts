@@ -70,6 +70,7 @@ export class CloudInference {
       outputTokens: t.usage.outputTokens,
       cachedInputTokens: t.usage.cachedInputTokens ?? null,
       costUsd: cost > 0 ? cost : null,
+      analysed: t.analysed !== false,
     });
   }
 

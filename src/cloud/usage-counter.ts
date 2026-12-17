@@ -13,6 +13,8 @@ export interface RequestUsage {
   cachedInputTokens: number | null;
   /** Estimated cost, discarded attempts included; null = unpriced (adds nothing). */
   costUsd: number | null;
+  /** False for a request over the daily limit. */
+  analysed: boolean;
 }
 
 /** A counted request: its number today for the project (1-based) and the limit state that gives. */
@@ -24,10 +26,10 @@ export interface CountedRequest {
 type Scope = Pick<CloudPrincipal, "projectId" | "environmentId">;
 type CountScope = Scope & Pick<CloudPrincipal, "keyId" | "dailyRequestLimit">;
 
-const COUNTERS = ["requests", "analysed", "unanalysed", "blocked", "proxied", "inputTokens", "outputTokens", "cachedInputTokens", "costUsd"] as const;
+const COUNTERS = ["requests", "analysed", "unanalysed", "blocked", "proxied", "inputTokens", "outputTokens", "cachedInputTokens", "costUsd", "unanalysedCostUsd"] as const;
 type Delta = Record<(typeof COUNTERS)[number], number>;
 
-const zero = (): Delta => ({ requests: 0, analysed: 0, unanalysed: 0, blocked: 0, proxied: 0, inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 });
+const zero = (): Delta => ({ requests: 0, analysed: 0, unanalysed: 0, blocked: 0, proxied: 0, inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0, unanalysedCostUsd: 0 });
 const addTo = (into: Delta, d: Delta): void => {
   for (const c of COUNTERS) into[c] += d[c];
 };
@@ -172,7 +174,9 @@ export class UsageCounter {
     e.pending.inputTokens += u.inputTokens ?? 0;
     e.pending.outputTokens += u.outputTokens ?? 0;
     e.pending.cachedInputTokens += u.cachedInputTokens ?? 0;
-    if (u.costUsd !== null && Number.isFinite(u.costUsd) && u.costUsd > 0) e.pending.costUsd += u.costUsd;
+    if (u.costUsd === null || !Number.isFinite(u.costUsd) || u.costUsd <= 0) return;
+    e.pending.costUsd += u.costUsd;
+    if (!u.analysed) e.pending.unanalysedCostUsd += u.costUsd;
   }
 
   /** The environment's estimated spend today: the shared total plus what this instance hasn't written. */
@@ -326,13 +330,13 @@ export class UsageCounter {
         await tx`
           insert into project_usage_daily as t
             (project_id, environment_id, day, requests, analysed_requests, unanalysed_requests, blocked_requests, proxied_requests,
-             input_tokens, output_tokens, cached_input_tokens, cost_usd)
+             input_tokens, output_tokens, cached_input_tokens, cost_usd, unanalysed_cost_usd)
           select * from unnest(
             ${col((r) => r.p.projectId)}::uuid[], ${col((r) => r.environmentId)}::uuid[], ${col((r) => r.p.day)}::text[]::date[],
             ${col((r) => r.d.requests)}::bigint[], ${col((r) => r.d.analysed)}::bigint[], ${col((r) => r.d.unanalysed)}::bigint[],
             ${col((r) => r.d.blocked)}::bigint[], ${col((r) => r.d.proxied)}::bigint[],
             ${col((r) => r.d.inputTokens)}::bigint[], ${col((r) => r.d.outputTokens)}::bigint[], ${col((r) => r.d.cachedInputTokens)}::bigint[],
-            ${col((r) => r.d.costUsd.toFixed(10))}::text[]::numeric[])
+            ${col((r) => r.d.costUsd.toFixed(10))}::text[]::numeric[], ${col((r) => r.d.unanalysedCostUsd.toFixed(10))}::text[]::numeric[])
           on conflict (project_id, environment_id, day) do update set
             requests = t.requests + excluded.requests,
             analysed_requests = t.analysed_requests + excluded.analysed_requests,
@@ -342,7 +346,8 @@ export class UsageCounter {
             input_tokens = t.input_tokens + excluded.input_tokens,
             output_tokens = t.output_tokens + excluded.output_tokens,
             cached_input_tokens = t.cached_input_tokens + excluded.cached_input_tokens,
-            cost_usd = t.cost_usd + excluded.cost_usd`;
+            cost_usd = t.cost_usd + excluded.cost_usd,
+            unanalysed_cost_usd = t.unanalysed_cost_usd + excluded.unanalysed_cost_usd`;
       }
       for (const rows of chunks(keys)) {
         await tx`
