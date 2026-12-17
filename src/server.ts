@@ -27,7 +27,6 @@ import { SpendGuard } from "./core/limits/spend-guard.js";
 import { CloudKeyAuthenticator, PostgresKeyLookup } from "./cloud/key-authenticator.js";
 import { PostgresCredentialSource, TenantRuntime } from "./cloud/tenant-runtime.js";
 import { loadCatalogue, type Catalogue } from "./cloud/catalogue.js";
-import { ProxiedRequestCounter } from "./cloud/proxied-counter.js";
 import { UsageCounter } from "./cloud/usage-counter.js";
 import { runCloudStartupChecks } from "./cloud/startup-checks.js";
 import { randomBytes } from "node:crypto";
@@ -183,8 +182,6 @@ async function main() {
     logger.warn("ROUTY_PASSTHROUGH is on: no routing, shadow, fallback or sessions; every request uses the model it names");
   }
 
-  const proxiedCounter = cloud ? new ProxiedRequestCounter(db!.sql, logger, env.CLOUD_USAGE_FLUSH_MS) : null;
-  proxiedCounter?.start();
   const usage = cloud ? new UsageCounter({ sql: db!.sql, logger, flushMs: env.CLOUD_USAGE_FLUSH_MS }) : null;
   usage?.start();
 
@@ -195,7 +192,6 @@ async function main() {
     ...(cloud
       ? {
           cloud: true,
-          proxiedCounter: proxiedCounter!,
           usage: usage!,
           projectStats: (projectId: string) => new PostgresRoutingStats(analyticsDb!, logger, { ...routing.stats, projectId, onDemand: true }),
           cloudProxyTimeoutMs: env.REQUEST_TIMEOUT_MS,

@@ -43,6 +43,8 @@ export interface RoutingInput {
   requiresDocuments?: boolean;
   /** Routy Cloud: whose request this is (telemetry columns). */
   tenant?: TenantIds;
+  /** Routy Cloud, over the daily limit: route as usual, but write no decision row. */
+  unrecorded?: boolean;
 }
 
 /** Routy Cloud: the environment's settings, which replace the routing config's for this request. */
@@ -529,6 +531,7 @@ export class RoutingService {
         session.reason = outcome.reason.slice(0, 300);
       }
       this.observeFallbackFailures(steps, plan.decision?.taskCategory);
+      if (input.unrecorded) return;
       this.deps.telemetry.track(
         Promise.resolve(
           this.buildRecord({
@@ -698,6 +701,7 @@ export class RoutingService {
   }
 
   private recordNotExecuted(input: RoutingInput, resolved: ResolvedRouting, err: NoEligibleModelError, routyErr: RoutyError, session: RequestSession | null): void {
+    if (input.unrecorded) return;
     this.deps.telemetry.track(
       Promise.resolve(
         this.buildRecord({

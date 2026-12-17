@@ -8,7 +8,6 @@ import { ProjectStats } from "./cloud/project-stats.js";
 import { TenantRouting } from "./cloud/tenant-routing.js";
 import type { TenantRuntime } from "./cloud/tenant-runtime.js";
 import type { UsageCounter } from "./cloud/usage-counter.js";
-import type { ProxiedRequestCounter } from "./cloud/proxied-counter.js";
 import { registerCloudModelsRoutes, registerCloudProxyRoute } from "./api/routes/cloud.js";
 import { genCloudRequestId, genRequestId, REQUEST_ID_HEADER } from "./api/middleware/request-id.js";
 import { registerChatCompletionsRoute } from "./api/routes/chat-completions.js";
@@ -60,12 +59,10 @@ export interface AppOptions {
   cloud?: boolean;
   /** Routy Cloud: tenants' credentials and provider instances (required for cloud inference). */
   tenants?: TenantRuntime;
-  /** Routy Cloud: daily usage per project and environment, and the spend caps (required with `tenants`; flushed on close). */
+  /** Routy Cloud: daily usage, limits and spend caps (required with `tenants`; flushed on close). */
   usage?: UsageCounter;
   /** Routy Cloud: one project's routing statistics (Postgres in production). Default: kept in memory, per project. */
   projectStats?: (projectId: string) => RoutingStatsSource;
-  /** Routy Cloud: counts proxied /v1/* requests (flushed on close). */
-  proxiedCounter?: ProxiedRequestCounter;
   /** Routy Cloud: longest wait for a proxied request's response headers (REQUEST_TIMEOUT_MS). */
   cloudProxyTimeoutMs?: number;
   /** Routy Cloud: GET /health's database check (select 1 within 2 s). */
@@ -349,9 +346,9 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
     if (opts.cloud && opts.tenants) {
       registerCloudModelsRoutes(v1, { tenants: opts.tenants, startedAt });
       // Its own plugin: it replaces the body parsers (bodies stream upstream unread).
-      const tenants = opts.tenants;
+      const { tenants, usage } = opts;
       await v1.register(async (proxy) =>
-        registerCloudProxyRoute(proxy, { tenants, timeoutMs: opts.cloudProxyTimeoutMs ?? 60_000, ...(opts.proxiedCounter ? { counter: opts.proxiedCounter } : {}) }),
+        registerCloudProxyRoute(proxy, { tenants, usage: usage!, timeoutMs: opts.cloudProxyTimeoutMs ?? 60_000 }),
       );
     } else {
       registerModelsRoutes(v1, { models, startedAt, autoModelIds: routingConfig.enabled ? routingConfig.autoModelIds : [] });
@@ -401,7 +398,6 @@ export async function buildApp(opts: AppOptions): Promise<RoutyApp> {
       await telemetry.flush();
       await routingTelemetry.flush();
       await sessions.stop();
-      await opts.proxiedCounter?.stop();
     })();
     const timedOut = new Promise<"timeout">((resolve) => (timer = setTimeout(() => resolve("timeout"), flushMs)));
     const r = await Promise.race([flushed.then(() => "done" as const), timedOut]).finally(() => clearTimeout(timer));

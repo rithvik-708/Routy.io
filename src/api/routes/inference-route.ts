@@ -18,7 +18,7 @@ import type { ApiFormat, ParsedWireRequest, WireAdapter } from "../adapters/wire
 import { parseTag, TAG_HEADER } from "../../cloud/tags.js";
 import { REQUEST_ID_HEADER } from "../middleware/request-id.js";
 import type { SpendGuard } from "../../core/limits/spend-guard.js";
-import type { CloudInference, CloudRequest } from "../../cloud/cloud-inference.js";
+import type { CloudAdmission, CloudInference, CloudRequest } from "../../cloud/cloud-inference.js";
 
 export interface InferenceRouteDeps {
   inference: InferenceService;
@@ -69,13 +69,15 @@ function clientDisconnectSignal(reply: FastifyReply): AbortController {
   return ac;
 }
 
-function routyHeaders(requestId: string, p: PreparedInference, routing: ResolvedRouting | null, session: RequestSession | null): Record<string, string> {
+function routyHeaders(requestId: string, p: PreparedInference, routing: ResolvedRouting | null, session: RequestSession | null, admission: CloudAdmission | null): Record<string, string> {
   return {
+    ...admission?.headers,
     [REQUEST_ID_HEADER]: requestId,
     "x-routy-model": p.model.id,
     "x-routy-provider": p.model.providerId,
     ...(routing ? { "x-routy-routing-mode": routing.mode } : {}),
-    ...(routing?.decisionId ? { "x-routy-decision-id": routing.decisionId } : {}),
+    // Over the daily limit there is no decision row to refer to.
+    ...(routing?.decisionId && admission?.analysed !== false ? { "x-routy-decision-id": routing.decisionId } : {}),
     ...(session ? { "x-routy-session-id": session.ref.clientId ?? session.ref.id } : {}),
     ...(session?.action ? { "x-routy-session-action": session.action } : {}),
   };
@@ -229,11 +231,16 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       tracker.tag = tag;
       // C11.3: ignored, not an error. Its value is not logged (it is whatever the client sent).
       if (invalid) request.log.warn({ header: TAG_HEADER }, "ignored an invalid x-routy-tag (1-64 characters of A-Z a-z 0-9 . _ : -)");
-      if (deps.cloud) {
-        const cloudDeps = deps.cloud;
-        cloudDeps.count(tenantPrincipal);
-        tracker.onFinish((t) => cloudDeps.finished(tenantPrincipal, t));
-      }
+    }
+    /** Routy Cloud: counted toward the daily limit, whatever happens next. */
+    let admission: CloudAdmission | null = null;
+    if (deps.cloud && tenantPrincipal) {
+      const cloudDeps = deps.cloud;
+      admission = await cloudDeps.admit(tenantPrincipal);
+      tracker.analysed = admission.analysed;
+      // Set now, so error responses carry them too (a stream writes its own headers below).
+      void reply.headers(admission.headers);
+      tracker.onFinish((t) => cloudDeps.finished(tenantPrincipal, t));
     }
 
     let parsed: P;
@@ -250,6 +257,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
     /** The routing service of this request: the tenant's in cloud mode (none in passthrough). */
     let router = deps.routing;
     try {
+      if (admission) deps.cloud!.assertNotBlocked(tenantPrincipal!, admission);
       deps.spendGuard?.assertUnderCap();
       parsed = adapter.parse(request.body);
       tracker.streaming = parsed.stream;
@@ -259,10 +267,10 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       }
       inferenceReq = parsed.inference;
       tracker.requestHadTools = (inferenceReq.tools?.length ?? 0) > 0;
-      if (deps.cloud && tenantPrincipal) {
+      if (admission) {
         // Routy Cloud: the tenant's mode, credential, candidates and statistics, passed
         // explicitly from here on (no "current tenant" global).
-        cloud = await deps.cloud.prepare(tenantPrincipal, inferenceReq.model);
+        cloud = await deps.cloud!.prepare(tenantPrincipal!, admission, inferenceReq.model);
         router = cloud.routing ?? undefined;
       }
       if (cloud?.mode === "passthrough") {
@@ -278,6 +286,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       } else if (router) {
         routingInput = toRoutingInput(request.id, parsed.model, parsed.routing, inferenceReq, adapter.format);
         if (tracker.tenant) routingInput.tenant = tracker.tenant;
+        if (!tracker.analysed) routingInput.unrecorded = true;
         routing = router.resolve(routingInput, cloud?.overrides);
         const sessionCfg = router.config.session;
         const ref = sessionCfg.enabled
@@ -437,7 +446,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
         if (result.snap) tracker.restoreAttempt(result.snap);
         if (plan && routing) router!.noteFallbackForHeaders(session, routing, plan, chain, result.p.model.id);
         tracker.succeed(200);
-        void reply.headers(routyHeaders(request.id, result.p, routing, session));
+        void reply.headers(routyHeaders(request.id, result.p, routing, session, admission));
         const body = adapter.respond(result.res, parsed, { id, created, model: result.p.model.id });
         qcSubmit(result.p.model.id, contentText(result.res.choices[0]?.message.content));
         return body;
@@ -544,7 +553,7 @@ export function registerInferenceRoute<P extends ParsedWireRequest>(app: Fastify
       ...(deps.shutdownSignal ? { signal: deps.shutdownSignal } : {}),
     });
     const encoder = adapter.stream(parsed, { id, created, model: prepared.model.id });
-    sse.open(routyHeaders(request.id, prepared, routing, session));
+    sse.open(routyHeaders(request.id, prepared, routing, session, admission));
     // Bytes are going to the client: from here a failure can only be reported in-band.
     tracker.metadata["stream"] = { outputStarted: true };
     try {

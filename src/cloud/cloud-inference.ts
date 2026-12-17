@@ -7,7 +7,19 @@ import type { RequestTelemetry } from "../observability/telemetry.service.js";
 import { assertAutoAllowed, effectiveMode, isAutoModel, type EnvironmentMode } from "./modes.js";
 import type { TenantRouting } from "./tenant-routing.js";
 import type { TenantRuntime, TenantTarget } from "./tenant-runtime.js";
+import { isAnalysed, type LimitState } from "./limits.js";
 import type { UsageCounter } from "./usage-counter.js";
+
+/** An authenticated request after the daily limit (C10): counted, and whether it is analysed. */
+export interface CloudAdmission {
+  /** Its number today for the project (1-based). */
+  n: number;
+  state: LimitState;
+  /** False over the limit: served, but no per-request row and no routing decision is written. */
+  analysed: boolean;
+  /** On every response to it, errors included (C11.4). */
+  headers: Record<string, string>;
+}
 
 /** How one tenant request runs, decided before anything is sent. */
 export interface CloudRequest {
@@ -37,9 +49,17 @@ export interface CloudInferenceOptions {
 export class CloudInference {
   constructor(private readonly opts: CloudInferenceOptions) {}
 
-  /** Count an authenticated request (C10: whatever its outcome). */
-  count(principal: CloudPrincipal): void {
-    this.opts.usage.countRequest(principal);
+  /** Right after authentication: count the request (C10: whatever its outcome) and decide its limit state. */
+  async admit(principal: CloudPrincipal): Promise<CloudAdmission> {
+    await this.opts.usage.ready(principal);
+    const { n, state } = this.opts.usage.countRequest(principal);
+    const analysed = isAnalysed(state);
+    return { n, state, analysed, headers: { "x-routy-environment": principal.environment, "x-routy-limit": state, "x-routy-analysed": String(analysed) } };
+  }
+
+  /** Before anything else is looked at: a blocked project gets 429 plan_limit_exceeded. */
+  assertNotBlocked(principal: CloudPrincipal, admission: CloudAdmission): void {
+    if (admission.state === "blocked") throw this.opts.usage.blockedError(principal, admission.n, this.opts.tenants.appUrl);
   }
 
   /** Add the finished request's tokens and cost to the daily totals. A request whose telemetry row is dropped still counts. */
@@ -54,15 +74,18 @@ export class CloudInference {
   }
 
   /**
-   * Resolve the requested model and the mode, then check the spend cap, in the order of
-   * contract C10. Throws the C11.5 errors.
+   * The rest of contract C10's order: blocked → 429, then model resolution and the mode and plan
+   * checks, then the spend cap. Throws the C11.5 errors.
    */
-  async prepare(principal: CloudPrincipal, model: string): Promise<CloudRequest> {
+  async prepare(principal: CloudPrincipal, admission: CloudAdmission, model: string): Promise<CloudRequest> {
     const { tenants, routing, usage } = this.opts;
-    const [ctx] = await Promise.all([tenants.contextFor(principal), usage.ready(principal)]);
-    const mode = effectiveMode({ plan: principal.effectivePlan, mode: principal.mode, killSwitch: this.opts.killSwitch });
+    const ctx = await tenants.contextFor(principal);
+    const environmentMode = effectiveMode({ plan: principal.effectivePlan, mode: principal.mode, killSwitch: this.opts.killSwitch });
     const auto = isAutoModel(model);
-    if (auto) assertAutoAllowed(principal, mode, ctx.appUrl);
+    if (auto) assertAutoAllowed(principal, environmentMode, ctx.appUrl);
+    // Over the limit a named model is passed through: no routing, shadow or session. "auto" (Pro
+    // or Enterprise with a limit set by the admin) is still routed, only not recorded.
+    const mode = admission.state === "exceeded" && !auto ? "passthrough" : environmentMode;
     const target = auto ? null : tenants.target(ctx, model);
     usage.assertUnderSpendCap(principal, ctx.appUrl);
     const tenant = { projectId: principal.projectId, environmentId: principal.environmentId, apiKeyId: principal.keyId };

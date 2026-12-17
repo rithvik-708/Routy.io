@@ -1,7 +1,7 @@
 import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { CloudPrincipal } from "../middleware/authentication.js";
-import type { ProxiedRequestCounter } from "../../cloud/proxied-counter.js";
+import type { UsageCounter } from "../../cloud/usage-counter.js";
 import { PROVIDER_PRESETS } from "../../cloud/provider-presets.js";
 import { AUTO_MODEL_IDS } from "../../cloud/resolve-model.js";
 import type { TenantRuntime } from "../../cloud/tenant-runtime.js";
@@ -86,7 +86,7 @@ const DROP_RESPONSE_HEADERS = new Set(["connection", "keep-alive", "proxy-connec
 
 export interface CloudProxyRouteDeps {
   tenants: TenantRuntime;
-  counter?: ProxiedRequestCounter;
+  usage: UsageCounter;
   /** REQUEST_TIMEOUT_MS: longest wait for the upstream's response headers. */
   timeoutMs: number;
 }
@@ -95,7 +95,8 @@ export interface CloudProxyRouteDeps {
  * Proxied, not analysed (C11.2): any other /v1/* path, any method, goes unchanged to the
  * scope's `openai` credential, or its `anthropic` one when the request has an
  * `anthropic-version` header. Body and response stream through untouched (multipart uploads,
- * audio). No per-request row: only a `proxied_requests` daily count. Must be registered in its
+ * audio). No per-request row: only a `proxied_requests` daily count, outside the daily limit; a
+ * project already blocked by the limit is refused here too. Must be registered in its
  * own plugin (it replaces the body parsers there) under the tenant auth hook.
  */
 export async function registerCloudProxyRoute(app: FastifyInstance, deps: CloudProxyRouteDeps): Promise<void> {
@@ -105,6 +106,13 @@ export async function registerCloudProxyRoute(app: FastifyInstance, deps: CloudP
 
   app.all("/v1/*", async (request: FastifyRequest, reply: FastifyReply) => {
     const principal = cloudPrincipal(request);
+    await deps.usage.ready(principal);
+    try {
+      deps.usage.assertNotBlocked(principal, deps.tenants.appUrl);
+    } catch (err) {
+      void reply.headers({ "x-routy-environment": principal.environment, "x-routy-limit": "blocked", "x-routy-analysed": "false" });
+      throw err;
+    }
     const ctx = await deps.tenants.contextFor(principal);
     const target = request.headers["anthropic-version"] !== undefined ? "anthropic" : "openai";
     const credential = ctx.credentials.find((c) => c.provider === target);
@@ -138,7 +146,7 @@ export async function registerCloudProxyRoute(app: FastifyInstance, deps: CloudP
       clearTimeout(headerTimer);
     }
 
-    deps.counter?.add(principal.projectId, principal.environmentId);
+    deps.usage.countProxied(principal);
     request.log.info({ path: request.url.split("?")[0], provider: credential.slug, status: res.status, latencyMs: Math.round(performance.now() - started) }, "proxied request");
 
     void reply.code(res.status);

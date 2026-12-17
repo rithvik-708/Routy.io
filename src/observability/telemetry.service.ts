@@ -76,6 +76,8 @@ export interface RequestTelemetry {
   /** Routy Cloud: the tenant and the request's x-routy-tag. Absent in selfhosted mode. */
   tenant?: TenantIds;
   tag?: string | null;
+  /** False: over the project's daily limit, so no row is written (contract C10). Absent = analysed. */
+  analysed?: false;
 
   startedAt: Date;
   timestamp: Date;
@@ -262,9 +264,11 @@ export class TelemetryService {
         retries: t.retries,
         clientDisconnected: t.clientDisconnected,
         ...(t.sessionId ? { sessionId: t.sessionId } : {}),
+        ...(t.analysed === false ? { analysed: false } : {}),
       },
       "inference completed",
     );
+    if (t.analysed === false) return;
     if (this.pending.size >= this.maxPending) {
       this.droppedCount++;
       // At most one warning per 10 s (per project): a dropping sink must not also flood the log.
