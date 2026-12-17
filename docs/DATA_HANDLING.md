@@ -2,7 +2,12 @@
 
 What Routy stores, for how long, what it logs, and where your data goes. Each claim cites the code that makes it true. If you find a claim the code does not back, it is a bug: please open an issue.
 
-## In short
+There are two ways to use Routy, and they handle data differently:
+
+- **Self-hosted**: Routy runs in your environment. That is what this page describes, up to the last section.
+- **[Routy Cloud](#routy-cloud-hosted)**: we run the gateway for you, so your requests pass through our servers. The last section covers it.
+
+## In short (self-hosted)
 
 - Routy runs **in your environment** (your machine, VPC or container host) and writes to **your** Postgres. Nothing is sent to Routy or its authors.
 - **No prompt or completion text is stored** in the database. Only metadata (model, token counts, latency, cost estimate, status) and derived counts and flags are stored.
@@ -73,3 +78,70 @@ The audit runs without putting Routy in your request path. The steps are in [AUD
 - **A sample you approve** (`pnpm audit:replay`, `src/audit/replay/`): your requests are replayed on the candidate models you choose, **on your machine, with your keys** (`src/audit/replay/cli.ts` uses the gateway's own provider settings). The judge model you choose sees each request, your current answer and the candidate's answer. Answers and scores are written only to the output folder. The console prints counts, never sample text (`src/audit/replay/replay.ts`).
 - **The report** (`pnpm audit:report`, `src/audit/report/report.ts`) reads model names and numbers only. It contains no prompt or answer text.
 - `audit-data/` and `audit-out/` are in `.gitignore`. [AUDIT.md](AUDIT.md) ends with the commands that delete everything.
+
+## Routy Cloud (hosted)
+
+Here your requests go through **our** servers, with the provider keys you save in the dashboard.
+
+### In short
+
+- Prompts, completions and tool outputs pass through Routy's servers in **Mumbai, India** (Google Cloud `asia-south1`), **in memory only**. They are never written to a database or a log.
+- We store the same metadata as a self-hosted gateway, plus which project, environment and Routy key a request belongs to, and the tag you send.
+- It is deleted after **7 days** (Free), **90 days** (Pro) or **365 days** (Enterprise).
+- Your provider keys are stored **encrypted** and sent only to the provider they belong to.
+
+### Where your data goes
+
+| Destination | What | When |
+|---|---|---|
+| The provider whose key you saved | The full request, with your key | Every request. Model `auto` and its fallbacks use only your own providers |
+| Routy's database (Supabase Postgres, Mumbai) | Metadata only (below) | Every analysed request |
+| Routy's logs (Google Cloud Logging) | Request lines: ids, model, status, tokens, latency, cost. No content, no keys | Every request |
+
+- Content can't be logged: the hosted gateway refuses to start with `LOG_REQUEST_CONTENT=true` or `RESEARCH_PREDICTOR_SEND_TEXT=true` (`cloudChecks` in `src/config/env.ts`).
+- A test sends requests with marked prompts, tool outputs, answers and keys, then searches every log line and every table for them: `tests/integration/cloud-usage.pg.test.ts` ("privacy").
+- Live quality checks, which would send samples to a judge model, are off: `config/routing.cloud.json` doesn't enable them, and the gateway reports `quality_checks: false` (`src/cloud/capabilities.ts`).
+- Other `/v1/*` calls (embeddings, files, audio, batches) are streamed to your provider and back. Nothing about them is stored except a daily count: `src/api/routes/cloud.ts` (`registerCloudProxyRoute`).
+
+### What is stored
+
+The tables [above](#what-is-stored), with these additions (`src/database/schema.ts`):
+
+| What | Where |
+|---|---|
+| Project, environment and Routy key id; your `x-routy-tag` | `tenantColumns` on every per-request table, `inference_requests.tag` |
+| Per project, environment and day: request counts, tokens, estimated cost | `project_usage_daily` |
+| Per Routy key and day: request count, last use | `api_key_usage_daily` |
+| When a project first reached 80%, 100% and ten times its daily limit | `project_limit_events` |
+
+- **Values you send are stored as given**: model names, the tag (1–64 characters, `src/cloud/tags.ts`), session ids and session labels. Don't put personal data in them.
+- **Over your daily limit** no per-request row is written at all, only the daily counts: `TelemetryService.record` in `src/observability/telemetry.service.ts`.
+- **Your data is separate from other customers'**: every dashboard query filters by project (`src/analytics/cloud-analytics.service.ts`), and sessions, statistics, rate limits and provider health are kept per customer (`tests/integration/cloud-isolation.test.ts`).
+- The dashboard stores your account, projects and billing state. Its own privacy page covers that.
+
+### How long it is kept
+
+Deleted every 30 minutes by `src/cloud/cloud-retention.ts`:
+
+| What | Kept |
+|---|---|
+| Requests, routing decisions, ended sessions | Free 7 days, Pro 90, Enterprise 365 (`RETENTION_DAYS` in `src/cloud/plans.ts`) |
+| Daily counts, key usage, limit events | 400 days |
+| Everything of a project you delete | Removed within 1 hour |
+
+The current plan decides: when an organisation moves to a plan with a shorter history, older rows go within the hour.
+
+### Keys
+
+- **Provider keys** are encrypted with AES-256-GCM before they are stored. Each ciphertext is bound to its own project, so it can't be decrypted as another's: `src/cloud/credential-crypto.ts`.
+- **The master key** is in Google Secret Manager, not in the database, and access is granted only to the service accounts of the gateway and the dashboard: `scripts/deploy-cloudrun.sh`, [CLOUD.md](CLOUD.md#3-store-the-secrets-once).
+- A provider key is decrypted only in the gateway's memory, to call that provider. It is removed from any error before it is returned or logged: `TenantProvider` in `src/cloud/tenant-runtime.ts`.
+- **Routy keys** (`rty_…`) are stored only as a SHA-256 hash. Nobody can show you one again: `src/cloud/keys.ts`.
+- A key you revoke stops working within about a second, and within 60 seconds at worst: `src/cloud/control-notifications.ts`.
+
+### Who can access it
+
+These are commitments of the people who run Routy Cloud, not something code can prove:
+
+- Only Routy's two founders can access production.
+- Sub-processors: **Google Cloud** (runs the gateway, its secrets and logs) and **Supabase** (the database). The providers you connect process your requests under your own agreements with them.
