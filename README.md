@@ -24,6 +24,12 @@ The dashboard shows both values for your project.
 
 - **Nothing changes at first.** A new environment runs in shadow mode: every request is served by the
   model it names, and Routy records which cheaper model it would have picked and what that would save.
+- **Routing mode (Pro, Enterprise):** switch an environment to Routing in the dashboard and a request
+  that names a model may be served by a cheaper model of yours instead, but only if that model runs on
+  one of your saved keys, supports everything the request uses, has measured quality at least as high
+  as the named model's, and costs less. Otherwise, or if it fails before its answer starts, the model
+  you named answers. `x-routy-model` says which one did; send `"routing": {"mode": "fixed"}` to keep a
+  request on its model ([details](docs/API.md#routy-cloud)).
 - **Any model your provider serves works**, listed by Routy or not. Embeddings, files, audio and every
   other `/v1/*` call are passed through.
 - **Over your daily limit requests keep working**; they just aren't analysed. Only at ten times the
@@ -73,7 +79,7 @@ cost) for every request. It ships:
 - upstreams: any OpenAI-compatible API, plus the native Anthropic Messages API (`"kind": "anthropic"`
   in the providers file; cache reads and writes are recorded with Anthropic's own token counts)
 - tool / function calling passthrough (Routy never executes tools)
-- provider abstraction with two adapters: generic **OpenAI-compatible** and **NVIDIA NIM**
+- provider abstraction with three adapters: generic **OpenAI-compatible**, **NVIDIA NIM** and native **Anthropic**
 - model registry with public ids, aliases, capabilities, enable/disable, pricing metadata
 - API-key authentication, strict request validation, normalized errors with request ids
 - request telemetry persisted to PostgreSQL, cost estimation, passive provider health
@@ -245,7 +251,8 @@ All options are documented in [.env.example](.env.example). The important ones:
 }
 ```
 
-- `providerId` is `nvidia-nim` or `openai` (the generic OpenAI-compatible adapter).
+- `providerId` is `nvidia-nim`, `openai` (the generic OpenAI-compatible adapter), or the `id` of an
+  upstream in `PROVIDERS_CONFIG_PATH`.
 - Clients only ever see the public `id` / aliases; upstream ids are never required.
 - `pricing` is `null` when the price is unknown, and then no cost is estimated. To
   enable cost estimates add
@@ -293,7 +300,7 @@ Two models that were overloaded or timed out are registered with `enabled: false
 
 ## Telemetry
 
-Every authenticated request to `/v1/chat/completions` produces one row in
+Every authenticated inference request (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`) produces one row in
 `inference_requests`. Each row holds: requested and resolved model, provider, streaming
 flag, status, HTTP and upstream status, error code, finish reason, tool-call count,
 retries, client disconnects, whether the request carried tools, input/output/total/reasoning/cached tokens, usage source,
@@ -387,5 +394,5 @@ scripts/ (migrate, db setup, smoke test), benchmarks/ (dataset, runner, results)
 ```
 
 The normalized types in `core/inference/inference.types.ts` are independent of any
-provider SDK and of the OpenAI wire format. That leaves room to add Anthropic Messages or
-OpenAI Responses endpoints later as further API adapters over the same `InferenceService`.
+provider SDK and of the OpenAI wire format. The Chat Completions, Responses and Anthropic Messages
+endpoints are API adapters over the same `InferenceService`.
